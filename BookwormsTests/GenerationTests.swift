@@ -2316,6 +2316,28 @@ final class GenerationTests: XCTestCase {
         )
     }
 
+    func testBookwormsProviderCreditAndPickerFiltering() {
+        let token = "model:bookworms/qwen3.5-2b"
+        XCTAssertEqual(ModelTier(modelToken: token), .backup)
+        XCTAssertEqual(ModelTier.designerName(modelToken: token), "Bookworms (qwen3.5-2b)")
+        XCTAssertEqual(
+            ModelTier.backup.name(
+                backup: SpineDesigner(provider: .bookworms, model: "qwen3.5-2b", baseURL: "")),
+            "Bookworms")
+
+        let bookwormsDesign = LocalRun.design(
+            for: LocalRun.book(7), coverHash: String(repeating: "c", count: 64),
+            generator: CloudContract.generatorVersion, provenance: token)
+        XCTAssertEqual(bookwormsDesign.tier, .backup)
+        XCTAssertEqual(bookwormsDesign.madeBy, "Bookworms (qwen3.5-2b)")
+
+        XCTAssertFalse(SpineDesigner.Provider.pickerCases.contains(.bookworms))
+        XCTAssertTrue(SpineDesigner.hasConsent(of: .bookworms))
+        XCTAssertEqual(SpineDesigner(choosing: .bookworms).requestKey(), .key(""))
+        XCTAssertEqual(
+            SpineDesigner(choosing: .bookworms).readiness().problem, "Model not downloaded.")
+    }
+
     func testDesignsRecordTheirTierAsAModelToken() {
         let anthropic = SpineDesigner(
             provider: .anthropic, model: "claude-haiku-5-5", baseURL: "")

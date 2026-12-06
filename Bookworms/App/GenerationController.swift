@@ -132,7 +132,7 @@ final class GenerationController {
             }
         #endif
         Task {
-            for provider in SpineDesigner.Provider.allCases where provider != .apple {
+            for provider in SpineDesigner.Provider.allCases where !provider.isBuiltIn {
                 await self.readSavedKey(of: provider)
             }
         }

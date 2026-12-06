@@ -152,12 +152,19 @@ final class SpineColorsTests: XCTestCase {
         XCTAssertNil(older.themes)
     }
 
-    func testUnreadableColorsAreNotSavable() {
+    func testUnreadableColorsAreNotSavable() throws {
         var unreadable = reader
         unreadable.foreground = ColorValue(hex: "#2A3B4C")!
         XCTAssertTrue(reader.isReadable)
         XCTAssertFalse(unreadable.isReadable)
         XCTAssertThrowsError(try design().recolored(unreadable).validate())
+
+        let subtle = SpineColors(
+            background: try XCTUnwrap(ColorValue(hex: "#000000")),
+            foreground: try XCTUnwrap(ColorValue(hex: "#656565")),
+            accent: reader.accent)
+        XCTAssertTrue(subtle.isReadable)
+        XCTAssertNoThrow(try design().recolored(subtle).validate())
     }
 
     func testGenerationKeepsReaderColorsUntilTheReaderChoosesACover() {
@@ -1527,6 +1534,69 @@ final class SpineColorsTests: XCTestCase {
         }
         return key == SeriesDesigns.lookKey(of: other, link: other.seriesLink)
     }
+
+    func testSurfaceClearedOnRecolorAndKeptOnRefontAndCopy() async throws {
+        let surface = SpineSurface(
+            style: "extendedEdge", grid: ["#000000", "#000000", "#111111", "#111111"], columns: 4,
+            titleLead: 0.15, headBoard: "#222222")
+        let withSurface = SpineDesignV1(
+            version: 1, accountID: "42", bookID: 7, workItemHash: work, coverHash: cover,
+            generatorVersion: CloudContract.generatorVersion,
+            generatedAt: Date(timeIntervalSince1970: 1_000_000), backgroundHex: "#000000",
+            foregroundHex: "#FFFFFF", accentHex: "#FF0000", typeface: "serif", weight: 600,
+            uppercase: false, fontFamily: "EB Garamond", surface: surface)
+        let originalColors = try XCTUnwrap(withSurface.colors)
+
+        XCTAssertNil(withSurface.recolored(reader).surface)
+        XCTAssertNil(
+            withSurface.recolored(originalColors).surface,
+            "Recoloring clears cover-matched surface even when colors match the generated pair")
+
+        let refonted = withSurface.refonted(
+            family: "Lora", postScriptName: "Lora-Bold", instanceWeight: 700, typeface: "serif")
+        XCTAssertEqual(refonted.surface, surface)
+
+        let seriesCopy = try XCTUnwrap(
+            SpineDesignV1(
+                copying: withSurface, bookID: 8, accountID: "42", workItemHash: work,
+                coverHash: cover))
+        XCTAssertEqual(seriesCopy.surface, surface)
+
+        let otherWork = String(repeating: "c", count: 64)
+        guard
+            case .save(let moved) = withSurface.action(
+                workItemHash: otherWork, coverHash: cover, readerChoseCover: false,
+                runTier: .privateCloudCompute)
+        else { return XCTFail("Changed work-item hash should save a moved copy") }
+        XCTAssertEqual(moved.surface, surface)
+
+        // Local store preserves surface on refont and clears it on recolor.
+        let folder = FileManager.default.temporaryDirectory
+            .appending(path: "bookworms-surface-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let local = LocalSpineStore(folder: folder)
+        try await local.save(withSurface)
+        try await local.saveRefonted(refonted)
+        var localSaved = try await local.savedDesign(accountID: "42", bookID: 7)
+        XCTAssertEqual(localSaved?.surface, surface)
+        try await local.saveRecolored(withSurface.recolored(originalColors))
+        localSaved = try await local.savedDesign(accountID: "42", bookID: 7)
+        XCTAssertNil(localSaved?.surface)
+
+        // CloudKit store preserves surface on refont and clears it on recolor.
+        let database = ChangeTagDatabase()
+        let cloud = try await CloudSpineStore.checked(database)
+        let name = CloudContract.designRecordName(accountID: "42", bookID: 7)
+        try await database.put(withSurface, type: "SpineDesignV1", name: name)
+        try await cloud.saveRefonted(refonted)
+        var cloudSaved = try await cloud.savedDesign(accountID: "42", bookID: 7)
+        XCTAssertEqual(cloudSaved?.fontFamily, "Lora")
+        XCTAssertEqual(cloudSaved?.surface, surface)
+        try await cloud.saveRecolored(withSurface.recolored(originalColors))
+        cloudSaved = try await cloud.savedDesign(accountID: "42", bookID: 7)
+        XCTAssertNil(cloudSaved?.surface)
+    }
 }
 
 extension SpineDesignV1 {
@@ -1548,6 +1618,6 @@ extension SpineDesignV1 {
             backgroundHex: backgroundHex, foregroundHex: foregroundHex, accentHex: accentHex,
             typeface: typeface, weight: weight, uppercase: uppercase, fontFamily: fontFamily,
             fontPostScriptName: fontPostScriptName, instanceWeight: instanceWeight,
-            provenance: provenance, choice: choice)
+            provenance: provenance, choice: choice, surface: surface)
     }
 }

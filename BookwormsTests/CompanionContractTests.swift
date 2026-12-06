@@ -628,4 +628,309 @@ final class CompanionContractTests: XCTestCase {
         XCTAssertFalse(BookAnalyzer.prefersUppercase("OK"))
         XCTAssertFalse(BookAnalyzer.prefersUppercase(""))
     }
+
+    func testSpineDesignAcceptsContrastDownTo3_5AndRejectsBelow() throws {
+        func design(backgroundHex: String, foregroundHex: String) -> SpineDesignV1 {
+            SpineDesignV1(
+                version: 1, accountID: "account", bookID: 1,
+                workItemHash: String(repeating: "a", count: 64),
+                coverHash: String(repeating: "b", count: 64),
+                generatorVersion: CloudContract.generatorVersion, generatedAt: Date(),
+                backgroundHex: backgroundHex, foregroundHex: foregroundHex, accentHex: "#C08040",
+                typeface: "serif", weight: 600, uppercase: false)
+        }
+        let black = try XCTUnwrap(ColorValue(hex: "#000000"))
+        let mid = try XCTUnwrap(ColorValue(hex: "#656565"))
+        let low = try XCTUnwrap(ColorValue(hex: "#606060"))
+        XCTAssertGreaterThanOrEqual(mid.contrast(with: black), 3.5)
+        XCTAssertLessThan(mid.contrast(with: black), 4.5)
+        XCTAssertLessThan(low.contrast(with: black), 3.5)
+
+        XCTAssertNoThrow(try design(backgroundHex: "#000000", foregroundHex: "#656565").validate())
+        XCTAssertThrowsError(
+            try design(backgroundHex: "#000000", foregroundHex: "#606060").validate())
+    }
+
+    func testSpineSurfaceRoundTripAndJSONKeys() throws {
+        let surface = SpineSurface(
+            style: "bandedEdge",
+            grid: [
+                "#101820", "#101820", "#101820", "#101820",
+                "#182028", "#182028", "#182028", "#182028",
+            ],
+            columns: 4, seams: [0.22, 0.78], authorInk: "#F4EEE2", titleLead: 0.25,
+            headBoard: "#3B4A5B")
+        let design = SpineDesignV1(
+            version: 1, accountID: "account", bookID: 1,
+            workItemHash: String(repeating: "a", count: 64),
+            coverHash: String(repeating: "b", count: 64),
+            generatorVersion: CloudContract.generatorVersion, generatedAt: Date(),
+            backgroundHex: "#101820", foregroundHex: "#FFFFFF", accentHex: "#F4EEE2",
+            typeface: "serif", weight: 600, uppercase: false, surface: surface)
+        try design.validate()
+
+        let data = try JSONEncoder().encode(design)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let surfaceJSON = try XCTUnwrap(json["surface"] as? [String: Any])
+        XCTAssertEqual(
+            Set(surfaceJSON.keys),
+            ["style", "grid", "columns", "seams", "authorInk", "titleLead", "headBoard"])
+
+        let decoded = try JSONDecoder().decode(SpineDesignV1.self, from: data)
+        XCTAssertEqual(decoded.surface, surface)
+        try decoded.validate()
+
+        // Without a surface, JSON keeps its existing keys with no "surface" entry.
+        let plain = SpineDesignV1(
+            version: 1, accountID: "account", bookID: 1,
+            workItemHash: String(repeating: "a", count: 64),
+            coverHash: String(repeating: "b", count: 64),
+            generatorVersion: CloudContract.generatorVersion, generatedAt: Date(),
+            backgroundHex: "#101820", foregroundHex: "#FFFFFF", accentHex: "#F4EEE2",
+            typeface: "serif", weight: 600, uppercase: false)
+        let plainJSON = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: try JSONEncoder().encode(plain)) as? [String: Any])
+        XCTAssertNil(plainJSON["surface"])
+    }
+
+    func testSpineSurfaceValidationBoundsAndZoneContrast() {
+        func makeDesign(
+            backgroundHex: String = "#101820", foregroundHex: String = "#FFFFFF",
+            surface: SpineSurface
+        ) -> SpineDesignV1 {
+            SpineDesignV1(
+                version: 1, accountID: "account", bookID: 1,
+                workItemHash: String(repeating: "a", count: 64),
+                coverHash: String(repeating: "b", count: 64),
+                generatorVersion: CloudContract.generatorVersion, generatedAt: Date(),
+                backgroundHex: backgroundHex, foregroundHex: foregroundHex, accentHex: "#C08040",
+                typeface: "serif", weight: 600, uppercase: false, surface: surface)
+        }
+
+        // Solid ruled accepts matching optionals and validates against scalar background/foreground.
+        XCTAssertNoThrow(
+            try makeDesign(
+                backgroundHex: "#000000", foregroundHex: "#656565",
+                surface: SpineSurface(
+                    style: "solidRuled", authorInk: "#656565", titleLead: 0.10,
+                    headBoard: "#1A2B3C")
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                backgroundHex: "#000000", foregroundHex: "#FFFFFF",
+                surface: SpineSurface(style: "solidRuled", authorInk: "#606060")
+            )
+            .validate(), "Unreadable authorInk fails solidRuled validation")
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(style: "solidRuled", grid: ["#101820"], columns: 1)
+            )
+            .validate(), "solidRuled forbids grid")
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(style: "solidRuled", seams: [0.2])
+            )
+            .validate(), "solidRuled forbids seams")
+
+        // Style, grid bounds, columns divisibility, uppercase hex, and optional bounds.
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(style: "gradient", grid: ["#101820"], columns: 1)
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(style: "extendedEdge", grid: nil, columns: nil)
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(style: "extendedEdge", grid: [], columns: 1)
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "extendedEdge", grid: Array(repeating: "#101820", count: 257),
+                    columns: 1)
+            )
+            .validate())
+        XCTAssertNoThrow(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "extendedEdge", grid: Array(repeating: "#101820", count: 256),
+                    columns: 16)
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "extendedEdge", grid: ["#101820", "#101820", "#101820"], columns: 2)
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "extendedEdge", grid: ["#101820", "#101820"], columns: 0)
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(style: "extendedEdge", grid: ["#10182a"], columns: 1)
+            )
+            .validate(), "Lowercase grid hex rejected")
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "extendedEdge", grid: ["#101820"], columns: 1, authorInk: "#ffffff")
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "extendedEdge", grid: ["#101820"], columns: 1, headBoard: "#12345z")
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "extendedEdge", grid: ["#101820"], columns: 1, titleLead: 0.09)
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "extendedEdge", grid: ["#101820"], columns: 1, titleLead: 0.29)
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "extendedEdge", grid: ["#101820"], columns: 1, titleLead: .nan)
+            )
+            .validate())
+
+        // Seams constraints: bandedEdge only, 1...3 values, 0.08...0.92, strictly increasing.
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "extendedEdge", grid: ["#101820"], columns: 1, seams: [0.2])
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(style: "bandedEdge", grid: ["#101820"], columns: 1)
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "bandedEdge", grid: ["#101820"], columns: 1, seams: [])
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "bandedEdge", grid: ["#101820"], columns: 1,
+                    seams: [0.2, 0.4, 0.6, 0.8])
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "bandedEdge", grid: ["#101820"], columns: 1, seams: [0.07])
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "bandedEdge", grid: ["#101820"], columns: 1, seams: [0.93])
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "bandedEdge", grid: ["#101820"], columns: 1, seams: [0.5, 0.5])
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "bandedEdge", grid: ["#101820"], columns: 1, seams: [0.6, 0.4])
+            )
+            .validate())
+
+        // Title lead excludes pale cap cell at col 1 (center 0.15) when titleLead >= 0.20.
+        var capGrid = Array(repeating: "#101820", count: 10)
+        capGrid[1] = "#FFFFFF"
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(style: "extendedEdge", grid: capGrid, columns: 10)
+            )
+            .validate())
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "extendedEdge", grid: capGrid, columns: 10, titleLead: 0.10)
+            )
+            .validate())
+        XCTAssertNoThrow(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "extendedEdge", grid: capGrid, columns: 10, titleLead: 0.22)
+            )
+            .validate())
+
+        // Banded seam stops title contrast check at the tail band's start.
+        var seamGrid = Array(repeating: "#101820", count: 10)
+        seamGrid[5] = "#FFFFFF"
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "bandedEdge", grid: seamGrid, columns: 10, seams: [0.60])
+            )
+            .validate())
+        XCTAssertNoThrow(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "bandedEdge", grid: seamGrid, columns: 10, seams: [0.55])
+            )
+            .validate())
+
+        // Multi-row grid checks every row, not only row 0.
+        var twoRows = Array(repeating: "#101820", count: 8)
+        twoRows[5] = "#FFFFFF"
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(style: "extendedEdge", grid: twoRows, columns: 4)
+            )
+            .validate())
+
+        // Tail zone checks authorInk (when provided) instead of foreground or scalar backgroundHex.
+        let tailGrid = [
+            "#101820", "#101820", "#101820", "#101820", "#101820", "#101820", "#F0EAD6", "#F0EAD6",
+        ]
+        XCTAssertThrowsError(
+            try makeDesign(
+                backgroundHex: "#101820", foregroundHex: "#FFFFFF",
+                surface: SpineSurface(style: "extendedEdge", grid: tailGrid, columns: 8)
+            )
+            .validate())
+        XCTAssertNoThrow(
+            try makeDesign(
+                backgroundHex: "#FFFFFF", foregroundHex: "#FFFFFF",
+                surface: SpineSurface(
+                    style: "extendedEdge", grid: tailGrid, columns: 8, authorInk: "#101820")
+            )
+            .validate())
+
+        // Single-column fallback checks both foreground and authorInk against the single cell.
+        XCTAssertThrowsError(
+            try makeDesign(
+                surface: SpineSurface(
+                    style: "extendedEdge", grid: ["#101820"], columns: 1, authorInk: "#182430")
+            )
+            .validate())
+    }
 }

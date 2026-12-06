@@ -5,7 +5,7 @@ import XCTest
 /// The reader's consent for third-party providers (`SpineDesigner.hasConsent(of:)`) in the tests'
 /// own defaults.
 enum ProviderConsent {
-    private static let providers = SpineDesigner.Provider.allCases.filter { $0 != .apple }
+    private static let providers = SpineDesigner.Provider.allCases.filter { !$0.isBuiltIn }
 
     /// Records consent for every third-party provider, as a reader who chose **Allow** for each.
     static func allowAll() {
