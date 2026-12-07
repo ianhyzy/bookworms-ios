@@ -15,9 +15,7 @@ struct SpineView: View {
             let thickness = proxy.size.height
             let corner = Self.cornerRadius(thickness: thickness)
             ZStack {
-                // Flat, because `SpineContrast` checks the lettering against this color alone.
-                RoundedRectangle(cornerRadius: corner)
-                    .fill(look.background.color)
+                surfaceBackground(length: length, thickness: thickness, corner: corner)
                 relief.clipShape(RoundedRectangle(cornerRadius: corner))
                 bands(length: length, thickness: thickness)
                 lettering(length: length, thickness: thickness)
@@ -63,12 +61,51 @@ struct SpineView: View {
         BookShape(of: book, coverAspect: 2 / 3).size.z >= stampedThickness
     }
 
-    /// Blind-stamped bands near the head and tail of a thick book.
+    /// The spine's cloth background: a rendered `SpineSurface` image when the design carries a
+    /// grid (`extendedEdge` or `bandedEdge`), else flat cloth in `look.background`.
+    @ViewBuilder
+    private func surfaceBackground(length: CGFloat, thickness: CGFloat, corner: CGFloat)
+        -> some View
+    {
+        if let surface = look.surface, surface.grid != nil,
+            let image = SpineSurfaceRenderer.image(
+                for: surface,
+                size: CGSize(
+                    width: min(1024, max(1, (length * 2).rounded())),
+                    height: min(256, max(1, (thickness * 2).rounded()))))
+        {
+            Image(decorative: image, scale: 2)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: length, height: thickness)
+                .clipShape(RoundedRectangle(cornerRadius: corner))
+        } else {
+            // Flat, because `SpineContrast` checks the lettering against this color alone.
+            RoundedRectangle(cornerRadius: corner)
+                .fill(look.background.color)
+        }
+    }
+
+    /// Blind-stamped bands near the head and tail of a thick book, or subtle hairline rules on a
+    /// clean `solidRuled` spine when the book doesn't carry blind-stamped bands.
     @ViewBuilder
     private func bands(length: CGFloat, thickness: CGFloat) -> some View {
         if Self.stamps(book) {
             Self.stampedBands(on: look.background, length: length, thickness: thickness)
                 .padding(.vertical, thickness * 0.1)
+        } else if look.surface?.style == "solidRuled" {
+            let ruleColor = SpineSurface.solidRuleColor(
+                cloth: look.background, ink: look.foreground, accent: look.accent)
+            HStack(spacing: 0) {
+                Rectangle()
+                    .fill(ruleColor.color.opacity(0.55))
+                    .frame(width: 1.5, height: thickness * 0.56)
+                Spacer(minLength: 0)
+                Rectangle()
+                    .fill(ruleColor.color.opacity(0.55))
+                    .frame(width: 1.5, height: thickness * 0.56)
+            }
+            .padding(.horizontal, max(10, length * 0.022))
         }
     }
 
@@ -101,6 +138,15 @@ struct SpineView: View {
         let lettering = SpineLettering.cached(
             title: look.text(book.spineTitle), author: Self.shortAuthor(book.author),
             length: length, thickness: thickness, look: look)
+        let trailingInset = SpineLettering.inset(length: length, thickness: thickness)
+        let leadingInset = SpineLettering.leadingInset(
+            length: length, thickness: thickness, titleLead: look.surface?.titleLead)
+        let authorColor = look.surface?.authorInk.flatMap(ColorValue.init(hex:)) ?? look.foreground
+        let ruleColor: ColorValue? =
+            look.surface?.style == "solidRuled"
+            ? SpineSurface.solidRuleColor(
+                cloth: look.background, ink: look.foreground, accent: look.accent)
+            : nil
         return HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lettering.titleLines.enumerated()), id: \.offset) { line in
@@ -114,7 +160,17 @@ struct SpineView: View {
                 }
             }
             .font(look.font(size: lettering.titleSize))
-            Spacer(minLength: 0)
+            .foregroundStyle(look.foreground.color)
+            if let ruleColor, lettering.gapWidth >= 16 {
+                let dot = max(3.5, thickness * 0.065)
+                Spacer(minLength: 0)
+                Circle()
+                    .fill(ruleColor.color.opacity(0.75))
+                    .frame(width: dot, height: dot)
+                Spacer(minLength: 0)
+            } else {
+                Spacer(minLength: 0)
+            }
             Group {
                 if lettering.authorFits {
                     Text(lettering.author).fixedSize()
@@ -125,12 +181,13 @@ struct SpineView: View {
                 }
             }
             .font(look.font(size: lettering.authorSize))
+            .foregroundStyle(authorColor.color)
             // A two-line name's lines center on each other, at the tail end of the spine.
             .multilineTextAlignment(.center)
         }
         .frame(height: box)
-        .foregroundStyle(look.foreground.color)
-        .padding(.horizontal, SpineLettering.inset(length: length, thickness: thickness))
+        .padding(.leading, leadingInset)
+        .padding(.trailing, trailingInset)
         .padding(.vertical, (thickness - box) / 2)
     }
 

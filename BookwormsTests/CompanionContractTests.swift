@@ -529,10 +529,12 @@ final class CompanionContractTests: XCTestCase {
     }
 
     func testContrastResolutionKeepsInkPolarity() {
-        func resolve(_ ink: String, on cloth: String) -> (ColorValue, ColorValue, Double) {
+        func resolve(
+            _ ink: String, on cloth: String, minimumLc: Double = 60, minimumWCAG: Double = 3.5
+        ) -> (ColorValue, ColorValue, Double) {
             let pair = SpineContrast.resolve(
                 foreground: ColorValue(hex: ink)!, background: ColorValue(hex: cloth)!,
-                minimumLc: 75)
+                minimumLc: minimumLc, minimumWCAG: minimumWCAG)
             return (
                 pair.foreground, pair.background,
                 SpineContrast.apca(text: pair.foreground, background: pair.background)
@@ -540,33 +542,48 @@ final class CompanionContractTests: XCTestCase {
         }
         func lightness(_ hex: String) -> Double { SpineContrast.lab(ColorValue(hex: hex)!).l }
 
-        // White ink on rust cloth cannot pass alone, so the cloth darkens under it.
-        let (lightInk, darkenedCloth, lightLc) = resolve("#FFFFFF", on: "#E04020")
-        XCTAssertEqual(lightInk.hex, "#FFFFFF")
+        // White ink on bright rust cloth cannot pass APCA 75 / WCAG 4.5 alone, so the cloth darkens
+        // under near-white extreme ink.
+        let (lightInk, darkenedCloth, lightLc) = resolve(
+            "#FFFFFF", on: "#E04020", minimumLc: 75, minimumWCAG: 4.5)
+        XCTAssertEqual(lightInk.hex, "#FCFAF6")
         XCTAssertLessThan(SpineContrast.lab(darkenedCloth).l, lightness("#E04020"))
         XCTAssertLessThanOrEqual(lightLc, -75)
 
         // Off-white ink on rust cloth stays light and passes without moving the cloth.
         let (offWhite, rust, offWhiteLc) = resolve("#F5EBDC", on: "#B85A2A")
-        XCTAssertGreaterThan(SpineContrast.lab(offWhite).l, lightness("#F5EBDC"))
         XCTAssertEqual(rust.hex, "#B85A2A")
-        XCTAssertLessThanOrEqual(offWhiteLc, -75)
+        XCTAssertLessThanOrEqual(offWhiteLc, -60)
+        XCTAssertGreaterThanOrEqual(offWhite.contrast(with: rust), 3.5)
 
-        // Dark ink on dark cloth stays dark, so the cloth lightens under black.
+        // Dark ink on neutral mid-dark gray (low chroma) stays dark, so the cloth lightens under
+        // near-black extreme ink.
         let (darkInk, lightenedCloth, darkLc) = resolve("#222222", on: "#555555")
-        XCTAssertEqual(darkInk.hex, "#000000")
+        XCTAssertEqual(darkInk.hex, "#12110F")
         XCTAssertGreaterThan(SpineContrast.lab(lightenedCloth).l, lightness("#555555"))
-        XCTAssertGreaterThanOrEqual(darkLc, 75)
+        XCTAssertGreaterThanOrEqual(darkLc, 60)
 
-        // White on mid-tone blue passes APCA 75 but not WCAG 4.5:1, which the contract requires.
+        // White on mid-tone blue passes the default vibrant floor (APCA >= 60, WCAG >= 3.5)
+        // unchanged, and still enforces a stricter caller-supplied WCAG floor when requested.
         let white = ColorValue(hex: "#FFFFFF")!
         let blue = ColorValue(hex: "#007EBE")!
-        XCTAssertGreaterThanOrEqual(abs(SpineContrast.apca(text: white, background: blue)), 75)
-        XCTAssertLessThan(white.contrast(with: blue), 4.5)
-        let pair = SpineContrast.resolve(foreground: white, background: blue, minimumLc: 75)
-        XCTAssertGreaterThanOrEqual(pair.foreground.contrast(with: pair.background), 4.5)
+        let defaultPair = SpineContrast.resolve(foreground: white, background: blue)
+        XCTAssertEqual(defaultPair.foreground, white)
+        XCTAssertEqual(defaultPair.background, blue)
         XCTAssertGreaterThanOrEqual(
-            abs(SpineContrast.apca(text: pair.foreground, background: pair.background)), 75)
+            defaultPair.foreground.contrast(with: defaultPair.background), 3.5)
+        XCTAssertGreaterThanOrEqual(
+            abs(
+                SpineContrast.apca(text: defaultPair.foreground, background: defaultPair.background)
+            ),
+            60)
+        let strictPair = SpineContrast.resolve(
+            foreground: white, background: blue, minimumLc: 75, minimumWCAG: 4.5)
+        XCTAssertGreaterThanOrEqual(
+            strictPair.foreground.contrast(with: strictPair.background), 4.5)
+        XCTAssertGreaterThanOrEqual(
+            abs(SpineContrast.apca(text: strictPair.foreground, background: strictPair.background)),
+            75)
     }
 
     func testDesignValidatesOptionalFontFields() throws {

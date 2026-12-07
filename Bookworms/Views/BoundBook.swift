@@ -107,6 +107,8 @@ struct BoundBook: View {
         case .back:
             look.background.color
         case .spine:
+            let hasEdgeSurface =
+                look.surface?.style == "extendedEdge" || look.surface?.style == "bandedEdge"
             // The cloth squares `SpineView`'s corners as the shading fades in.
             SpineView(book: book, look: look)
                 .background(
@@ -117,7 +119,7 @@ struct BoundBook: View {
                     .fill(look.background.color)
                 )
                 .overlay(alignment: .top) {
-                    if !edge.isEmpty {
+                    if !edge.isEmpty, !hasEdgeSurface {
                         LinearGradient(
                             colors: edge.map(\.color), startPoint: .leading, endPoint: .trailing
                         )
@@ -252,6 +254,7 @@ struct BoundBookModel {
         let square = hard ? 3.5 * mm : 0
         let bevel = max(1, 1.2 * mm)
         let cloth = look.background
+        let headBoard = look.surface?.headBoard.flatMap(ColorValue.init(hex:)) ?? cloth
         spineReach = Self.spineFold * thickness
         coverReach = 3 * mm
 
@@ -295,14 +298,16 @@ struct BoundBookModel {
             }
             var marks: [Mark] = []
             // The board's rim: head, tail, and fore edge, each rounded across its thickness.
-            func rim(_ normal: SIMD3<Double>, _ corners: [SIMD3<Double>]) {
+            func rim(
+                _ normal: SIMD3<Double>, _ corners: [SIMD3<Double>], tint: ColorValue = cloth
+            ) {
                 guard camera.sees(corners.reduce(.zero, +) / 4, facing: normal) else { return }
                 let out = simd_normalize(normal + face)
                 let back = simd_normalize(normal - face)
                 let shades = [out, normal, normal, back].map(camera.shade)
                 let gradient = Gradient(
                     stops: zip(shades, [0, 0.35, 0.65, 1])
-                        .map { .init(color: cloth.shaded($0), location: $1) })
+                        .map { .init(color: tint.shaded($0), location: $1) })
                 marks.append(
                     Mark(
                         path: camera.path(corners),
@@ -316,7 +321,8 @@ struct BoundBookModel {
                     [
                         [-bigX, y, outside], [bigX, y, outside], [bigX, y, inside],
                         [-bigX, y, inside],
-                    ]
+                    ],
+                    tint: y < 0 ? headBoard : cloth
                 )
             }
             rim(
@@ -539,7 +545,8 @@ struct BoundBookModel {
     ) -> [Mark] {
         guard camera.sees([start.x, y, 0], facing: normal) else { return [] }
         let shade = camera.shade(normal)
-        let colors = [look.accent.shaded(shade), look.foreground.shaded(shade)]
+        let bandColor = SpineSurface.headbandColor(accent: look.accent, cloth: look.background)
+        let colors = [bandColor.shaded(shade), look.foreground.shaded(shade)]
         let pieces = max(1, Int((simd_distance(start, end) / 1.4).rounded()))
         return (0..<pieces)
             .map { piece in

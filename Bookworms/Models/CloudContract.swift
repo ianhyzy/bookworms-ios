@@ -648,7 +648,7 @@ struct SpineSurface: Codable, Sendable, Hashable {
 
     /// Validates the surface geometry, hex formats, and 3.5:1 WCAG contrast against `foreground`
     /// and `background` (when `grid == nil`) or the sampled title and tail grid zones.
-    fileprivate func isValid(foreground: ColorValue, background: ColorValue) -> Bool {
+    func isValid(foreground: ColorValue, background: ColorValue) -> Bool {
         guard ["extendedEdge", "bandedEdge", "solidRuled"].contains(style) else { return false }
         if let titleLead, !(titleLead.isFinite && (0.10...0.28).contains(titleLead)) {
             return false

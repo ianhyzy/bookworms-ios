@@ -129,7 +129,12 @@ struct Book3DView: View {
             look.background.color
         case .spine:
             SpineView(book: book, look: look)
-        case .top, .bottom:
+        case .top:
+            PageEdgeView(
+                board: (look.surface?.headBoard.flatMap(ColorValue.init(hex:)) ?? look.background)
+                    .color,
+                linesRunHorizontally: true)
+        case .bottom:
             PageEdgeView(board: look.background.color, linesRunHorizontally: true)
         case .foreEdge:
             PageEdgeView(board: look.background.color, linesRunHorizontally: false)

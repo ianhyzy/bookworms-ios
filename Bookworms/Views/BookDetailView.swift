@@ -2410,6 +2410,9 @@ private struct SpineDesignCard: View {
 
     private func look(with colors: SpineColors) -> SpineLook {
         var look = look
+        if colors != Self.colors(of: look) {
+            look.surface = nil
+        }
         look.background = colors.background
         look.foreground = colors.foreground
         look.accent = colors.accent

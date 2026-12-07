@@ -539,7 +539,7 @@ actor BookAnalyzer {
                         uppercase: uppercase,
                         palette: palette, book: book, accountID: accountID,
                         workItemHash: workItemHash, coverHash: cover.hash,
-                        provenance: status.provenance, reading: record)
+                        coverImage: cover.image, provenance: status.provenance, reading: record)
                 }
                 usesSystemFace = true
             }
@@ -555,6 +555,7 @@ actor BookAnalyzer {
             style: Self.style(of: best.family), font: nil, uppercase: uppercase, palette: palette,
             book: book,
             accountID: accountID, workItemHash: workItemHash, coverHash: cover.hash,
+            coverImage: cover.image,
             provenance: tokens.isEmpty ? nil : tokens.joined(separator: " "), reading: record)
     }
 
@@ -713,7 +714,7 @@ actor BookAnalyzer {
         let ink: ColorValue
         if lettering != nil, hypot(titleInk.a, titleInk.b) >= 0.08,
             (titleInk.l < 0.5) == darkInk,
-            SpineContrast.resolve(foreground: hue, background: background, minimumLc: 75)
+            SpineContrast.resolve(foreground: hue, background: background)
                 == (hue, background)
         {
             ink = hue
@@ -729,12 +730,13 @@ actor BookAnalyzer {
             accent: muted(palette.first { $0 != ground } ?? ground), weight: weight)
     }
 
-    /// `color` with its OKLCH chroma capped as on dyed bookcloth: up to 0.12 at mid and dark
-    /// lightness, falling to 0.05 at a paper-light 0.9, so bright colors become pastels.
+    /// `color` with its OKLCH chroma capped so true cover reds, blues, and yellows stay vivid
+    /// while neon extremes are gently tamed: up to 0.195 through mid-lightness, tapering above
+    /// 0.78 lightness.
     static func muted(_ color: ColorValue) -> ColorValue {
         let lab = SpineContrast.lab(color)
         let chroma = hypot(lab.a, lab.b)
-        let limit = 0.12 - max(0, lab.l - 0.7) * 0.35
+        let limit = 0.195 - max(0, lab.l - 0.78) * 0.30
         guard chroma > limit else { return color }
         let scale = limit / chroma
         return SpineContrast.color(SpineContrast.Lab(l: lab.l, a: lab.a * scale, b: lab.b * scale))
@@ -840,6 +842,47 @@ actor BookAnalyzer {
 
     /// The moods that let playful faces in (`families(for:tags:atlas:)`).
     static let playfulMoods: Set<String> = ["Playful", "Cute", "Childlike", "Happy", "Excited"]
+
+    /// Expressive moods that admit same-stroke display and non-gimmick themed families when the
+    /// reading names no explicit theme (`families(for:tags:atlas:)`, `moodPenalties(_:for:tags:)`).
+    static let expressiveMoods: Set<String> = [
+        "Futuristic", "Artistic", "Innovative", "Fancy",
+        "Playful", "Cute", "Childlike", "Happy", "Excited",
+    ]
+
+    /// Novelty themes that stay gated on an explicit `reading.themes` match even under an
+    /// expressive mood.
+    private static let gimmickThemes: Set<String> = [
+        "Pixel", "Stencil", "Woodtype", "Inline", "Outline", "Shaded",
+        "Distressed", "Graffiti", "Horror", "Blackletter", "Brush", "Wacky",
+        "Notdef", "Lombardic",
+    ]
+
+    /// Family-name words that stay gated on an explicit `reading.themes` match.
+    private static let gimmickNameWords = [
+        "Stencil", "Pixel", "Tint", "Bubbles", "Burned", "Moonrocks", "Doodle", "Puddles",
+        "Inline", "Outline",
+    ]
+
+    /// The letterform groups that expressive mood expansion may admit for `reading`, or `nil`
+    /// when `reading` picks a dedicated category (blackletter, script, or monospace).
+    private static func allowedExpressiveGroups(for reading: CoverReading)
+        -> Set<SpineFontTags.Group>?
+    {
+        if reading.category == "serif" || reading.category == "slab serif" {
+            return [.serif, .slab]
+        }
+        if reading.category == "blackletter" || reading.category == "script"
+            || ["handwriting", "brush or marker", "calligraphy"].contains(reading.making)
+            || reading.category == "monospace or typewriter"
+        {
+            return nil
+        }
+        if reading.category == "sans serif" {
+            return [.sans]
+        }
+        return [.serif, .slab, .sans]
+    }
 
     /// `reading` with the answers taken back that the measurements contradict.
     ///
@@ -954,7 +997,34 @@ actor BookAnalyzer {
             pool = faces([.serif, .slab, .sans], in: calm)
         }
         let shortlist = pool.filter { tags.score($0, anyOf: subclassTags(reading.subclass)) >= 50 }
-        return shortlist.count >= 6 ? shortlist : pool
+        let selected = shortlist.count >= 6 ? shortlist : pool
+
+        let activeExpressive = reading.moods.filter(Self.expressiveMoods.contains)
+        guard reading.themes.isEmpty, !activeExpressive.isEmpty,
+            let allowedGroups = Self.allowedExpressiveGroups(for: reading)
+        else { return selected }
+
+        var expanded = Set(selected)
+        for family in calm {
+            guard !expanded.contains(family),
+                !Self.gimmickNameWords.contains(where: { family.contains($0) }),
+                let group = tags.group(of: family), allowedGroups.contains(group)
+            else { continue }
+            switch tags.identity(of: family) {
+            case .display?, .serif?, .slab?, .sans?:
+                break
+            case .themed(let theme)?:
+                guard !Self.gimmickThemes.contains(theme) else { continue }
+            case .blackletter?, .script?, .monospace?, nil:
+                continue
+            }
+            let bestExpr =
+                activeExpressive.map { tags.score(family, "Expressive/\($0)") }.max() ?? 0
+            if bestExpr >= 60 {
+                expanded.insert(family)
+            }
+        }
+        return expanded.sorted()
     }
 
     /// The Google Fonts subclass tags a reading's subclass shortlists, merging subclasses a
@@ -978,19 +1048,31 @@ actor BookAnalyzer {
         }
     }
 
-    /// How far each of `families` is from the reading's moods: 1 minus the mean of its Google
-    /// Fonts scores for them, from 0 to 1, which the ranking adds to its score
-    /// (`TitleLettering.rank(_:for:composed:penalties:)`), so mood only settles close matches.
+    /// How far each of `families` is from the reading's moods, which the ranking adds to its
+    /// score (`TitleLettering.rank(_:for:composed:penalties:)`). Plain readings use `1 - mean / 100`
+    /// so mood only settles close matches; readings with expressive moods and no explicit theme
+    /// weight the expressive match (`1.6 * (1 - (0.45 * meanAll + 0.55 * maxExpr) / 100)`) so
+    /// genuine expressive display families can beat generic zero-mood faces when letterforms fit.
     static func moodPenalties(
         _ families: [String], for reading: CoverReading?, tags: SpineFontTags? = .shared
     ) -> [String: Double] {
-        guard let moods = reading?.moods, !moods.isEmpty, let tags else { return [:] }
+        guard let reading, !reading.moods.isEmpty, let tags else { return [:] }
+        let activeExpressive =
+            reading.themes.isEmpty && Self.allowedExpressiveGroups(for: reading) != nil
+            ? reading.moods.filter(Self.expressiveMoods.contains) : []
         return Dictionary(
             uniqueKeysWithValues: families.map { family in
-                let mean =
-                    Double(moods.map { tags.score(family, "Expressive/\($0)") }.reduce(0, +))
-                    / Double(moods.count)
-                return (family, 1 - mean / 100)
+                let meanAll =
+                    Double(
+                        reading.moods.map { tags.score(family, "Expressive/\($0)") }.reduce(0, +))
+                    / Double(reading.moods.count)
+                if !activeExpressive.isEmpty {
+                    let maxExpr = Double(
+                        activeExpressive.map { tags.score(family, "Expressive/\($0)") }.max() ?? 0)
+                    let blended = 0.45 * meanAll + 0.55 * maxExpr
+                    return (family, (1.0 - blended / 100.0) * 1.6)
+                }
+                return (family, 1 - meanAll / 100)
             })
     }
 
@@ -1493,18 +1575,36 @@ actor BookAnalyzer {
     }
 
     /// Builds and validates the design from the model's choice, set in `font` or, when it is
-    /// `nil`, in the style's system typeface alone. `reading` records what chose it.
+    /// `nil`, in the style's system typeface alone. When `coverImage` is supplied, also builds a
+    /// deterministic `SpineSurface` (`SpineSurfaceBuilder`) and updates `backgroundHex` and
+    /// `foregroundHex` while preserving `accentHex`. `reading` records what chose it.
     static func design(
         choice: DesignChoice, style: SpineFontStyle,
         font: (family: String, instance: DownloadedFont)?, uppercase: Bool,
         palette: [ColorValue], book: CloudBook, accountID: String, workItemHash: String,
-        coverHash: String, provenance: String? = nil, reading: SpineChoice? = nil
+        coverHash: String, coverImage: CGImage? = nil, provenance: String? = nil,
+        reading: SpineChoice? = nil
     ) throws -> SpineDesignV1 {
         // The background may move in lightness when the ink alone cannot reach the target.
-        let (foreground, background) = SpineContrast.resolve(
-            foreground: choice.ink, background: choice.background, minimumLc: 75)
+        let (resolvedInk, resolvedBackground) = SpineContrast.resolve(
+            foreground: choice.ink, background: choice.background)
         let accent = CoverPalette.readableAccent(
-            for: background, proposed: choice.accent, palette: palette)
+            for: resolvedBackground, proposed: choice.accent, palette: palette)
+        let background: ColorValue
+        let foreground: ColorValue
+        let surface: SpineSurface?
+        if let coverImage,
+            let built = SpineSurfaceBuilder.build(
+                from: coverImage, modelCloth: resolvedBackground, modelInk: resolvedInk)
+        {
+            background = built.background
+            foreground = built.foreground
+            surface = built.surface
+        } else {
+            background = resolvedBackground
+            foreground = resolvedInk
+            surface = nil
+        }
         let design = SpineDesignV1(
             version: 1, accountID: accountID, bookID: book.id,
             workItemHash: workItemHash, coverHash: coverHash,
@@ -1513,7 +1613,8 @@ actor BookAnalyzer {
             accentHex: accent.hex, typeface: style.fallbackTypeface,
             weight: choice.weight, uppercase: uppercase,
             fontFamily: font?.family, fontPostScriptName: font?.instance.postScriptName,
-            instanceWeight: font?.instance.weight, provenance: provenance, choice: reading)
+            instanceWeight: font?.instance.weight, provenance: provenance, choice: reading,
+            surface: surface)
         try design.validate()
         return design
     }
