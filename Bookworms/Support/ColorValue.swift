@@ -29,15 +29,21 @@ struct ColorValue: Hashable, Sendable {
     }
 
     func contrast(with other: Self) -> Double {
-        let upper = max(relativeLuminance, other.relativeLuminance)
-        let lower = min(relativeLuminance, other.relativeLuminance)
-        return (upper + 0.05) / (lower + 0.05)
+        Self.contrastRatio(relativeLuminance, other.relativeLuminance)
+    }
+
+    static func contrastRatio(_ l1: Double, _ l2: Double) -> Double {
+        (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
     }
 
     /// WCAG relative luminance, 0 for black through 1 for white.
     var relativeLuminance: Double {
-        func linear(_ value: Int) -> Double {
-            let channel = Double(value) / 255
+        Self.relativeLuminance(red: Double(red), green: Double(green), blue: Double(blue))
+    }
+
+    static func relativeLuminance(red: Double, green: Double, blue: Double) -> Double {
+        func linear(_ value: Double) -> Double {
+            let channel = max(0, min(1, value / 255))
             return channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
         }
         return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)

@@ -2409,11 +2409,7 @@ private struct SpineDesignCard: View {
     }
 
     private func look(with colors: SpineColors) -> SpineLook {
-        var look = look
-        look.background = colors.background
-        look.foreground = colors.foreground
-        look.accent = colors.accent
-        return look
+        look.previewing(colors)
     }
 
     private func note(_ text: String, systemImage: String) -> some View {

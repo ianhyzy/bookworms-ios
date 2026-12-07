@@ -34,6 +34,9 @@ struct SpineLettering: Equatable {
     /// Whether `author` fits `authorWidth` at `authorSize`. A surname that fits no form doesn't,
     /// and the spine scales it down into its room.
     var authorFits: Bool
+    /// Measured horizontal room in points between the title's trailing edge and the author's
+    /// leading edge, used to decide whether a `solidRuled` spine has space for a center dot.
+    var gapWidth: CGFloat = 0
 
     /// How many times larger two lines must letter a title to take it off one line.
     static let twoLineGain: CGFloat = 1.25
@@ -54,14 +57,26 @@ struct SpineLettering: Equatable {
         length * 0.035 + thickness * 0.25
     }
 
+    /// The leading margin of a spine `length` long and `thickness` thick, shifted past a top cap
+    /// when `titleLead` is set.
+    static func leadingInset(length: CGFloat, thickness: CGFloat, titleLead: Double?) -> CGFloat {
+        let base = inset(length: length, thickness: thickness)
+        guard let titleLead else { return base }
+        return max(base, length * CGFloat(titleLead))
+    }
+
     /// `title` and `author` lettered on a spine `length` long and `thickness` thick, in `font`
     /// at each size.
     static func measure(
         title: String, author: String, length: CGFloat, thickness: CGFloat,
+        titleLead: Double? = nil,
         font: @escaping (CGFloat) -> CTFont
     ) -> SpineLettering {
-        Rule(font: font, title: title, author: author, length: length, thickness: thickness)
-            .lettering()
+        Rule(
+            font: font, title: title, author: author, length: length, thickness: thickness,
+            titleLead: titleLead
+        )
+        .lettering()
     }
 
     private struct Key: Hashable {
@@ -69,23 +84,25 @@ struct SpineLettering: Equatable {
         let author: String
         let length: CGFloat
         let thickness: CGFloat
+        let titleLead: Double?
         let font: String
     }
     @MainActor private static var saved: [Key: SpineLettering] = [:]
 
-    /// `measure(title:author:length:thickness:font:)` in `look`'s font, kept for the next spine
-    /// of the same text, font, and size, so a view's body measures a spine once. A book that
-    /// flies to its details measures a new size on each frame, so the cache is bounded.
+    /// `measure(title:author:length:thickness:titleLead:font:)` in `look`'s font, kept for the
+    /// next spine of the same text, font, and size, so a view's body measures a spine once. A book
+    /// that flies to its details measures a new size on each frame, so the cache is bounded.
     @MainActor static func cached(
         title: String, author: String, length: CGFloat, thickness: CGFloat, look: SpineLook
     ) -> SpineLettering {
+        let lead = look.surface?.titleLead
         let key = Key(
             title: title, author: author, length: length, thickness: thickness,
-            font: look.fontKey)
+            titleLead: lead, font: look.fontKey)
         if let lettering = saved[key] { return lettering }
         let lettering = measure(
             title: title, author: author, length: length, thickness: thickness,
-            font: look.coreTextFont(size:))
+            titleLead: lead, font: look.coreTextFont(size:))
         if saved.count >= 4096 { saved.removeAll(keepingCapacity: true) }
         saved[key] = lettering
         return lettering
@@ -104,6 +121,7 @@ private struct Rule {
     let author: String
     let length: CGFloat
     let thickness: CGFloat
+    let titleLead: Double?
     /// The font at 100 points, which the measures per point of size come from.
     private let face: CTFont
     /// The font's line height per point of size.
@@ -111,13 +129,14 @@ private struct Rule {
 
     init(
         font: @escaping (CGFloat) -> CTFont, title: String, author: String, length: CGFloat,
-        thickness: CGFloat
+        thickness: CGFloat, titleLead: Double? = nil
     ) {
         self.font = font
         self.title = title
         self.author = author
         self.length = length
         self.thickness = thickness
+        self.titleLead = titleLead
         let face = font(100)
         self.face = face
         lineHeight = (CTFontGetAscent(face) + CTFontGetDescent(face) + CTFontGetLeading(face)) / 100
@@ -125,7 +144,10 @@ private struct Rule {
 
     private var box: CGFloat { thickness * SpineLettering.boxShare }
     private var width: CGFloat {
-        max(0, length - 2 * SpineLettering.inset(length: length, thickness: thickness))
+        let leading = SpineLettering.leadingInset(
+            length: length, thickness: thickness, titleLead: titleLead)
+        let trailing = SpineLettering.inset(length: length, thickness: thickness)
+        return max(0, length - leading - trailing)
     }
     /// The author's minimum size: a little over a quarter of the thickness and at least 7
     /// points, which keeps a thin spine's name legible on screen, up to 4% of the length.
@@ -158,11 +180,14 @@ private struct Rule {
         {
             chosen = spared
         }
+        let titleWidth = widest(chosen.title.lines, size: chosen.title.size)
+        let gapWidth = max(0, width - titleWidth - chosen.author.width)
         return SpineLettering(
             titleLines: chosen.title.lines, titleSize: chosen.title.size,
             titlePitch: chosen.title.pitch, titleShift: chosen.title.shift,
             author: chosen.author.text, authorSize: chosen.author.size,
-            authorWidth: chosen.author.width, authorFits: chosen.author.fits)
+            authorWidth: chosen.author.width, authorFits: chosen.author.fits,
+            gapWidth: gapWidth)
     }
 
     /// The row with the author's large forms allowed or not.

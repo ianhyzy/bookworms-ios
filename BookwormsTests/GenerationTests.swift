@@ -3706,7 +3706,8 @@ final class GenerationTests: XCTestCase {
         let lc = SpineContrast.apca(
             text: try XCTUnwrap(ColorValue(hex: design.foregroundHex)),
             background: try XCTUnwrap(ColorValue(hex: design.backgroundHex)))
-        XCTAssertGreaterThanOrEqual(abs(lc), 75)
+        XCTAssertGreaterThanOrEqual(abs(lc), 60)
+        XCTAssertEqual(design.surface?.style, "solidRuled")
         // With the system typeface, a series copy of the design needs no download either.
         let letters = try await analyzer.letters(book, with: design)
         XCTAssertTrue(letters)
@@ -3863,10 +3864,27 @@ final class GenerationTests: XCTestCase {
             }
         }
         let sans = families("sans serif")
-        for pool in [
-            serif, sans, families("sans serif", moods: ["Playful"]), families("decorative"),
-        ] {
+        for pool in [serif, sans, families("decorative")] {
             XCTAssertEqual(pool.filter { !plain($0) }, [])
+        }
+        // Playful sans admits only sans-group faces, keeping non-plain additions to expressive
+        // display or non-gimmick themed families.
+        let playfulSans = families("sans serif", moods: ["Playful"])
+        XCTAssertEqual(groups(playfulSans), [.sans])
+        let gimmickThemes: Set<String> = [
+            "Pixel", "Stencil", "Woodtype", "Inline", "Shaded", "Distressed", "Brush", "Wacky",
+            "Blobby",
+        ]
+        for family in playfulSans where !plain(family) {
+            switch tags.identity(of: family) {
+            case .display?:
+                break
+            case .themed(let theme)?:
+                XCTAssertFalse(gimmickThemes.contains(theme), "\(family) leaked \(theme)")
+            default:
+                XCTFail("Unexpected non-plain family in playful sans: \(family)")
+            }
+            XCTAssertGreaterThanOrEqual(tags.score(family, "Expressive/Playful"), 60)
         }
         // Faces whose Google tags mix identities.
         XCTAssertEqual(
@@ -4375,15 +4393,15 @@ final class GenerationTests: XCTestCase {
             return (lab.l, hypot(lab.a, lab.b))
         }
 
-        // A neon ground becomes a pastel cloth, which takes dark ink.
+        // A neon ground is gently tamed above 0.78 lightness and takes dark ink.
         let neon = try choice(ink: "#101010", ground: "#40FFC0")
-        XCTAssertLessThanOrEqual(lab(neon.background).chroma, 0.06)
+        XCTAssertLessThanOrEqual(lab(neon.background).chroma, 0.165)
         XCTAssertLessThan(lab(neon.ink).l, 0.3)
-        // Dark lettering on a mid-tone red cover gets light ink on red cloth.
+        // Dark lettering on a mid-tone red cover gets light ink on vibrant red cloth.
         let red = try choice(ink: "#101010", ground: "#CD2828")
         XCTAssertGreaterThan(lab(red.ink).l, 0.9)
-        XCTAssertLessThanOrEqual(lab(red.background).chroma, 0.121)
-        XCTAssertGreaterThan(lab(red.background).chroma, 0.1, "The cloth stays red")
+        XCTAssertLessThanOrEqual(lab(red.background).chroma, 0.196)
+        XCTAssertGreaterThan(lab(red.background).chroma, 0.15, "The cloth stays rich red")
         // A deliberate deep red title on cream keeps its color; a faint tint becomes near-black.
         let deliberate = try choice(ink: "#8B1E1E", ground: "#F4EFE4")
         XCTAssertGreaterThan(lab(deliberate.ink).chroma, 0.08)

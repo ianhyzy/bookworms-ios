@@ -214,6 +214,7 @@ struct SpineLook: Equatable, Sendable {
     var weight: Int
     var uppercase: Bool
     var isCondensed: Bool
+    var surface: SpineSurface? = nil
 
     init(book: CloudBook, design: SpineDesignV1?, face: FontFace?) {
         if let design, let background = ColorValue(hex: design.backgroundHex),
@@ -229,6 +230,7 @@ struct SpineLook: Equatable, Sendable {
             uppercase = design.uppercase
             isCondensed =
                 design.fontFamily.flatMap(SpineFamily.init(rawValue:))?.style == .condensedSans
+            surface = design.surface
             return
         }
         // The Apple TV's fallback cloths and faces (`SpineStyle.fallback`), keyed by series so a
@@ -242,6 +244,20 @@ struct SpineLook: Equatable, Sendable {
         weight = seed.isMultiple(of: 2) ? 700 : 600
         uppercase = false
         isCondensed = !seed.isMultiple(of: 2)
+        surface = nil
+    }
+
+    /// A preview copy with `colors` applied, clearing any cover-matched `surface` once the colors
+    /// differ from this look's so the reader sees flat cloth while picking colors.
+    func previewing(_ colors: SpineColors) -> SpineLook {
+        var copy = self
+        if colors != SpineColors(background: background, foreground: foreground, accent: accent) {
+            copy.surface = nil
+        }
+        copy.background = colors.background
+        copy.foreground = colors.foreground
+        copy.accent = colors.accent
+        return copy
     }
 
     /// The title font at `size`: the downloaded face, else the system design and weight.
