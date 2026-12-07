@@ -6,9 +6,9 @@ struct SpineColors: Hashable, Sendable {
     var foreground: ColorValue
     var accent: ColorValue
 
-    /// Whether the lettering reaches the 4.5:1 contrast with the cloth that
+    /// Whether the lettering reaches the 3.5:1 contrast with the cloth that
     /// `SpineDesignV1.validate()` and every reader of the design require.
-    var isReadable: Bool { background.contrast(with: foreground) >= 4.5 }
+    var isReadable: Bool { background.contrast(with: foreground) >= 3.5 }
 }
 
 /// What a generation run does with a book's saved design.
@@ -98,7 +98,7 @@ extension SpineDesignV1 {
         }
         return rebuilt(
             workItemHash: workItemHash, coverHash: coverHash, colors: colors,
-            provenance: Self.fitted(kept + [token]))
+            provenance: Self.fitted(kept + [token]), surface: nil)
     }
 
     /// Returns this design set in `family`, the reader's choice: its instance `postScriptName`,
@@ -177,7 +177,7 @@ extension SpineDesignV1 {
         if !sameWork, let colors,
             rebuilt(
                 workItemHash: design.workItemHash, coverHash: coverHash, colors: colors,
-                provenance: provenance) == design
+                provenance: provenance, surface: surface) == design
         {
             return false
         }
@@ -231,7 +231,7 @@ extension SpineDesignV1 {
         return .save(
             rebuilt(
                 workItemHash: workItemHash, coverHash: self.coverHash, colors: colors,
-                provenance: provenance))
+                provenance: provenance, surface: surface))
     }
 
     /// Whether this design comes from another cover than the one the reader chose, so a run
@@ -279,7 +279,8 @@ extension SpineDesignV1 {
             fontPostScriptName: source.fontPostScriptName, instanceWeight: source.instanceWeight,
             provenance: String(
                 (["series-reuse:\(source.bookID)"] + source.tierTokens)
-                    .joined(separator: " ").prefix(80)))
+                    .joined(separator: " ").prefix(80)),
+            surface: source.surface)
     }
 
     /// Whether this design is a series copy of `source` as `source` is now
@@ -351,7 +352,8 @@ extension SpineDesignV1 {
     }
 
     private func rebuilt(
-        workItemHash: String, coverHash: String, colors: SpineColors, provenance: String?
+        workItemHash: String, coverHash: String, colors: SpineColors, provenance: String?,
+        surface: SpineSurface?
     ) -> SpineDesignV1 {
         SpineDesignV1(
             version: version, accountID: accountID, bookID: bookID, workItemHash: workItemHash,
@@ -359,6 +361,7 @@ extension SpineDesignV1 {
             backgroundHex: colors.background.hex, foregroundHex: colors.foreground.hex,
             accentHex: colors.accent.hex, typeface: typeface, weight: weight,
             uppercase: uppercase, fontFamily: fontFamily, fontPostScriptName: fontPostScriptName,
-            instanceWeight: instanceWeight, provenance: provenance, choice: choice)
+            instanceWeight: instanceWeight, provenance: provenance, choice: choice, surface: surface
+        )
     }
 }

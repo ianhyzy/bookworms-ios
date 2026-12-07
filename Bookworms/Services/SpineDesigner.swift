@@ -17,9 +17,19 @@ import UniformTypeIdentifiers
 /// the same questions with the same schemas.
 struct SpineDesigner: Hashable, Sendable {
     enum Provider: String, CaseIterable, Identifiable, Decodable, Sendable {
-        case apple, anthropic, openAI, google, custom
+        case apple, bookworms, anthropic, openAI, google, custom
+
+        /// Providers offered in the settings **Model** picker.
+        static var pickerCases: [Provider] { allCases.filter { $0 != .bookworms } }
 
         var id: Self { self }
+
+        /// Whether the provider runs locally without remote endpoints, third-party consent, or
+        /// Keychain API keys.
+        var isBuiltIn: Bool { self == .apple || self == .bookworms }
+
+        /// Whether requests authenticate with a reader-supplied Keychain API key.
+        var needsAPIKey: Bool { !isBuiltIn && self != .custom }
 
         /// The choice's name as the **Model** picker lists it. Only third-party providers'
         /// names go into messages, because the Apple choice's name marks it as the default. In
@@ -33,6 +43,7 @@ struct SpineDesigner: Hashable, Sendable {
             #else
                 case .apple: "Apple (default)"
             #endif
+            case .bookworms: "Bookworms"
             case .anthropic: "Anthropic"
             case .openAI: "OpenAI"
             case .google: "Google Gemini"
@@ -42,13 +53,13 @@ struct SpineDesigner: Hashable, Sendable {
 
         /// The model a new choice of this provider starts with: the recommended model of
         /// `DesignModels`, each provider's fast, low-cost tier. The reader can pick or type
-        /// another. Empty for the Apple choice and the custom endpoint.
+        /// another. Empty for built-in providers and the custom endpoint.
         var defaultModel: String { DesignModels.bundled.recommended(for: self)?.id ?? "" }
 
         /// The endpoint for the provider's API. A custom provider names its own.
         var defaultBaseURL: String {
             switch self {
-            case .apple, .custom: ""
+            case .apple, .bookworms, .custom: ""
             case .anthropic: "https://api.anthropic.com/v1"
             case .openAI: "https://api.openai.com/v1"
             case .google: "https://generativelanguage.googleapis.com/v1beta"
@@ -159,10 +170,10 @@ struct SpineDesigner: Hashable, Sendable {
 
     /// Whether the reader allowed `provider` to receive each book's cover, title, and author on
     /// this device, which an alert asks before the provider's first key saves
-    /// (`SpineDesignerSettings`). Apple's models need no consent. Every request to a provider
-    /// checks it (`requestKey(loadKey:)`).
+    /// (`SpineDesignerSettings`). Built-in providers need no consent. Every request to a remote
+    /// provider checks it (`requestKey(loadKey:)`).
     static func hasConsent(of provider: Provider) -> Bool {
-        provider == .apple || defaults.bool(forKey: consentKey(provider))
+        provider.isBuiltIn || defaults.bool(forKey: consentKey(provider))
     }
 
     /// Remembers on this device that the reader allowed `provider` (`hasConsent(of:)`).
@@ -214,6 +225,7 @@ struct SpineDesigner: Hashable, Sendable {
     ) {
         switch provider {
         case .apple: return ("Choose a provider.", false)
+        case .bookworms: return ("Model not downloaded.", false)
         case .custom where !hasWebAddress: return (Self.missingBaseURLMessage, false)
         default: break
         }
@@ -243,6 +255,7 @@ struct SpineDesigner: Hashable, Sendable {
     /// asks for consent, the key or a custom endpoint's base URL. `loadKey` reads the key; tests
     /// pass their own.
     func requestKey(loadKey: (() throws -> String?)? = nil) -> RequestKey {
+        guard !provider.isBuiltIn else { return .key("") }
         guard Self.hasConsent(of: provider) else {
             return .missing(provider == .custom ? Self.missingBaseURLMessage : missingKeyMessage)
         }
@@ -255,7 +268,7 @@ struct SpineDesigner: Hashable, Sendable {
             key = ""
         }
         // A custom endpoint may need no key.
-        if key.isEmpty, provider != .custom { return .missing(missingKeyMessage) }
+        if key.isEmpty, provider.needsAPIKey { return .missing(missingKeyMessage) }
         return .key(key)
     }
 
@@ -648,8 +661,8 @@ enum ProviderHTTP {
                 request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             }
             body = openAIBody(conversation, schema: schema, designer: designer)
-        case .apple:
-            preconditionFailure("Apple's models answer through LanguageModelSession directly.")
+        case .apple, .bookworms:
+            preconditionFailure("On-device models never send HTTP requests.")
         }
         request.httpMethod = "POST"
         request.timeoutInterval = 300
@@ -727,7 +740,7 @@ enum ProviderHTTP {
             request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
         case .openAI:
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        case .apple, .custom:
+        case .apple, .bookworms, .custom:
             return nil
         }
         guard let (data, response) = try? await URLSession.shared.data(for: request),
@@ -769,7 +782,7 @@ enum ProviderHTTP {
             let choice = (json?["choices"] as? [[String: Any]])?.first
             let refusal = (choice?["message"] as? [String: Any])?["refusal"] as? String
             return refusal?.isEmpty == false
-        case .apple:
+        case .apple, .bookworms:
             return false
         }
     }

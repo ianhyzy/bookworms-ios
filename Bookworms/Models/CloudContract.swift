@@ -623,6 +623,109 @@ struct SpineChoice: Codable, Sendable, Hashable {
     var candidates: [String] = []
 }
 
+/// The cloth background, ruled bands, and cover-matched accents painted on a book's spine.
+///
+/// Carried as optional JSON inside `SpineDesignV1` and `SeriesLookV1` under schema version 1 so
+/// older readers ignore it cleanly; `SpineDesignV1.validate()` enforces all bounds and contrast
+/// rules on the payload.
+struct SpineSurface: Codable, Sendable, Hashable {
+    /// `"extendedEdge"`, `"bandedEdge"`, or `"solidRuled"`.
+    let style: String
+    /// Row-major uppercase `#RRGGBB` samples (`1...256`, `count % columns == 0`), or `nil` for
+    /// `"solidRuled"`.
+    var grid: [String]? = nil
+    /// Grid column count (`>= 1`) when `grid != nil`, or `nil` for `"solidRuled"`.
+    var columns: Int? = nil
+    /// Normalized vertical seam fractions for `"bandedEdge"` (`1...3` strictly increasing values
+    /// in `0.08...0.92`), or `nil` otherwise.
+    var seams: [Double]? = nil
+    /// Optional uppercase `#RRGGBB` ink for the author tail name.
+    var authorInk: String? = nil
+    /// Optional normalized top inset (`0.10...0.28`) below which the title sits, clear of a top cap.
+    var titleLead: Double? = nil
+    /// Optional uppercase `#RRGGBB` tint for the exposed top board edge.
+    var headBoard: String? = nil
+
+    /// Validates the surface geometry, hex formats, and 3.5:1 WCAG contrast against `foreground`
+    /// and `background` (when `grid == nil`) or the sampled title and tail grid zones.
+    fileprivate func isValid(foreground: ColorValue, background: ColorValue) -> Bool {
+        guard ["extendedEdge", "bandedEdge", "solidRuled"].contains(style) else { return false }
+        if let titleLead, !(titleLead.isFinite && (0.10...0.28).contains(titleLead)) {
+            return false
+        }
+        if let headBoard, ColorValue(hex: headBoard) == nil { return false }
+        let authorColor: ColorValue?
+        if let authorInk {
+            guard let color = ColorValue(hex: authorInk) else { return false }
+            authorColor = color
+        } else {
+            authorColor = nil
+        }
+
+        if style == "solidRuled" {
+            guard grid == nil, columns == nil, seams == nil else { return false }
+            guard foreground.contrast(with: background) >= 3.5 else { return false }
+            if let authorColor, authorColor.contrast(with: background) < 3.5 { return false }
+            return true
+        }
+
+        if style == "bandedEdge" {
+            guard let seams, (1...3).contains(seams.count),
+                seams.allSatisfy({ $0.isFinite && (0.08...0.92).contains($0) }),
+                zip(seams, seams.dropFirst()).allSatisfy(<)
+            else { return false }
+        } else if seams != nil {
+            return false
+        }
+
+        guard let grid, let columns, columns >= 1, (1...256).contains(grid.count),
+            grid.count.isMultiple(of: columns)
+        else { return false }
+        let cells = grid.compactMap(ColorValue.init(hex:))
+        guard cells.count == grid.count else { return false }
+
+        let tailBand = Self.tailBand(seams: seams)
+        let tailStart = tailBand.map { max(0.72, $0.start) } ?? 0.72
+        let tailEnd = tailBand?.end ?? 1.0
+        let titleStart = titleLead ?? 0.0
+        let titleEnd = (tailBand?.start).map { $0 >= 0.55 ? min(0.65, $0) : 0.65 } ?? 0.65
+
+        let rows = cells.count / columns
+        let titleColumns = Self.columns(count: columns, in: titleStart..<titleEnd)
+        let tailColumns = Self.columns(count: columns, in: tailStart..<tailEnd)
+        let tailInk = authorColor ?? foreground
+
+        for row in 0..<rows {
+            let rowOffset = row * columns
+            for col in titleColumns {
+                if cells[rowOffset + col].contrast(with: foreground) < 3.5 { return false }
+            }
+            for col in tailColumns {
+                if cells[rowOffset + col].contrast(with: tailInk) < 3.5 { return false }
+            }
+        }
+        return true
+    }
+
+    private static func tailBand(seams: [Double]?) -> (start: Double, end: Double)? {
+        guard let seams, !seams.isEmpty else { return nil }
+        let edges = [0.0] + seams + [1.0]
+        return zip(edges, edges.dropFirst()).first { $0.0 <= 0.88 && 0.88 < $0.1 }
+    }
+
+    private static func columns(count: Int, in range: Range<Double>) -> [Int] {
+        let matched = (0..<count)
+            .filter { col in
+                let center = (Double(col) + 0.5) / Double(count)
+                return range.contains(center)
+            }
+        if !matched.isEmpty { return matched }
+        let midpoint = (range.lowerBound + range.upperBound) / 2
+        let fallback = min(count - 1, max(0, Int((midpoint * Double(count)).rounded(.down))))
+        return [fallback]
+    }
+}
+
 struct SpineDesignV1: Codable, Sendable, Hashable {
     let version: Int
     let accountID: String
@@ -655,6 +758,9 @@ struct SpineDesignV1: Codable, Sendable, Hashable {
     /// Records saved before it have none, and neither do series copies or designs drawn from a
     /// series look.
     var choice: SpineChoice? = nil
+    /// Optional cover-matched cloth surface (`SpineSurface`). Records saved before it have none,
+    /// and reader recolors clear it (`recolored(_:)`).
+    var surface: SpineSurface? = nil
 
     func validate() throws {
         guard version == 1, !accountID.isEmpty, bookID > 0,
@@ -680,7 +786,8 @@ struct SpineDesignV1: Codable, Sendable, Hashable {
             [backgroundHex, foregroundHex, accentHex].allSatisfy(ColorValue.isValidHex),
             let background = ColorValue(hex: backgroundHex),
             let foreground = ColorValue(hex: foregroundHex),
-            background.contrast(with: foreground) >= 4.5
+            surface.map({ $0.isValid(foreground: foreground, background: background) })
+                ?? (background.contrast(with: foreground) >= 3.5)
         else { throw CompanionError.invalidDesign }
     }
 
@@ -824,6 +931,9 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
     /// When a redesign or an upgrade last made the look again from a new design of a book in its
     /// group (`remade(from:at:)`, `upgraded(from:at:)`); absent until then and in older records.
     var remadeAt: Date? = nil
+    /// Optional cover-matched cloth surface copied from the source design (`SpineSurface`);
+    /// cleared when the look is recolored (`recolored(_:at:)`).
+    var surface: SpineSurface? = nil
 
     var key: SeriesLookKey { SeriesLookKey(seriesID: seriesID, group: group) }
 
@@ -908,7 +1018,7 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
             generatedAt: editedAt ?? createdAt, backgroundHex: backgroundHex,
             foregroundHex: foregroundHex, accentHex: accentHex, typeface: typeface, weight: weight,
             uppercase: uppercase, fontFamily: fontFamily, fontPostScriptName: fontPostScriptName,
-            instanceWeight: instanceWeight, provenance: provenance)
+            instanceWeight: instanceWeight, provenance: provenance, surface: surface)
     }
 
     /// Returns the look with `colors`, edited at `date`.
@@ -917,6 +1027,7 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
         look.backgroundHex = colors.background.hex
         look.foregroundHex = colors.foreground.hex
         look.accentHex = colors.accent.hex
+        look.surface = nil
         look.editedAt = date
         return look
     }
@@ -1015,7 +1126,8 @@ extension SeriesLookV1 {
             accentHex: design.accentHex, typeface: design.typeface, weight: design.weight,
             uppercase: design.uppercase, fontFamily: design.fontFamily,
             fontPostScriptName: design.fontPostScriptName, instanceWeight: design.instanceWeight,
-            provenance: design.tierTokens.isEmpty ? nil : design.tierTokens.joined(separator: " "))
+            provenance: design.tierTokens.isEmpty ? nil : design.tierTokens.joined(separator: " "),
+            surface: design.surface)
     }
 }
 

@@ -1963,7 +1963,7 @@ private struct GenresCard: View {
 /// picked colors at once. The rest of the app shows them, and the library's store saves them, one
 /// second after the last change or when the card leaves (`AppModel.recolor(_:to:)`), so dragging
 /// in the picker neither redraws 3D textures nor writes to iCloud for each frame. Colors whose
-/// text and background contrast less than 4.5:1 show only here, with a note, and are never saved.
+/// text and background contrast less than 3.5:1 show only here, with a note, and are never saved.
 /// Each save registers its undo as the library shows the new colors. A color that differs from
 /// the generator's has a reset (`ColorResetButton`), which sets only that color back and saves it
 /// at once.

@@ -58,15 +58,15 @@ enum ModelTier: Int, Codable, Comparable, Sendable {
     }
 
     /// The tier's name as the Spines tab's **Model** row shows it, naming `designer`'s provider
-    /// for the backup model, such as "Google Gemini with your API key". A custom endpoint may
-    /// need no key, so its name mentions none: it is "OpenAI-compatible endpoint", as design
-    /// credits on every device name it (`designerName(modelToken:)`).
+    /// for the backup model, such as "Google Gemini with your API key". Built-in providers and
+    /// custom endpoints need no key, so their names mention none: e.g. "OpenAI-compatible endpoint"
+    /// or "Bookworms", as design credits on every device name them (`designerName(modelToken:)`).
     func name(backup designer: SpineDesigner) -> String {
         switch self {
         case .privateCloudCompute: "Private Cloud Compute"
         case .backup:
-            designer.provider == .custom
-                ? designer.provider.name : "\(designer.provider.name) with your API key"
+            designer.provider.needsAPIKey
+                ? "\(designer.provider.name) with your API key" : designer.provider.name
         case .onDevice: "Apple on-device model"
         case .local: "Default styling"
         }

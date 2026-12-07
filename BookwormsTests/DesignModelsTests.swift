@@ -21,6 +21,7 @@ final class DesignModelsTests: XCTestCase {
         date.locale = Locale(identifier: "en_US_POSIX")
         XCTAssertNotNil(date.date(from: list.checked), "checked is a yyyy-MM-dd date")
         XCTAssertNil(list.models[.apple])
+        XCTAssertNil(list.models[.bookworms])
         XCTAssertNil(list.models[.custom], "The custom endpoint has only the field")
         for provider in presets {
             let models = try XCTUnwrap(list.models[provider], "\(provider)")

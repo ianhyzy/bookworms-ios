@@ -62,7 +62,8 @@ enum SpineContrast {
     }
 
     /// Returns a pair whose absolute APCA contrast reaches `minimumLc` and whose WCAG contrast
-    /// reaches 4.5:1, the rule `SpineDesignV1.validate()` and the Apple TV enforce, when possible.
+    /// reaches 4.5:1 (a stricter floor than the 3.5:1 minimum `SpineDesignV1.validate()` enforces
+    /// for readers), when possible.
     ///
     /// The ink keeps its proposed polarity: dark ink moves toward black and light ink toward white.
     /// If the ink reaches that extreme without passing, the cloth moves away from it, lightening
@@ -72,8 +73,7 @@ enum SpineContrast {
     static func resolve(foreground: ColorValue, background: ColorValue, minimumLc: Double)
         -> (foreground: ColorValue, background: ColorValue)
     {
-        // The shared contract also requires WCAG 4.5:1, which APCA 75 alone can miss on mid-tone
-        // cloth, so a pair passes only when it meets both.
+        // Generators keep WCAG 4.5:1 alongside APCA 75 while readers accept down to 3.5:1.
         func passes(_ ink: ColorValue, _ cloth: ColorValue) -> Bool {
             abs(apca(text: ink, background: cloth)) >= minimumLc && ink.contrast(with: cloth) >= 4.5
         }

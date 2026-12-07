@@ -86,7 +86,7 @@ struct SpineDesignerSettings: View {
     var body: some View {
         Section {
             Picker("Model", selection: $designer.provider) {
-                ForEach(SpineDesigner.Provider.allCases) { Text($0.name).tag($0) }
+                ForEach(SpineDesigner.Provider.pickerCases) { Text($0.name).tag($0) }
             }
             if designer.provider == .custom {
                 TextField("Model name", text: $designer.model, prompt: Text("Model name"))
@@ -100,7 +100,7 @@ struct SpineDesignerSettings: View {
                 .plainEntry()
                 .focused($focus, equals: .baseURL)
                 .onSubmit { commit() }
-            } else if designer.provider != .apple {
+            } else if !designer.provider.isBuiltIn {
                 Picker("Model name", selection: modelChoice) {
                     ForEach(DesignModels.bundled.models[designer.provider] ?? []) { listed in
                         Text(listed.pickerLabel)
@@ -128,7 +128,7 @@ struct SpineDesignerSettings: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            if designer.provider != .apple {
+            if !designer.provider.isBuiltIn {
                 if hasKey {
                     LabeledContent("API key") {
                         HStack {
@@ -228,7 +228,7 @@ struct SpineDesignerSettings: View {
             availabilityCheck?.cancel()
         }
         #if !NO_PCC
-            if designer.provider != .apple {
+            if !designer.provider.isBuiltIn {
                 Section {
                     Toggle("Use this model instead of Private Cloud Compute", isOn: $overridesPCC)
                         .onChange(of: overridesPCC) { _, overrides in
@@ -274,19 +274,23 @@ struct SpineDesignerSettings: View {
             "Private Cloud Compute designs spines, and Apple's on-device model designs when it isn't available."
     #endif
 
-    /// The footer for a third-party `provider`: who bills its requests, what it receives, and
-    /// where the key stays. How many requests a design takes is in the Spines tab's info button
-    /// (`GenerationView.modelInfo`). A custom endpoint may need no key and bill no account, so
-    /// its footer claims neither.
+    /// The footer for `provider`: who bills its requests, what it receives, and where the key
+    /// stays. A custom endpoint may need no key and bill no account, so its footer claims neither.
     private static func providerNote(_ provider: SpineDesigner.Provider) -> String {
-        provider == .custom
-            ? "Your endpoint receives each book's cover, title, and author. Your key, if it needs one, stays on this \(ThisDevice.name)."
-            : "\(provider.name) bills your API account and receives each book's cover, title, and author. Your key stays on this \(ThisDevice.name)."
+        switch provider {
+        case .apple: appleNote
+        case .bookworms: "Bookworms designs spines locally on this Mac."
+        case .custom:
+            "Your endpoint receives each book's cover, title, and author. Your key, if it needs one, stays on this \(ThisDevice.name)."
+        case .anthropic, .openAI, .google:
+            "\(provider.name) bills your API account and receives each book's cover, title, and author. Your key stays on this \(ThisDevice.name)."
+        }
     }
 
     /// The consent alert's text for a third-party `provider`. A custom endpoint is the reader's
     /// own, so the alert calls it "your endpoint", as its footer does.
     static func consentMessage(_ provider: SpineDesigner.Provider) -> String {
+        guard !provider.isBuiltIn else { return "" }
         let name = provider == .custom ? "your endpoint" : provider.name
         return
             "Bookworms will send each book's cover, title, and author to \(name) to design spines."
@@ -399,9 +403,7 @@ struct SpineDesignerSettings: View {
         availabilityCheck?.cancel()
         availabilityNote = nil
         let checked = designer
-        guard hasKey, checked.provider != .apple, checked.provider != .custom,
-            !checked.model.isEmpty
-        else { return }
+        guard hasKey, checked.provider.needsAPIKey, !checked.model.isEmpty else { return }
         availabilityCheck = Task {
             let result = await checked.availability()
             guard !Task.isCancelled, designer.provider == checked.provider,

@@ -966,6 +966,63 @@ final class SeriesLookTests: XCTestCase {
         XCTAssertEqual(attempts, 3)
     }
 
+    func testSeriesLookSurfaceCarriesValidatesClearsOnRecolorAndKeepsOnRefont() async throws {
+        let surface = SpineSurface(
+            style: "bandedEdge", grid: ["#1A2B3C", "#1A2B3C", "#1A2B3C", "#1A2B3C"], columns: 4,
+            seams: [0.24], authorInk: "#F0E0D0", titleLead: 0.20)
+        let source = SpineDesignV1(
+            version: 1, accountID: "42", bookID: 7,
+            workItemHash: String(repeating: "a", count: 64),
+            coverHash: String(repeating: "b", count: 64),
+            generatorVersion: CloudContract.generatorVersion, generatedAt: created,
+            backgroundHex: "#1A2B3C", foregroundHex: "#F0E0D0", accentHex: "#C0A060",
+            typeface: "serif", weight: 700, uppercase: false, fontFamily: "EB Garamond",
+            surface: surface)
+        let key = SeriesLookKey(seriesID: 1018, group: "City Watch|terrypratchett")
+        let createdLook = SeriesLookV1(design: source, key: key, createdAt: created)
+        XCTAssertEqual(createdLook.surface, surface)
+        try createdLook.validate()
+
+        // Invalid surface fails series look validation via storedDesign.
+        var badLook = createdLook
+        badLook.surface = SpineSurface(style: "extendedEdge", grid: ["#F0E0D0"], columns: 1)
+        XCTAssertThrowsError(try badLook.validate())
+
+        // Drawing a design from the look passes surface through.
+        let drawn = createdLook.design(bookID: 9, hashesFrom: design(9))
+        XCTAssertEqual(drawn.surface, surface)
+
+        // Refont keeps surface; recolor clears it.
+        let refonted = createdLook.refonted(
+            family: "Lora", postScriptName: "Lora-Bold", instanceWeight: 700, typeface: "serif",
+            at: created.addingTimeInterval(30))
+        XCTAssertEqual(refonted.surface, surface)
+
+        let recolored = createdLook.recolored(colors, at: created.addingTimeInterval(60))
+        XCTAssertNil(recolored.surface)
+
+        // Remaking from a plain design replaces surface with nil.
+        let remadePlain = createdLook.remade(
+            from: design(7, at: 120), at: created.addingTimeInterval(120))
+        XCTAssertNil(remadePlain.surface)
+
+        // CloudKit store keeps surface on font edit and clears it on color edit.
+        let database = ChangeTagDatabase()
+        let store = try await CloudSpineStore.checked(database)
+        try await database.put(createdLook, type: "SeriesLookV1", name: lookName)
+        try await store.saveReaderEdit(
+            .font(
+                family: "Lora", postScriptName: "Lora-Bold", instanceWeight: 700, typeface: "serif"),
+            at: created.addingTimeInterval(30), to: createdLook)
+        var saved = try await store.seriesLooks(accountID: "42", keys: [key])
+        XCTAssertEqual(saved[key]?.surface, surface)
+
+        try await store.saveReaderEdit(
+            .colors(colors), at: created.addingTimeInterval(60), to: createdLook)
+        saved = try await store.seriesLooks(accountID: "42", keys: [key])
+        XCTAssertNil(saved[key]?.surface)
+    }
+
     /// Returns whether `book` and `other` draw one series look: the same non-nil look key.
     private func sameLook(_ book: CloudBook, _ other: CloudBook) -> Bool {
         guard let key = SeriesDesigns.lookKey(of: book, link: book.seriesLink) else {
@@ -1073,18 +1130,20 @@ extension SeriesLookV1 {
     fileprivate func withGroup(_ group: String) -> SeriesLookV1 {
         SeriesLookV1(
             version: version, accountID: accountID, seriesID: seriesID, group: group,
-            sourceBookID: sourceBookID, origin: origin, createdAt: createdAt,
+            sourceBookID: sourceBookID, origin: origin, createdAt: createdAt, editedAt: editedAt,
             backgroundHex: backgroundHex, foregroundHex: foregroundHex, accentHex: accentHex,
             typeface: typeface, weight: weight, uppercase: uppercase, fontFamily: fontFamily,
-            fontPostScriptName: fontPostScriptName, instanceWeight: instanceWeight)
+            fontPostScriptName: fontPostScriptName, instanceWeight: instanceWeight,
+            provenance: provenance, remadeAt: remadeAt, surface: surface)
     }
 
     fileprivate func withOrigin(_ origin: String) -> SeriesLookV1 {
         SeriesLookV1(
             version: version, accountID: accountID, seriesID: seriesID, group: group,
-            sourceBookID: sourceBookID, origin: origin, createdAt: createdAt,
+            sourceBookID: sourceBookID, origin: origin, createdAt: createdAt, editedAt: editedAt,
             backgroundHex: backgroundHex, foregroundHex: foregroundHex, accentHex: accentHex,
             typeface: typeface, weight: weight, uppercase: uppercase, fontFamily: fontFamily,
-            fontPostScriptName: fontPostScriptName, instanceWeight: instanceWeight)
+            fontPostScriptName: fontPostScriptName, instanceWeight: instanceWeight,
+            provenance: provenance, remadeAt: remadeAt, surface: surface)
     }
 }
