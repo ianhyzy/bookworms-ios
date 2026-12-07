@@ -684,27 +684,48 @@ struct SpineSurface: Codable, Sendable, Hashable {
         let cells = grid.compactMap(ColorValue.init(hex:))
         guard cells.count == grid.count else { return false }
 
-        let tailBand = Self.tailBand(seams: seams)
-        let tailStart = tailBand.map { max(0.72, $0.start) } ?? 0.72
-        let tailEnd = tailBand?.end ?? 1.0
-        let titleStart = titleLead ?? 0.0
-        let titleEnd = (tailBand?.start).map { $0 >= 0.55 ? min(0.65, $0) : 0.65 } ?? 0.65
-
         let rows = cells.count / columns
-        let titleColumns = Self.columns(count: columns, in: titleStart..<titleEnd)
-        let tailColumns = Self.columns(count: columns, in: tailStart..<tailEnd)
+        let zones = Self.contrastZoneColumns(columns: columns, seams: seams, titleLead: titleLead)
         let tailInk = authorColor ?? foreground
 
         for row in 0..<rows {
             let rowOffset = row * columns
-            for col in titleColumns {
+            for col in zones.title {
                 if cells[rowOffset + col].contrast(with: foreground) < 3.5 { return false }
             }
-            for col in tailColumns {
+            for col in zones.tail {
                 if cells[rowOffset + col].contrast(with: tailInk) < 3.5 { return false }
             }
         }
         return true
+    }
+
+    /// The normalized title-zone bounds `(start, end)` checked against `foreground`.
+    static func titleZoneBounds(seams: [Double]?, titleLead: Double?) -> (
+        start: Double, end: Double
+    ) {
+        let tailBand = tailBand(seams: seams)
+        let titleStart = titleLead ?? 0.0
+        let titleEnd = (tailBand?.start).map { $0 >= 0.55 ? min(0.65, $0) : 0.65 } ?? 0.65
+        return (titleStart, titleEnd)
+    }
+
+    /// The title and tail grid columns checked for contrast. Uses closed bounds with `1e-9`
+    /// tolerance when `inclusive` is true so generated grids satisfy both this app's half-open
+    /// contract and the Apple TV's closed zone checks.
+    static func contrastZoneColumns(
+        columns: Int, seams: [Double]?, titleLead: Double?, inclusive: Bool = false
+    ) -> (title: [Int], tail: [Int]) {
+        let tailBand = tailBand(seams: seams)
+        let tailStart = tailBand.map { max(0.72, $0.start) } ?? 0.72
+        let tailEnd = tailBand?.end ?? 1.0
+        let (titleStart, titleEnd) = titleZoneBounds(seams: seams, titleLead: titleLead)
+        return (
+            title: zoneColumns(
+                count: columns, lower: titleStart, upper: titleEnd, inclusive: inclusive),
+            tail: zoneColumns(
+                count: columns, lower: tailStart, upper: tailEnd, inclusive: inclusive)
+        )
     }
 
     private static func tailBand(seams: [Double]?) -> (start: Double, end: Double)? {
@@ -713,14 +734,20 @@ struct SpineSurface: Codable, Sendable, Hashable {
         return zip(edges, edges.dropFirst()).first { $0.0 <= 0.88 && 0.88 < $0.1 }
     }
 
-    private static func columns(count: Int, in range: Range<Double>) -> [Int] {
+    private static func zoneColumns(
+        count: Int, lower: Double, upper: Double, inclusive: Bool
+    ) -> [Int] {
+        let tol = 1e-9
         let matched = (0..<count)
             .filter { col in
                 let center = (Double(col) + 0.5) / Double(count)
-                return range.contains(center)
+                if inclusive {
+                    return center >= lower - tol && center <= upper + tol
+                }
+                return center >= lower && center < upper
             }
         if !matched.isEmpty { return matched }
-        let midpoint = (range.lowerBound + range.upperBound) / 2
+        let midpoint = (lower + upper) * 0.5
         let fallback = min(count - 1, max(0, Int((midpoint * Double(count)).rounded(.down))))
         return [fallback]
     }

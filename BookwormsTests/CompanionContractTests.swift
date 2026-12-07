@@ -528,7 +528,7 @@ final class CompanionContractTests: XCTestCase {
         XCTAssertEqual(SpineContrast.apca(text: white, background: white), 0)
     }
 
-    func testContrastResolutionKeepsInkPolarity() {
+    func testContrastResolutionEnforcesContrastAndPolarityRules() {
         func resolve(
             _ ink: String, on cloth: String, minimumLc: Double = 60, minimumWCAG: Double = 3.5
         ) -> (ColorValue, ColorValue, Double) {

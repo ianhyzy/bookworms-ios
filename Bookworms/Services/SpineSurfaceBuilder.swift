@@ -1,6 +1,5 @@
 import CoreGraphics
 import Foundation
-import Synchronization
 
 /// Deterministic cover-edge classifier and spine-surface builder.
 ///
@@ -43,11 +42,11 @@ enum SpineSurfaceBuilder {
         }
 
         var relativeLuminance: Double {
-            func linear(_ value: Double) -> Double {
-                let x = max(0, min(1, value / 255.0))
-                return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
-            }
-            return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+            ColorValue.relativeLuminance(red: r, green: g, blue: b)
+        }
+
+        var lab: SpineContrast.Lab {
+            SpineContrast.lab(red: r, green: g, blue: b)
         }
 
         init(r: Double, g: Double, b: Double) {
@@ -61,21 +60,79 @@ enum SpineSurfaceBuilder {
             self.g = Double(color.green)
             self.b = Double(color.blue)
         }
+
+        init(lab: SpineContrast.Lab) {
+            let (r, g, b) = SpineContrast.srgbChannels(lab)
+            self.r = r
+            self.g = g
+            self.b = b
+        }
     }
 
-    private struct Lab: Sendable {
-        var l: Double
-        var a: Double
-        var b: Double
+    private struct LabStats {
+        var sumL = 0.0
+        var sumA = 0.0
+        var sumB = 0.0
+        var sumL2 = 0.0
+        var sumA2 = 0.0
+        var sumB2 = 0.0
+        var count = 0
 
-        var chroma: Double { hypot(a, b) }
-
-        func distance(to other: Lab) -> Double {
-            let dl = l - other.l
-            let da = a - other.a
-            let db = b - other.b
-            return sqrt(dl * dl + da * da + db * db)
+        mutating func add(_ lab: SpineContrast.Lab) {
+            sumL += lab.l
+            sumA += lab.a
+            sumB += lab.b
+            sumL2 += lab.l * lab.l
+            sumA2 += lab.a * lab.a
+            sumB2 += lab.b * lab.b
+            count += 1
         }
+
+        mutating func merge(_ other: LabStats) {
+            sumL += other.sumL
+            sumA += other.sumA
+            sumB += other.sumB
+            sumL2 += other.sumL2
+            sumA2 += other.sumA2
+            sumB2 += other.sumB2
+            count += other.count
+        }
+
+        var mean: SpineContrast.Lab {
+            guard count > 0 else { return SpineContrast.Lab(l: 0, a: 0, b: 0) }
+            let c = Double(count)
+            return SpineContrast.Lab(l: sumL / c, a: sumA / c, b: sumB / c)
+        }
+
+        var std: Double {
+            guard count > 0 else { return 0 }
+            let c = Double(count)
+            let mL = sumL / c
+            let mA = sumA / c
+            let mB = sumB / c
+            let vL = max(0, sumL2 / c - mL * mL)
+            let vA = max(0, sumA2 / c - mA * mA)
+            let vB = max(0, sumB2 / c - mB * mB)
+            return sqrt(vL + vA + vB)
+        }
+    }
+
+    private struct InkScrimProfile {
+        let darkCrossover: Double
+        let darkRefScale: Double
+        let lightMaxAlpha: Double
+        let lightMinAlpha: Double
+        let lightTargetLum: Double
+        let lightAlphaScale: Double
+
+        static let extended = InkScrimProfile(
+            darkCrossover: 0.46, darkRefScale: 0.85,
+            lightMaxAlpha: 0.55, lightMinAlpha: 0.15, lightTargetLum: 0.36, lightAlphaScale: 1.4)
+
+        // 0.27 luminance crossover gives warm-gray caps crisp dark charcoal ink.
+        static let banded = InkScrimProfile(
+            darkCrossover: 0.27, darkRefScale: 0.90,
+            lightMaxAlpha: 0.50, lightMinAlpha: 0.14, lightTargetLum: 0.34, lightAlphaScale: 1.25)
     }
 
     private struct PixelBuffer: Sendable {
@@ -91,21 +148,22 @@ enum SpineSurfaceBuilder {
                 b: Double(bytes[offset + 2]))
         }
 
-        func lab(x: Int, y: Int) -> Lab {
-            rgbToOKLab(rgb(x: x, y: y))
+        func lab(x: Int, y: Int) -> SpineContrast.Lab {
+            rgb(x: x, y: y).lab
         }
     }
 
     // MARK: - Public API
 
     /// Analyzes `cover` and builds a validated `SpineSurface` together with updated `background`
-    /// and `foreground` colors. Returns `nil` only if `cover` cannot be rasterized.
+    /// and `foreground` colors (`modelCloth` and `modelInk` are expected to be already contrast-
+    /// resolved). Returns `nil` only if `cover` cannot be rasterized.
     static func build(
         from cover: CGImage, modelCloth: ColorValue, modelInk: ColorValue
     ) -> Result? {
         guard let image = decode(cover, maxDimension: maxAnalysisDimension) else { return nil }
         let trim = detectScanTrim(in: image)
-        let headBoard = sampleHeadBoard(in: image)
+        let headBoard = sampleHeadBoard(in: image, trim: trim)
         let headBoardHex = headBoard.hex
 
         let stripStats = measureStrip(in: image, trim: trim)
@@ -128,10 +186,10 @@ enum SpineSurfaceBuilder {
         }
 
         // Rule 1: Crisp full-bleed horizontal band splits -> bandedEdge.
-        let seams = detectHorizontalBands(in: cover)
+        let seams = detectHorizontalBands(in: image, trim: trim)
         if !seams.isEmpty,
             let banded = buildBandedEdge(
-                from: cover, image: image, trim: trim, seams: seams,
+                image: image, trim: trim, seams: seams,
                 preferredInk: modelInk, headBoardHex: headBoardHex)
         {
             return banded
@@ -139,8 +197,7 @@ enum SpineSurfaceBuilder {
 
         // Default for illustrated / gradient / photographic covers -> extendedEdge.
         if let extended = buildExtendedEdge(
-            from: cover, image: image, trim: trim, preferredInk: modelInk,
-            headBoardHex: headBoardHex)
+            image: image, trim: trim, preferredInk: modelInk, headBoardHex: headBoardHex)
         {
             return extended
         }
@@ -162,13 +219,6 @@ enum SpineSurfaceBuilder {
         return detectScanTrim(in: image)
     }
 
-    /// Samples the softly muted median color along the cover's top head edge (`y = 1.5%...7.5%`,
-    /// `x = 12%...88%`) for the 3D top board overhang.
-    static func sampleHeadBoard(in cover: CGImage) -> ColorValue? {
-        guard let image = decode(cover, maxDimension: maxAnalysisDimension) else { return nil }
-        return sampleHeadBoard(in: image)
-    }
-
     /// Detects picture-in-picture covers where an inset rectangular graphic sits inside a
     /// symmetrical pale/uniform outer margin on both left and right edges.
     static func hasPictureInPictureBorder(in cover: CGImage) -> Bool {
@@ -176,146 +226,12 @@ enum SpineSurfaceBuilder {
         return hasPictureInPictureBorder(in: image)
     }
 
-    /// Detects 1 to 3 crisp full-bleed horizontal band seams in `0.08...0.92` (head-to-tail)
-    /// that cross both outer left (`1%...4%`) and right (`96%...99%`) margins.
+    /// Detects 1 to 3 crisp full-bleed horizontal band seams in `0.08...0.92` (head-to-tail, in
+    /// trimmed `trim.y0..<trim.y1` coordinates) that cross both outer margins.
     static func detectHorizontalBands(in cover: CGImage) -> [Double] {
-        guard let small = decode(cover, width: 120, height: 180, quality: .medium) else {
-            return []
-        }
-        let w = 120
-        let h = 180
-        var labs = [Lab](repeating: Lab(l: 0, a: 0, b: 0), count: w * h)
-        for y in 0..<h {
-            for x in 0..<w {
-                labs[y * w + x] = small.lab(x: x, y: y)
-            }
-        }
-
-        // Interior horizontal-seam jump across x = 6..<(w - 6).
-        let innerCount = w - 12
-        var frac = [Double](repeating: 0, count: h - 3)
-        for y in 0..<(h - 3) {
-            var hits = 0
-            let rowA = y * w
-            let rowB = (y + 3) * w
-            for x in 6..<(w - 6) {
-                if labs[rowB + x].distance(to: labs[rowA + x]) > 0.14 {
-                    hits += 1
-                }
-            }
-            frac[y] = Double(hits) / Double(innerCount)
-        }
-
-        // Outer left (x = 1..<6) and right (x = 114..<119) margin jumps (full-bleed requirement).
-        let edgeLen = h - 4
-        var leftEdgeJ = [Double](repeating: 0, count: edgeLen)
-        var rightEdgeJ = [Double](repeating: 0, count: edgeLen)
-        for y in 0..<edgeLen {
-            let lA = meanLab(labs, width: w, y: y, xRange: 1..<6)
-            let lB = meanLab(labs, width: w, y: y + 4, xRange: 1..<6)
-            leftEdgeJ[y] = lB.distance(to: lA)
-            let rA = meanLab(labs, width: w, y: y, xRange: (w - 6)..<(w - 1))
-            let rB = meanLab(labs, width: w, y: y + 4, xRange: (w - 6)..<(w - 1))
-            rightEdgeJ[y] = rB.distance(to: rA)
-        }
-
-        // Restrict y to 15..<166 so normalized seam positions stay strictly inside 0.08...0.92.
-        var seams: [(pos: Double, strength: Double)] = []
-        for y in 15..<166 {
-            let idx = min(y, edgeLen - 1)
-            if frac[y] >= 0.80 && leftEdgeJ[idx] > 0.14 && rightEdgeJ[idx] > 0.14 {
-                let pos = Double(y) / Double(h)
-                if let last = seams.last, pos - last.pos <= 0.09 {
-                    if frac[y] > last.strength {
-                        seams[seams.count - 1] = (pos, frac[y])
-                    }
-                } else {
-                    seams.append((pos, frac[y]))
-                }
-            }
-        }
-        let rounded = seams.prefix(3).map { ($0.pos * 1000.0).rounded() / 1000.0 }
-            .filter { (0.08...0.92).contains($0) }
-        guard zip(rounded, rounded.dropFirst()).allSatisfy(<) else { return [] }
-        return rounded
-    }
-
-    /// Preserves distinctive chromatic title inks (gold, amber, lime, crimson) when contrast can
-    /// reach APCA Lc >= 60 and WCAG >= 4.5:1 (or >= 3.5:1 on solid cloth), nudging OKLab lightness
-    /// before falling back to warm charcoal (`#161513`) or cream white (`#F6F4EE`).
-    static func resolveChromaticInk(
-        _ preferredInk: ColorValue?, useDarkInk: Bool, backgroundLuminance: Double,
-        backgroundColor: ColorValue? = nil, isSolid: Bool = false
-    ) -> (ink: ColorValue, keptChromatic: Bool) {
-        let fallback =
-            useDarkInk
-            ? ColorValue(red: 22, green: 21, blue: 19)
-            : ColorValue(red: 246, green: 244, blue: 238)
-        guard let preferredInk else { return (fallback, false) }
-        let lab = rgbToOKLab(RGB(preferredInk))
-        let chroma = lab.chroma
-        guard chroma >= 0.055 else { return (fallback, false) }
-
-        let minWCAG = isSolid ? 3.5 : 4.5
-        let refBgColor: ColorValue
-        if let backgroundColor {
-            refBgColor = backgroundColor
-        } else {
-            refBgColor = grayColor(forLuminance: backgroundLuminance)
-        }
-
-        if !useDarkInk {
-            // Dark/medium-dark edge: keep warm/bright chromatic inks (L >= 0.48), lifting L if
-            // needed while preserving hue saturation.
-            guard lab.l >= 0.48 else { return (fallback, false) }
-            let darkBgRefLum = isSolid ? backgroundLuminance : min(backgroundLuminance, 0.05)
-            let darkBgRefColor =
-                isSolid
-                ? refBgColor
-                : (backgroundLuminance > 0.05 ? grayColor(forLuminance: 0.05) : refBgColor)
-            var targetL = lab.l
-            var targetC = min(chroma, 0.185)
-            for _ in 0..<10 {
-                let scale = targetC / max(chroma, 1e-6)
-                let cand = oklabToSRGB(Lab(l: targetL, a: lab.a * scale, b: lab.b * scale))
-                    .colorValue
-                let inkLum = cand.relativeLuminance
-                let wcag = contrastRatio(inkLum, darkBgRefLum)
-                let apca = abs(SpineContrast.apca(text: cand, background: darkBgRefColor))
-                if inkLum >= 0.37 && wcag >= minWCAG && apca >= 60 {
-                    return (cand, true)
-                }
-                targetL = min(0.90, targetL + 0.035)
-                targetC = max(0.11, targetC * 0.97)
-            }
-            let scale = targetC / max(chroma, 1e-6)
-            let cand = oklabToSRGB(Lab(l: targetL, a: lab.a * scale, b: lab.b * scale)).colorValue
-            let wcag = contrastRatio(cand.relativeLuminance, darkBgRefLum)
-            let apca = abs(SpineContrast.apca(text: cand, background: darkBgRefColor))
-            if cand.relativeLuminance >= 0.36 && wcag >= minWCAG && apca >= 60 {
-                return (cand, true)
-            }
-            return (fallback, false)
-        } else {
-            // Light edge: keep rich chromatic inks (crimson, navy, forest, rust) if L <= 0.74,
-            // deepening L so contrast passes cleanly.
-            guard lab.l <= 0.74 else { return (fallback, false) }
-            var targetL = lab.l
-            var targetC = min(chroma, 0.165)
-            for _ in 0..<12 {
-                let scale = targetC / max(chroma, 1e-6)
-                let cand = oklabToSRGB(Lab(l: targetL, a: lab.a * scale, b: lab.b * scale))
-                    .colorValue
-                let wcag = contrastRatio(backgroundLuminance, cand.relativeLuminance)
-                let apca = abs(SpineContrast.apca(text: cand, background: refBgColor))
-                if wcag >= minWCAG && apca >= 60 {
-                    return (cand, true)
-                }
-                targetL = max(0.24, targetL - 0.045)
-                targetC = max(0.07, targetC * 0.95)
-            }
-            return (fallback, false)
-        }
+        guard let image = decode(cover, maxDimension: maxAnalysisDimension) else { return [] }
+        let trim = detectScanTrim(in: image)
+        return detectHorizontalBands(in: image, trim: trim)
     }
 
     // MARK: - Surface Builders
@@ -324,25 +240,24 @@ enum SpineSurfaceBuilder {
         modelCloth: ColorValue, modelInk: ColorValue, headBoardHex: String,
         checkChromatic: Bool
     ) -> Result {
-        var proposedInk = modelInk
-        if checkChromatic {
-            let clothLum = modelCloth.relativeLuminance
-            let useDark = clothLum >= 0.42
-            let (chromatic, kept) = resolveChromaticInk(
-                modelInk, useDarkInk: useDark, backgroundLuminance: clothLum,
-                backgroundColor: modelCloth, isSolid: true)
-            if kept {
-                proposedInk = chromatic
-            }
-        }
-        let (fg, bg) = SpineContrast.resolve(foreground: proposedInk, background: modelCloth)
         let surface = SpineSurface(style: "solidRuled", headBoard: headBoardHex)
+        guard checkChromatic else {
+            return Result(background: modelCloth, foreground: modelInk, surface: surface)
+        }
+        let clothLum = modelCloth.relativeLuminance
+        let useDark = clothLum >= 0.42
+        let (chromatic, kept) = resolveChromaticInk(
+            modelInk, useDarkInk: useDark, backgroundLuminance: clothLum,
+            backgroundColor: modelCloth, isSolid: true)
+        guard kept else {
+            return Result(background: modelCloth, foreground: modelInk, surface: surface)
+        }
+        let (fg, bg) = SpineContrast.resolve(foreground: chromatic, background: modelCloth)
         return Result(background: bg, foreground: fg, surface: surface)
     }
 
     private static func buildExtendedEdge(
-        from cover: CGImage, image: PixelBuffer, trim: ScanTrim,
-        preferredInk: ColorValue, headBoardHex: String
+        image: PixelBuffer, trim: ScanTrim, preferredInk: ColorValue, headBoardHex: String
     ) -> Result? {
         guard var canvas = makeOrientedCanvas(from: image, trim: trim) else { return nil }
         canvas = gaussianBlur(
@@ -351,42 +266,9 @@ enum SpineSurfaceBuilder {
             canvas[index] = softMute(canvas[index], maxChroma: 0.15)
         }
 
-        let lums = canvas.map(\.relativeLuminance)
-        let medLum = median(lums)
-        let useDarkInk = medLum >= 0.46
-        let ink: ColorValue
-
-        if useDarkInk {
-            let p10 = percentile(lums, 0.10)
-            let refLum = max(p10, medLum * 0.85)
-            ink =
-                resolveChromaticInk(
-                    preferredInk, useDarkInk: true, backgroundLuminance: refLum
-                )
-                .ink
-            let inkLum = ink.relativeLuminance
-            if contrastRatio(p10, inkLum) < 6.0 {
-                let alpha = min(0.55, max(0.15, (0.36 - p10) * 1.4))
-                let target = RGB(r: 245, g: 242, b: 236)
-                for index in canvas.indices {
-                    canvas[index] = blend(canvas[index], toward: target, alpha: alpha)
-                }
-            }
-        } else {
-            let p92 = percentile(lums, 0.92)
-            ink =
-                resolveChromaticInk(
-                    preferredInk, useDarkInk: false, backgroundLuminance: p92
-                )
-                .ink
-            let inkLum = ink.relativeLuminance
-            if contrastRatio(p92, inkLum) < 6.2 {
-                let targetBg = max(0.015, (inkLum + 0.05) / 6.3 - 0.05)
-                let needed = min(
-                    0.68, max(0.22, 1.0 - pow(targetBg / max(p92, targetBg + 0.01), 0.55)))
-                applyDarkScrim(&canvas, width: canvasWidth, height: canvasHeight, needed: needed)
-            }
-        }
+        let (ink, _) = applyInkAndScrim(
+            &canvas, width: canvasWidth, height: canvasHeight,
+            preferredInk: preferredInk, hasText: true, profile: .extended)
 
         var cells = downsampleGrid(canvas, width: canvasWidth, height: canvasHeight, cuts: nil)
         enforceGridContrast(
@@ -394,8 +276,7 @@ enum SpineSurfaceBuilder {
             foreground: ink, authorInk: nil)
 
         let bg = safeBackgroundColor(
-            from: cells, columns: gridColumns, titleRange: 0..<gridColumns,
-            foreground: ink)
+            from: cells, columns: gridColumns, titleRange: 0..<gridColumns, foreground: ink)
         let surface = SpineSurface(
             style: "extendedEdge", grid: cells.map(\.hex), columns: gridColumns,
             headBoard: headBoardHex)
@@ -404,7 +285,7 @@ enum SpineSurfaceBuilder {
     }
 
     private static func buildBandedEdge(
-        from cover: CGImage, image: PixelBuffer, trim: ScanTrim, seams: [Double],
+        image: PixelBuffer, trim: ScanTrim, seams: [Double],
         preferredInk: ColorValue, headBoardHex: String
     ) -> Result? {
         guard let oriented = makeOrientedCanvas(from: image, trim: trim) else { return nil }
@@ -417,10 +298,10 @@ enum SpineSurfaceBuilder {
             + [canvasWidth]
         guard zip(cuts, cuts.dropFirst()).allSatisfy({ $0 < $1 }) else { return nil }
 
-        // Place title cleanly past a top cap when seams[0] is in 0.10...0.25.
+        // Place title cleanly past a top cap when seams[0] is in 0.08...0.25.
         let titleLead: Double?
         let titleBandIdx: Int
-        if let first = sortedSeams.first, (0.10...0.25).contains(first) {
+        if let first = sortedSeams.first, (0.08...0.25).contains(first) {
             let lead = min(0.28, first + 0.032)
             titleLead = min(0.28, max(0.10, (lead * 1000.0).rounded() / 1000.0))
             titleBandIdx = 1
@@ -428,6 +309,7 @@ enum SpineSurfaceBuilder {
             titleLead = nil
             titleBandIdx = 0
         }
+        let titleBounds = SpineSurface.titleZoneBounds(seams: sortedSeams, titleLead: titleLead)
 
         let authorProbeX = Int(0.88 * Double(canvasWidth))
         var authorBandIdx = cuts.count - 2
@@ -438,6 +320,7 @@ enum SpineSurfaceBuilder {
 
         var out = oriented
         var bandInks: [Int: ColorValue] = [:]
+        var bandDarkInks: [Int: Bool] = [:]
 
         for bi in 0..<(cuts.count - 1) {
             let c0 = cuts[bi]
@@ -460,15 +343,26 @@ enum SpineSurfaceBuilder {
 
             let hasText = (bi == titleBandIdx || bi == authorBandIdx)
             let bandPreferred = (bi == titleBandIdx) ? preferredInk : nil
-            let ink = applyBandInkAndScrim(
+            let (ink, useDarkInk) = applyInkAndScrim(
                 &seg, width: segWidth, height: canvasHeight,
-                preferredInk: bandPreferred, hasText: hasText)
+                preferredInk: bandPreferred, hasText: hasText, profile: .banded)
             bandInks[bi] = ink
+            bandDarkInks[bi] = useDarkInk
 
             for y in 0..<canvasHeight {
                 for x in 0..<segWidth {
                     out[y * canvasWidth + (c0 + x)] = seg[y * segWidth + x]
                 }
+            }
+        }
+
+        // If a seam falls inside the title zone (not cleared by titleLead) and separates bands
+        // whose optimal inks have opposite polarity, fall back cleanly to extendedEdge instead of
+        // bleaching or crushing a band inside enforceGridContrast.
+        for (index, seam) in sortedSeams.enumerated()
+        where seam >= titleBounds.start && seam < titleBounds.end {
+            if bandDarkInks[index] != bandDarkInks[index + 1] {
+                return nil
             }
         }
 
@@ -508,43 +402,50 @@ enum SpineSurfaceBuilder {
         return Result(background: bg, foreground: titleInk, surface: surface)
     }
 
-    private static func applyBandInkAndScrim(
-        _ band: inout [RGB], width: Int, height: Int,
-        preferredInk: ColorValue?, hasText: Bool
-    ) -> ColorValue {
-        let lums = band.map(\.relativeLuminance)
+    /// Picks title/band ink (preserving chromatic ink when contrast passes) and applies a light or
+    /// dark adaptive scrim to `pixels` when `hasText` needs extra legibility headroom.
+    private static func applyInkAndScrim(
+        _ pixels: inout [RGB], width: Int, height: Int,
+        preferredInk: ColorValue?, hasText: Bool, profile: InkScrimProfile
+    ) -> (ink: ColorValue, useDarkInk: Bool) {
+        let lums = pixels.map(\.relativeLuminance)
         let medLum = median(lums)
-        // 0.27 luminance crossover gives warm-gray caps crisp dark charcoal ink.
-        let useDarkInk = medLum >= 0.27
+        let useDarkInk = medLum >= profile.darkCrossover
         if useDarkInk {
             let p10 = percentile(lums, 0.10)
-            let refLum = max(p10, medLum * 0.90)
-            let ink = resolveChromaticInk(
-                preferredInk, useDarkInk: true, backgroundLuminance: refLum
-            )
-            .ink
-            if hasText && contrastRatio(p10, ink.relativeLuminance) < 6.0 {
-                let alpha = min(0.50, max(0.14, (0.34 - p10) * 1.25))
+            let refLum = max(p10, medLum * profile.darkRefScale)
+            let ink =
+                resolveChromaticInk(
+                    preferredInk, useDarkInk: true, backgroundLuminance: refLum
+                )
+                .ink
+            if hasText && ColorValue.contrastRatio(p10, ink.relativeLuminance) < 6.0 {
+                let alpha = min(
+                    profile.lightMaxAlpha,
+                    max(
+                        profile.lightMinAlpha,
+                        (profile.lightTargetLum - p10) * profile.lightAlphaScale))
                 let target = RGB(r: 245, g: 242, b: 236)
-                for index in band.indices {
-                    band[index] = blend(band[index], toward: target, alpha: alpha)
+                for index in pixels.indices {
+                    pixels[index] = blend(pixels[index], toward: target, alpha: alpha)
                 }
             }
-            return ink
+            return (ink, true)
         } else {
             let p92 = percentile(lums, 0.92)
-            let ink = resolveChromaticInk(
-                preferredInk, useDarkInk: false, backgroundLuminance: p92
-            )
-            .ink
+            let ink =
+                resolveChromaticInk(
+                    preferredInk, useDarkInk: false, backgroundLuminance: p92
+                )
+                .ink
             let inkLum = ink.relativeLuminance
-            if hasText && contrastRatio(p92, inkLum) < 6.2 {
+            if hasText && ColorValue.contrastRatio(p92, inkLum) < 6.2 {
                 let targetBg = max(0.015, (inkLum + 0.05) / 6.3 - 0.05)
                 let needed = min(
                     0.68, max(0.22, 1.0 - pow(targetBg / max(p92, targetBg + 0.01), 0.55)))
-                applyDarkScrim(&band, width: width, height: height, needed: needed)
+                applyDarkScrim(&pixels, width: width, height: height, needed: needed)
             }
-            return ink
+            return (ink, false)
         }
     }
 
@@ -564,6 +465,73 @@ enum SpineSurfaceBuilder {
                 pixels[idx].g *= keep
                 pixels[idx].b *= keep
             }
+        }
+    }
+
+    /// Preserves distinctive chromatic title inks (gold, amber, lime, crimson) when contrast can
+    /// reach APCA Lc >= 60 and WCAG >= 4.5:1 (or >= 3.5:1 on solid cloth), nudging OKLab lightness
+    /// before falling back to warm charcoal (`#161513`) or cream white (`#F6F4EE`).
+    private static func resolveChromaticInk(
+        _ preferredInk: ColorValue?, useDarkInk: Bool, backgroundLuminance: Double,
+        backgroundColor: ColorValue? = nil, isSolid: Bool = false
+    ) -> (ink: ColorValue, keptChromatic: Bool) {
+        let fallback =
+            useDarkInk
+            ? ColorValue(red: 22, green: 21, blue: 19)
+            : ColorValue(red: 246, green: 244, blue: 238)
+        guard let preferredInk else { return (fallback, false) }
+        let lab = SpineContrast.lab(preferredInk)
+        let chroma = lab.chroma
+        guard chroma >= 0.055 else { return (fallback, false) }
+
+        let minWCAG = isSolid ? 3.5 : 4.5
+        let refBgColor = backgroundColor ?? grayColor(forLuminance: backgroundLuminance)
+
+        if !useDarkInk {
+            // Dark/medium-dark edge: keep warm/bright chromatic inks (L >= 0.48), lifting L if
+            // needed while preserving hue saturation.
+            guard lab.l >= 0.48 else { return (fallback, false) }
+            let darkBgRefLum = isSolid ? backgroundLuminance : min(backgroundLuminance, 0.05)
+            let darkBgRefColor =
+                isSolid
+                ? refBgColor
+                : (backgroundLuminance > 0.05 ? grayColor(forLuminance: 0.05) : refBgColor)
+            var targetL = lab.l
+            var targetC = min(chroma, 0.185)
+            for step in 0..<11 {
+                let scale = targetC / max(chroma, 1e-6)
+                let cand = SpineContrast.color(
+                    SpineContrast.Lab(l: targetL, a: lab.a * scale, b: lab.b * scale))
+                let inkLum = cand.relativeLuminance
+                let minLum = step == 10 ? 0.36 : 0.37
+                let wcag = ColorValue.contrastRatio(inkLum, darkBgRefLum)
+                let apca = abs(SpineContrast.apca(text: cand, background: darkBgRefColor))
+                if inkLum >= minLum && wcag >= minWCAG && apca >= 60 {
+                    return (cand, true)
+                }
+                targetL = min(0.90, targetL + 0.035)
+                targetC = max(0.11, targetC * 0.97)
+            }
+            return (fallback, false)
+        } else {
+            // Light edge: keep rich chromatic inks (crimson, navy, forest, rust) if L <= 0.74,
+            // deepening L so contrast passes cleanly.
+            guard lab.l <= 0.74 else { return (fallback, false) }
+            var targetL = lab.l
+            var targetC = min(chroma, 0.165)
+            for _ in 0..<12 {
+                let scale = targetC / max(chroma, 1e-6)
+                let cand = SpineContrast.color(
+                    SpineContrast.Lab(l: targetL, a: lab.a * scale, b: lab.b * scale))
+                let wcag = ColorValue.contrastRatio(backgroundLuminance, cand.relativeLuminance)
+                let apca = abs(SpineContrast.apca(text: cand, background: refBgColor))
+                if wcag >= minWCAG && apca >= 60 {
+                    return (cand, true)
+                }
+                targetL = max(0.24, targetL - 0.045)
+                targetC = max(0.07, targetC * 0.95)
+            }
+            return (fallback, false)
         }
     }
 
@@ -628,10 +596,7 @@ enum SpineSurfaceBuilder {
                 }
                 let denom = Double(max(1, count))
                 result[row * gridColumns + col] =
-                    RGB(
-                        r: sumR / denom, g: sumG / denom, b: sumB / denom
-                    )
-                    .colorValue
+                    RGB(r: sumR / denom, g: sumG / denom, b: sumB / denom).colorValue
             }
         }
         return result
@@ -645,53 +610,25 @@ enum SpineSurfaceBuilder {
         seams: [Double]?, titleLead: Double?,
         foreground: ColorValue, authorInk: ColorValue?
     ) {
-        let tailBand: (start: Double, end: Double)?
-        if let seams, !seams.isEmpty {
-            let edges = [0.0] + seams + [1.0]
-            tailBand = zip(edges, edges.dropFirst()).first { $0.0 <= 0.88 && 0.88 < $0.1 }
-        } else {
-            tailBand = nil
-        }
-
-        let tailStart = tailBand.map { max(0.72, $0.start) } ?? 0.72
-        let tailEnd = tailBand?.end ?? 1.0
-        let titleStart = titleLead ?? 0.0
-        let titleEnd = (tailBand?.start).map { $0 >= 0.55 ? min(0.65, $0) : 0.65 } ?? 0.65
+        let zones = SpineSurface.contrastZoneColumns(
+            columns: columns, seams: seams, titleLead: titleLead, inclusive: true)
         let tailInk = authorInk ?? foreground
-
-        let titleCols = zoneColumns(count: columns, lower: titleStart, upper: titleEnd)
-        let tailCols = zoneColumns(count: columns, lower: tailStart, upper: tailEnd)
 
         for row in 0..<rows {
             let rowOffset = row * columns
-            for col in titleCols {
+            for col in zones.title {
                 cells[rowOffset + col] = nudgedCell(cells[rowOffset + col], against: foreground)
             }
-            for col in tailCols {
+            for col in zones.tail {
                 cells[rowOffset + col] = nudgedCell(cells[rowOffset + col], against: tailInk)
             }
         }
     }
 
-    private static func zoneColumns(count: Int, lower: Double, upper: Double) -> [Int] {
-        let tol = 1e-9
-        let matched = (0..<count)
-            .filter { col in
-                let center = (Double(col) + 0.5) / Double(count)
-                return center >= lower - tol && center <= upper + tol
-            }
-        if !matched.isEmpty { return matched }
-        let midpoint = (lower + upper) * 0.5
-        return [min(count - 1, max(0, Int((midpoint * Double(count)).rounded(.down))))]
-    }
-
     private static func nudgedCell(_ cell: ColorValue, against ink: ColorValue) -> ColorValue {
         guard cell.contrast(with: ink) < 3.55 else { return cell }
         let darkInk = ink.relativeLuminance < 0.25
-        let target =
-            darkInk
-            ? RGB(r: 245, g: 242, b: 236)
-            : RGB(r: 10, g: 10, b: 10)
+        let target = darkInk ? RGB(r: 245, g: 242, b: 236) : RGB(r: 10, g: 10, b: 10)
         let base = RGB(cell)
         for step in 1...20 {
             let alpha = Double(step) / 20.0
@@ -727,6 +664,125 @@ enum SpineSurfaceBuilder {
 
     // MARK: - Cover Analysis Helpers
 
+    private static func detectHorizontalBands(in image: PixelBuffer, trim: ScanTrim) -> [Double] {
+        let stripH = trim.y1 - trim.y0
+        guard stripH >= 12, image.width >= 12 else { return [] }
+
+        // Crop vertically to trim.y0..<trim.y1 so seam fractions match the oriented canvas and
+        // scan borders at the top/bottom never shift seams or masquerade as band splits.
+        let rowBytes = image.width * 4
+        let sliceData = Data(image.bytes[(trim.y0 * rowBytes)..<(trim.y1 * rowBytes)])
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let provider = CGDataProvider(data: sliceData as CFData),
+            let cropped = CGImage(
+                width: image.width, height: stripH, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: rowBytes, space: space,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent),
+            let small = decode(cropped, width: 120, height: 180, quality: .medium)
+        else { return [] }
+
+        let w = 120
+        let h = 180
+        var labs = [SpineContrast.Lab](
+            repeating: SpineContrast.Lab(l: 0, a: 0, b: 0), count: w * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                labs[y * w + x] = small.lab(x: x, y: y)
+            }
+        }
+
+        // Interior horizontal-seam jump across x = 6..<(w - 6).
+        let innerCount = w - 12
+        var frac = [Double](repeating: 0, count: h - 3)
+        for y in 0..<(h - 3) {
+            var hits = 0
+            let rowA = y * w
+            let rowB = (y + 3) * w
+            for x in 6..<(w - 6) {
+                if labs[rowB + x].distance(to: labs[rowA + x]) > 0.14 {
+                    hits += 1
+                }
+            }
+            frac[y] = Double(hits) / Double(innerCount)
+        }
+
+        // 1-row interior jump to localize each seam precisely to the transition center.
+        var step1 = [Double](repeating: 0, count: h - 1)
+        for r in 0..<(h - 1) {
+            var sumDist = 0.0
+            let rowA = r * w
+            let rowB = (r + 1) * w
+            for x in 6..<(w - 6) {
+                sumDist += labs[rowB + x].distance(to: labs[rowA + x])
+            }
+            step1[r] = sumDist / Double(innerCount)
+        }
+
+        // Outer left and right margin jumps (full-bleed requirement), stepping past any trimmed
+        // left scan border so a white scanner margin doesn't hide a genuine full-bleed band.
+        let leftStart = max(1, min(w - 12, Int((trim.leftTrimFraction * Double(w)).rounded())))
+        let leftRange = leftStart..<min(w - 6, leftStart + 5)
+        let rightRange = (w - 6)..<(w - 1)
+        let edgeLen = h - 4
+        var leftEdgeJ = [Double](repeating: 0, count: edgeLen)
+        var rightEdgeJ = [Double](repeating: 0, count: edgeLen)
+        for y in 0..<edgeLen {
+            let lA = meanLab(labs, width: w, y: y, xRange: leftRange)
+            let lB = meanLab(labs, width: w, y: y + 4, xRange: leftRange)
+            leftEdgeJ[y] = lB.distance(to: lA)
+            let rA = meanLab(labs, width: w, y: y, xRange: rightRange)
+            let rB = meanLab(labs, width: w, y: y + 4, xRange: rightRange)
+            rightEdgeJ[y] = rB.distance(to: rA)
+        }
+
+        // Group adjacent qualifying rows into transition clusters, then localize each cluster to
+        // its exact transition center before filtering to 0.08...0.92 with >= 0.09 spacing.
+        var clusters: [[(y: Int, frac: Double)]] = []
+        for y in 10..<(h - 12) {
+            let idx = min(y, edgeLen - 1)
+            guard frac[y] >= 0.80 && leftEdgeJ[idx] > 0.14 && rightEdgeJ[idx] > 0.14 else {
+                continue
+            }
+            if let lastY = clusters.last?.last?.y, y - lastY <= 6 {
+                clusters[clusters.count - 1].append((y, frac[y]))
+            } else {
+                clusters.append([(y, frac[y])])
+            }
+        }
+
+        var localized: [(pos: Double, strength: Double)] = []
+        for cluster in clusters {
+            guard let maxFrac = cluster.map(\.frac).max() else { continue }
+            let plateau = cluster.filter { $0.frac >= maxFrac - 1e-6 }
+            guard let firstY = plateau.first?.y, let lastY = plateau.last?.y else { continue }
+            let searchEnd = min(h - 2, lastY + 2)
+            let searchRange = firstY...searchEnd
+            let maxStep1 = searchRange.map { step1[$0] }.max() ?? 0
+            let seamRow: Double
+            if maxStep1 > 0.04 {
+                let peaks = searchRange.filter { step1[$0] >= maxStep1 * 0.95 }
+                seamRow = Double(peaks.reduce(0, +)) / Double(peaks.count) + 1.0
+            } else {
+                seamRow = 0.5 * Double(firstY + lastY) + 1.5
+            }
+            let pos = seamRow / Double(h)
+            guard (0.08...0.92).contains(pos) else { continue }
+            if let last = localized.last, pos - last.pos <= 0.09 {
+                if maxFrac > last.strength {
+                    localized[localized.count - 1] = (pos, maxFrac)
+                }
+            } else {
+                localized.append((pos, maxFrac))
+            }
+        }
+
+        let rounded = localized.prefix(3).map { ($0.pos * 1000.0).rounded() / 1000.0 }
+            .filter { (0.08...0.92).contains($0) }
+        guard zip(rounded, rounded.dropFirst()).allSatisfy(<) else { return [] }
+        return rounded
+    }
+
     private static func detectScanTrim(in image: PixelBuffer) -> ScanTrim {
         let w = image.width
         let h = image.height
@@ -743,33 +799,17 @@ enum SpineSurfaceBuilder {
         let probeW = min(w, max(8, Int(Double(w) * 0.14)))
         let leftY0 = Int(Double(h) * 0.05)
         let leftY1 = max(leftY0 + 1, Int(Double(h) * 0.95))
-        var leftMeans = [Lab](repeating: Lab(l: 0, a: 0, b: 0), count: probeW)
-        var leftStds = [Double](repeating: 0, count: probeW)
-        let rowCount = Double(leftY1 - leftY0)
+        var leftMeans = [SpineContrast.Lab]()
+        var leftStds = [Double]()
+        leftMeans.reserveCapacity(probeW)
+        leftStds.reserveCapacity(probeW)
         for x in 0..<probeW {
-            var sumL = 0.0
-            var sumA = 0.0
-            var sumB = 0.0
-            var sumL2 = 0.0
-            var sumA2 = 0.0
-            var sumB2 = 0.0
+            var stats = LabStats()
             for y in leftY0..<leftY1 {
-                let lab = image.lab(x: x, y: y)
-                sumL += lab.l
-                sumA += lab.a
-                sumB += lab.b
-                sumL2 += lab.l * lab.l
-                sumA2 += lab.a * lab.a
-                sumB2 += lab.b * lab.b
+                stats.add(image.lab(x: x, y: y))
             }
-            let mL = sumL / rowCount
-            let mA = sumA / rowCount
-            let mB = sumB / rowCount
-            leftMeans[x] = Lab(l: mL, a: mA, b: mB)
-            let varL = max(0, sumL2 / rowCount - mL * mL)
-            let varA = max(0, sumA2 / rowCount - mA * mA)
-            let varB = max(0, sumB2 / rowCount - mB * mB)
-            leftStds[x] = sqrt(varL + varA + varB)
+            leftMeans.append(stats.mean)
+            leftStds.append(stats.std)
         }
         let lTrim = trimEdge1D(
             means: leftMeans, stds: leftStds,
@@ -793,36 +833,20 @@ enum SpineSurfaceBuilder {
         let probeH = min(h, max(8, Int(Double(h) * 0.11)))
         let midX0 = min(w - 1, max(x0, Int(Double(w) * 0.08)))
         let midX1 = min(w, max(midX0 + 1, Int(Double(w) * 0.92)))
-        let colCount = Double(midX1 - midX0)
 
-        func rowProfile(reversed: Bool) -> (means: [Lab], stds: [Double]) {
-            var means = [Lab](repeating: Lab(l: 0, a: 0, b: 0), count: probeH)
-            var stds = [Double](repeating: 0, count: probeH)
+        func rowProfile(reversed: Bool) -> (means: [SpineContrast.Lab], stds: [Double]) {
+            var means = [SpineContrast.Lab]()
+            var stds = [Double]()
+            means.reserveCapacity(probeH)
+            stds.reserveCapacity(probeH)
             for i in 0..<probeH {
                 let y = reversed ? (h - 1 - i) : i
-                var sumL = 0.0
-                var sumA = 0.0
-                var sumB = 0.0
-                var sumL2 = 0.0
-                var sumA2 = 0.0
-                var sumB2 = 0.0
+                var stats = LabStats()
                 for x in midX0..<midX1 {
-                    let lab = image.lab(x: x, y: y)
-                    sumL += lab.l
-                    sumA += lab.a
-                    sumB += lab.b
-                    sumL2 += lab.l * lab.l
-                    sumA2 += lab.a * lab.a
-                    sumB2 += lab.b * lab.b
+                    stats.add(image.lab(x: x, y: y))
                 }
-                let mL = sumL / colCount
-                let mA = sumA / colCount
-                let mB = sumB / colCount
-                means[i] = Lab(l: mL, a: mA, b: mB)
-                let varL = max(0, sumL2 / colCount - mL * mL)
-                let varA = max(0, sumA2 / colCount - mA * mA)
-                let varB = max(0, sumB2 / colCount - mB * mB)
-                stds[i] = sqrt(varL + varA + varB)
+                means.append(stats.mean)
+                stds.append(stats.std)
             }
             return (means, stds)
         }
@@ -850,7 +874,7 @@ enum SpineSurfaceBuilder {
     }
 
     private static func trimEdge1D(
-        means: [Lab], stds: [Double], maxScan: Int, minScan: Int
+        means: [SpineContrast.Lab], stds: [Double], maxScan: Int, minScan: Int
     ) -> Int {
         guard means.count >= 8 else { return 0 }
         let c0 = means[0].chroma
@@ -889,11 +913,13 @@ enum SpineSurfaceBuilder {
         return artStart
     }
 
-    private static func sampleHeadBoard(in image: PixelBuffer) -> ColorValue {
+    /// Samples the softly muted median color along the cover's trimmed top head edge so top scan
+    /// borders never tint `headBoard`.
+    private static func sampleHeadBoard(in image: PixelBuffer, trim: ScanTrim) -> ColorValue {
         let w = image.width
         let h = image.height
-        let y0 = max(0, Int(Double(h) * 0.015))
-        let y1 = min(h, max(y0 + 1, Int(Double(h) * 0.075)))
+        let y0 = trim.y0
+        let y1 = min(h, max(y0 + 1, trim.y0 + max(1, Int(Double(h) * 0.06))))
         let x0 = max(0, Int(Double(w) * 0.12))
         let x1 = min(w, max(x0 + 1, Int(Double(w) * 0.88)))
         var rs: [Double] = []
@@ -920,54 +946,19 @@ enum SpineSurfaceBuilder {
         let stripW = trim.x1 - trim.x0
         let stripH = trim.y1 - trim.y0
         guard stripW > 0, stripH > 0 else { return (0, 0) }
-        var sumL = 0.0
-        var sumA = 0.0
-        var sumB = 0.0
-        var sumL2 = 0.0
-        var sumA2 = 0.0
-        var sumB2 = 0.0
+        var totalStats = LabStats()
         var rowStds = [Double]()
         rowStds.reserveCapacity(stripH)
-        let wCount = Double(stripW)
 
         for y in trim.y0..<trim.y1 {
-            var rL = 0.0
-            var rA = 0.0
-            var rB = 0.0
-            var rL2 = 0.0
-            var rA2 = 0.0
-            var rB2 = 0.0
+            var rowStats = LabStats()
             for x in trim.x0..<trim.x1 {
-                let lab = image.lab(x: x, y: y)
-                rL += lab.l
-                rA += lab.a
-                rB += lab.b
-                rL2 += lab.l * lab.l
-                rA2 += lab.a * lab.a
-                rB2 += lab.b * lab.b
+                rowStats.add(image.lab(x: x, y: y))
             }
-            sumL += rL
-            sumA += rA
-            sumB += rB
-            sumL2 += rL2
-            sumA2 += rA2
-            sumB2 += rB2
-            let mL = rL / wCount
-            let mA = rA / wCount
-            let mB = rB / wCount
-            let vL = max(0, rL2 / wCount - mL * mL)
-            let vA = max(0, rA2 / wCount - mA * mA)
-            let vB = max(0, rB2 / wCount - mB * mB)
-            rowStds.append(sqrt(vL + vA + vB))
+            totalStats.merge(rowStats)
+            rowStds.append(rowStats.std)
         }
-        let total = Double(stripW * stripH)
-        let mL = sumL / total
-        let mA = sumA / total
-        let mB = sumB / total
-        let vL = max(0, sumL2 / total - mL * mL)
-        let vA = max(0, sumA2 / total - mA * mA)
-        let vB = max(0, sumB2 / total - mB * mB)
-        return (sqrt(vL + vA + vB), percentile(rowStds, 0.85))
+        return (totalStats.std, percentile(rowStds, 0.85))
     }
 
     private static func hasPictureInPictureBorder(in image: PixelBuffer) -> Bool {
@@ -988,25 +979,19 @@ enum SpineSurfaceBuilder {
         let iR1 = min(w, max(iR0 + 1, min(w - 3, Int(Double(w) * 0.94))))
         guard oL1 <= w, iL1 <= w, oR0 >= 0, iR0 >= 0 else { return false }
 
-        func stripMean(y: Int, xRange: Range<Int>) -> Lab {
-            var sL = 0.0
-            var sA = 0.0
-            var sB = 0.0
+        func stripMean(y: Int, xRange: Range<Int>) -> SpineContrast.Lab {
+            var stats = LabStats()
             for x in xRange {
-                let lab = image.lab(x: x, y: y)
-                sL += lab.l
-                sA += lab.a
-                sB += lab.b
+                stats.add(image.lab(x: x, y: y))
             }
-            let c = Double(xRange.count)
-            return Lab(l: sL / c, a: sA / c, b: sB / c)
+            return stats.mean
         }
 
         let rowCount = y1 - y0
-        var oLs: [Lab] = []
+        var oLs: [SpineContrast.Lab] = []
         oLs.reserveCapacity(rowCount)
-        var frameOL: [Lab] = []
-        var frameOR: [Lab] = []
+        var frameOL: [SpineContrast.Lab] = []
+        var frameOR: [SpineContrast.Lab] = []
 
         for y in y0..<y1 {
             let oL = stripMean(y: y, xRange: oL0..<oL1)
@@ -1173,56 +1158,15 @@ enum SpineSurfaceBuilder {
         return out
     }
 
-    private static func rgbToOKLab(_ rgb: RGB) -> Lab {
-        func linear(_ value: Double) -> Double {
-            let x = max(0, min(1, value / 255.0))
-            return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
-        }
-        let r = linear(rgb.r)
-        let g = linear(rgb.g)
-        let b = linear(rgb.b)
-        let l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
-        let m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
-        let s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
-        return Lab(
-            l: 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
-            a: 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
-            b: 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
-    }
-
-    private static func oklabToSRGB(_ lab: Lab) -> RGB {
-        let l = lab.l + 0.3963377774 * lab.a + 0.2158037573 * lab.b
-        let m = lab.l - 0.1055613458 * lab.a - 0.0638541728 * lab.b
-        let s = lab.l - 0.0894841775 * lab.a - 1.2914855480 * lab.b
-        let l3 = l * l * l
-        let m3 = m * m * m
-        let s3 = s * s * s
-        let r = 4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3
-        let g = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3
-        let b = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3
-        func srgb(_ x: Double) -> Double {
-            let c = max(0.0, min(1.0, x))
-            let v = c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055
-            return max(0.0, min(255.0, v * 255.0))
-        }
-        return RGB(r: srgb(r), g: srgb(g), b: srgb(b))
-    }
-
     private static func softMute(_ rgb: RGB, maxChroma: Double) -> RGB {
-        var lab = rgbToOKLab(rgb)
+        var lab = rgb.lab
         let chroma = lab.chroma
         let limit = max(0.0, maxChroma - max(0.0, lab.l - 0.72) * 0.28)
         guard chroma > limit else { return rgb }
         let scale = limit / max(chroma, 1e-6)
         lab.a *= scale
         lab.b *= scale
-        return oklabToSRGB(lab)
-    }
-
-    private static func contrastRatio(_ l1: Double, _ l2: Double) -> Double {
-        let hi = max(l1, l2)
-        let lo = min(l1, l2)
-        return (hi + 0.05) / (lo + 0.05)
+        return RGB(lab: lab)
     }
 
     private static func blend(_ a: RGB, toward b: RGB, alpha: Double) -> RGB {
@@ -1240,7 +1184,9 @@ enum SpineSurfaceBuilder {
         return ColorValue(red: byte, green: byte, blue: byte)
     }
 
-    private static func meanLab(_ labs: [Lab], width: Int, y: Int, xRange: Range<Int>) -> Lab {
+    private static func meanLab(
+        _ labs: [SpineContrast.Lab], width: Int, y: Int, xRange: Range<Int>
+    ) -> SpineContrast.Lab {
         var sL = 0.0
         var sA = 0.0
         var sB = 0.0
@@ -1252,7 +1198,7 @@ enum SpineSurfaceBuilder {
             sB += lab.b
         }
         let count = Double(xRange.count)
-        return Lab(l: sL / count, a: sA / count, b: sB / count)
+        return SpineContrast.Lab(l: sL / count, a: sA / count, b: sB / count)
     }
 
     private static func median(_ values: [Double]) -> Double {
@@ -1288,65 +1234,43 @@ extension SpineSurface {
     /// chroma <= 0.15 when its OKLab distance from `cloth` is at least 0.08, else falls back to
     /// `cloth`. Works on older designs without a stored `SpineSurface` as well.
     static func headbandColor(accent: ColorValue?, cloth: ColorValue) -> ColorValue {
-        if let accent {
-            let aLab = SpineContrast.lab(accent)
-            let cLab = SpineContrast.lab(cloth)
-            let dl = aLab.l - cLab.l
-            let da = aLab.a - cLab.a
-            let db = aLab.b - cLab.b
-            if sqrt(dl * dl + da * da + db * db) >= 0.08 {
-                return SpineSurfaceBuilder.softMute(accent, maxChroma: 0.15)
-            }
+        if let accent, SpineContrast.lab(accent).distance(to: SpineContrast.lab(cloth)) >= 0.08 {
+            return SpineSurfaceBuilder.softMute(accent, maxChroma: 0.15)
         }
         return cloth
     }
 }
 
-// MARK: - Shared Surface Image Renderer
+// MARK: - Lightweight Surface Slice Renderer
 
-/// Renders a `SpineSurface`'s compact grid into a `CGImage` for both 2D (`SpineView`) and 3D
-/// (`BoundBook`, `BookFactory`) spines.
+/// Builds tiny raw-grid `CGImage` slices from a `SpineSurface` so SwiftUI upscales them directly
+/// on the GPU with `.high` interpolation and zero large CPU buffers or caches.
 ///
-/// For `extendedEdge`, upscales the full grid smoothly with `.high` interpolation. For
-/// `bandedEdge`, renders each band slice independently into its seam-bounded pixel rectangle so
-/// horizontal seam transitions stay razor-sharp with zero color bleed across seams.
+/// For `extendedEdge`, `slices(for:)` produces a single full-grid `CGImage` (`0...1`, ~408 bytes
+/// for a 34×3 grid). For `bandedEdge`, it produces one independent `CGImage` per seam-bounded band
+/// (`start...end`) so each band interpolates smoothly inside its own slice while seam boundaries
+/// stay razor-sharp with zero cross-band bleed.
 enum SpineSurfaceRenderer {
-    private struct CacheKey: Hashable, Sendable {
-        let surface: SpineSurface
-        let width: Int
-        let height: Int
+    struct BandSlice: Sendable {
+        let image: CGImage
+        let start: Double
+        let end: Double
     }
 
-    private static let cache = Mutex<[CacheKey: CGImage]>([:])
-
-    static func image(for surface: SpineSurface, size: CGSize) -> CGImage? {
+    static func slices(for surface: SpineSurface) -> [BandSlice]? {
         guard let grid = surface.grid, let columns = surface.columns,
-            columns >= 1, !grid.isEmpty, grid.count.isMultiple(of: columns),
-            size.width > 0, size.height > 0
+            columns >= 1, !grid.isEmpty, grid.count.isMultiple(of: columns)
         else { return nil }
-
-        let width = max(1, Int(size.width.rounded()))
-        let height = max(1, Int(size.height.rounded()))
-        let key = CacheKey(surface: surface, width: width, height: height)
-
-        if let cached = cache.withLock({ $0[key] }) {
-            return cached
-        }
 
         let cells = grid.compactMap(ColorValue.init(hex:))
         guard cells.count == grid.count else { return nil }
         let rows = cells.count / columns
-
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-            let context = CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: 8,
-                bytesPerRow: width * 4, space: space,
-                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-        else { return nil }
-        context.interpolationQuality = .high
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
 
         if surface.style == "bandedEdge", let seams = surface.seams, !seams.isEmpty {
             let edges = [0.0] + seams + [1.0]
+            var result: [BandSlice] = []
+            result.reserveCapacity(edges.count - 1)
             for bi in 0..<(edges.count - 1) {
                 let start = edges[bi]
                 let end = edges[bi + 1]
@@ -1363,37 +1287,24 @@ enum SpineSurfaceRenderer {
                     ]
                 }
                 guard
-                    let bandImage = makeGridImage(
+                    let image = makeGridImage(
                         cells: cells, rows: rows, totalColumns: columns, selectedColumns: bandCols,
                         space: space)
-                else { continue }
-                let x0 = bi == 0 ? 0 : Int((start * Double(width)).rounded())
-                let x1 = isLast ? width : Int((end * Double(width)).rounded())
-                guard x1 > x0 else { continue }
-                let rect = CGRect(x: x0, y: 0, width: x1 - x0, height: height)
-                context.saveGState()
-                context.clip(to: rect)
-                context.draw(bandImage, in: rect)
-                context.restoreGState()
+                else { return nil }
+                result.append(BandSlice(image: image, start: start, end: end))
             }
-        } else {
-            guard
-                let gridImage = makeGridImage(
-                    cells: cells, rows: rows, totalColumns: columns,
-                    selectedColumns: Array(0..<columns), space: space)
-            else { return nil }
-            context.draw(gridImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return result.isEmpty ? nil : result
         }
 
-        guard let rendered = context.makeImage() else { return nil }
-        cache.withLock { store in
-            if store.count >= 256 { store.removeAll(keepingCapacity: true) }
-            store[key] = rendered
-        }
-        return rendered
+        guard
+            let image = makeGridImage(
+                cells: cells, rows: rows, totalColumns: columns,
+                selectedColumns: Array(0..<columns), space: space)
+        else { return nil }
+        return [BandSlice(image: image, start: 0, end: 1)]
     }
 
-    private static func makeGridImage(
+    static func makeGridImage(
         cells: [ColorValue], rows: Int, totalColumns: Int, selectedColumns: [Int],
         space: CGColorSpace
     ) -> CGImage? {

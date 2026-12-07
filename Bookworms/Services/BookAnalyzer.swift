@@ -499,15 +499,15 @@ actor BookAnalyzer {
         // which this closure releases once the candidates are ranked.
         let candidates = {
             let composed = lettering.map { TitleLettering.composedProfiles(of: $0.text) }
+            let checked = Self.checked(reading, against: lettering, composed: composed)
             let families =
                 if status.tier == .local {
                     Self.localFamilies(genres: book.genres, measured: lettering != nil)
                 } else {
-                    Self.families(
-                        for: Self.checked(reading, against: lettering, composed: composed))
+                    Self.families(for: checked)
                 }
             return Self.candidates(
-                families, lettering: lettering, reading: reading, book: book,
+                families, lettering: lettering, reading: checked, book: book,
                 local: status.tier == .local, composed: composed)
         }()
         guard let best = candidates.first else { throw CompanionError.invalidDesign }
@@ -843,25 +843,17 @@ actor BookAnalyzer {
     /// The moods that let playful faces in (`families(for:tags:atlas:)`).
     static let playfulMoods: Set<String> = ["Playful", "Cute", "Childlike", "Happy", "Excited"]
 
-    /// Expressive moods that admit same-stroke display and non-gimmick themed families when the
-    /// reading names no explicit theme (`families(for:tags:atlas:)`, `moodPenalties(_:for:tags:)`).
-    static let expressiveMoods: Set<String> = [
+    /// Expressive moods that admit same-stroke display and non-gimmick themed families when no
+    /// narrowing theme applies (`families(for:tags:atlas:)`, `moodPenalties(_:for:tags:)`).
+    static let expressiveMoods: Set<String> = playfulMoods.union([
         "Futuristic", "Artistic", "Innovative", "Fancy",
-        "Playful", "Cute", "Childlike", "Happy", "Excited",
-    ]
+    ])
 
-    /// Novelty themes that stay gated on an explicit `reading.themes` match even under an
-    /// expressive mood.
+    /// Novelty themes from `SpineFontTags.json` that stay gated on an explicit `reading.themes`
+    /// match even under an expressive mood.
     private static let gimmickThemes: Set<String> = [
-        "Pixel", "Stencil", "Woodtype", "Inline", "Outline", "Shaded",
-        "Distressed", "Graffiti", "Horror", "Blackletter", "Brush", "Wacky",
-        "Notdef", "Lombardic",
-    ]
-
-    /// Family-name words that stay gated on an explicit `reading.themes` match.
-    private static let gimmickNameWords = [
-        "Stencil", "Pixel", "Tint", "Bubbles", "Burned", "Moonrocks", "Doodle", "Puddles",
-        "Inline", "Outline",
+        "Pixel", "Stencil", "Woodtype", "Inline", "Shaded", "Distressed", "Brush", "Wacky",
+        "Blobby",
     ]
 
     /// The letterform groups that expressive mood expansion may admit for `reading`, or `nil`
@@ -918,7 +910,10 @@ actor BookAnalyzer {
     /// 7. Any other title, such as a decorative one without a narrowing theme, gets the serif,
     ///    slab, and sans faces.
     ///
-    /// Themed and display faces join only their theme's pool, so they never set a plain title.
+    /// Themed and display faces stay out of plain pools unless a narrowing theme applies or the
+    /// reading names an expressive mood (`expressiveMoods`) without a narrowing theme on a serif,
+    /// slab, sans, or decorative title, in which case same-stroke `.display` and non-gimmick
+    /// `.themed` faces scoring at least 60 on an active expressive mood join the selected pool.
     /// Faces tagged playful, cute, childlike, happy, excited, or rounded at 50 or more stay out
     /// of the serif, sans, and theme pools unless the reading names one of those moods. Within
     /// the pool, the faces tagged with the reading's subclass (`subclassTags(_:)`) form a
@@ -1000,22 +995,21 @@ actor BookAnalyzer {
         let selected = shortlist.count >= 6 ? shortlist : pool
 
         let activeExpressive = reading.moods.filter(Self.expressiveMoods.contains)
-        guard reading.themes.isEmpty, !activeExpressive.isEmpty,
+        guard themed == nil, !activeExpressive.isEmpty,
             let allowedGroups = Self.allowedExpressiveGroups(for: reading)
         else { return selected }
 
         var expanded = Set(selected)
         for family in calm {
             guard !expanded.contains(family),
-                !Self.gimmickNameWords.contains(where: { family.contains($0) }),
                 let group = tags.group(of: family), allowedGroups.contains(group)
             else { continue }
-            switch tags.identity(of: family) {
-            case .display?, .serif?, .slab?, .sans?:
+            switch identity(family) {
+            case .display?:
                 break
-            case .themed(let theme)?:
-                guard !Self.gimmickThemes.contains(theme) else { continue }
-            case .blackletter?, .script?, .monospace?, nil:
+            case .themed(let theme)? where !Self.gimmickThemes.contains(theme):
+                break
+            default:
                 continue
             }
             let bestExpr =
@@ -1050,15 +1044,16 @@ actor BookAnalyzer {
 
     /// How far each of `families` is from the reading's moods, which the ranking adds to its
     /// score (`TitleLettering.rank(_:for:composed:penalties:)`). Plain readings use `1 - mean / 100`
-    /// so mood only settles close matches; readings with expressive moods and no explicit theme
+    /// so mood only settles close matches; readings with expressive moods and no narrowing theme
     /// weight the expressive match (`1.6 * (1 - (0.45 * meanAll + 0.55 * maxExpr) / 100)`) so
     /// genuine expressive display families can beat generic zero-mood faces when letterforms fit.
     static func moodPenalties(
         _ families: [String], for reading: CoverReading?, tags: SpineFontTags? = .shared
     ) -> [String: Double] {
         guard let reading, !reading.moods.isEmpty, let tags else { return [:] }
+        let noNarrowingTheme = reading.themes.allSatisfy { Self.narrowingThemes[$0] == nil }
         let activeExpressive =
-            reading.themes.isEmpty && Self.allowedExpressiveGroups(for: reading) != nil
+            noNarrowingTheme && Self.allowedExpressiveGroups(for: reading) != nil
             ? reading.moods.filter(Self.expressiveMoods.contains) : []
         return Dictionary(
             uniqueKeysWithValues: families.map { family in

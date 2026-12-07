@@ -3867,6 +3867,25 @@ final class GenerationTests: XCTestCase {
         for pool in [serif, sans, families("decorative")] {
             XCTAssertEqual(pool.filter { !plain($0) }, [])
         }
+        // Playful sans admits only sans-group faces, keeping non-plain additions to expressive
+        // display or non-gimmick themed families.
+        let playfulSans = families("sans serif", moods: ["Playful"])
+        XCTAssertEqual(groups(playfulSans), [.sans])
+        let gimmickThemes: Set<String> = [
+            "Pixel", "Stencil", "Woodtype", "Inline", "Shaded", "Distressed", "Brush", "Wacky",
+            "Blobby",
+        ]
+        for family in playfulSans where !plain(family) {
+            switch tags.identity(of: family) {
+            case .display?:
+                break
+            case .themed(let theme)?:
+                XCTAssertFalse(gimmickThemes.contains(theme), "\(family) leaked \(theme)")
+            default:
+                XCTFail("Unexpected non-plain family in playful sans: \(family)")
+            }
+            XCTAssertGreaterThanOrEqual(tags.score(family, "Expressive/Playful"), 60)
+        }
         // Faces whose Google tags mix identities.
         XCTAssertEqual(
             tags.identity(of: "Bodoni Moda"), .serif, "Tagged Serif/Modern and blackletter")

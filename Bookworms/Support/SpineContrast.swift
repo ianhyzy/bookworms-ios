@@ -22,19 +22,29 @@ enum SpineContrast {
     }
 
     // OKLab (Björn Ottosson), sRGB in and out with gamut clamping.
-    struct Lab {
+    struct Lab: Sendable {
         var l: Double
         var a: Double
         var b: Double
+
+        var chroma: Double { hypot(a, b) }
+
+        func distance(to other: Lab) -> Double {
+            let dl = l - other.l
+            let da = a - other.a
+            let db = b - other.b
+            return sqrt(dl * dl + da * da + db * db)
+        }
     }
-    static func lab(_ c: ColorValue) -> Lab {
-        func lin(_ v: Int) -> Double {
-            let x = Double(v) / 255
+
+    static func lab(red: Double, green: Double, blue: Double) -> Lab {
+        func lin(_ value: Double) -> Double {
+            let x = max(0, min(1, value / 255))
             return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
         }
-        let r = lin(c.red)
-        let g = lin(c.green)
-        let b = lin(c.blue)
+        let r = lin(red)
+        let g = lin(green)
+        let b = lin(blue)
         let l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
         let m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
         let s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
@@ -43,7 +53,12 @@ enum SpineContrast {
             a: 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
             b: 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
     }
-    static func color(_ lab: Lab) -> ColorValue {
+
+    static func lab(_ c: ColorValue) -> Lab {
+        lab(red: Double(c.red), green: Double(c.green), blue: Double(c.blue))
+    }
+
+    static func srgbChannels(_ lab: Lab) -> (r: Double, g: Double, b: Double) {
         let l = lab.l + 0.3963377774 * lab.a + 0.2158037573 * lab.b
         let m = lab.l - 0.1055613458 * lab.a - 0.0638541728 * lab.b
         let s = lab.l - 0.0894841775 * lab.a - 1.2914855480 * lab.b
@@ -53,12 +68,17 @@ enum SpineContrast {
         let r = 4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3
         let g = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3
         let b = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3
-        func srgb(_ x: Double) -> Int {
+        func srgb(_ x: Double) -> Double {
             let c = max(0, min(1, x))
             let v = c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055
-            return Int((v * 255).rounded())
+            return max(0, min(255, v * 255))
         }
-        return ColorValue(red: srgb(r), green: srgb(g), blue: srgb(b))
+        return (srgb(r), srgb(g), srgb(b))
+    }
+
+    static func color(_ lab: Lab) -> ColorValue {
+        let (r, g, b) = srgbChannels(lab)
+        return ColorValue(red: Int(r.rounded()), green: Int(g.rounded()), blue: Int(b.rounded()))
     }
 
     /// Returns a pair whose absolute APCA contrast reaches `minimumLc` (default 60) and whose WCAG
@@ -84,36 +104,40 @@ enum SpineContrast {
         let bgChroma = hypot(bgLab.a, bgLab.b)
         let before = apca(text: foreground, background: background)
         // APCA reports 0 for near-equal luminance; then the cloth's lightness picks the polarity.
-        var darkInk = before == 0 ? bgLab.l >= 0.55 : before > 0
+        var useDarkInk = before == 0 ? bgLab.l >= 0.55 : before > 0
 
         // Prevent washing a rich mid-tone cloth (e.g. cherry red #EE3642) into pastel pink just to
         // preserve a dark ink: when near-black fails on a rich mid/dark cloth, flip cleanly to
         // light ink instead.
-        let pureWhite = ColorValue(red: 252, green: 250, blue: 246)
-        let pureBlack = ColorValue(red: 18, green: 17, blue: 15)
-        if darkInk && bgLab.l < 0.70 && bgChroma >= 0.08 && !passes(pureBlack, background) {
-            if passes(pureWhite, background) {
-                return (pureWhite, background)
+        let lightInk = ColorValue(red: 252, green: 250, blue: 246)
+        let darkInk = ColorValue(red: 18, green: 17, blue: 15)
+        var flippedToLight = false
+        if useDarkInk && bgLab.l < 0.70 && bgChroma >= 0.08 && !passes(darkInk, background) {
+            if passes(lightInk, background) {
+                return (lightInk, background)
             }
-            darkInk = false
+            useDarkInk = false
+            flippedToLight = true
         }
 
-        // 1. Step ink toward its extreme while keeping hue.
-        let fgLab = lab(foreground)
-        let inkTarget: Double = darkInk ? 0.06 : 0.98
-        var curFg = fgLab
-        for _ in 0..<24 {
-            curFg.l += (inkTarget - curFg.l) * 0.16
-            let chromaScale = max(0.25, 1.0 - max(0.0, abs(curFg.l - 0.55) - 0.25) * 2.2)
-            let candidate = color(
-                Lab(l: curFg.l, a: fgLab.a * chromaScale, b: fgLab.b * chromaScale))
-            if passes(candidate, background) { return (candidate, background) }
+        let extremeInk = useDarkInk ? darkInk : lightInk
+        if !flippedToLight {
+            // 1. Step ink toward its extreme while keeping hue.
+            let fgLab = lab(foreground)
+            let inkTarget: Double = useDarkInk ? 0.06 : 0.98
+            var curFg = fgLab
+            for _ in 0..<24 {
+                curFg.l += (inkTarget - curFg.l) * 0.16
+                let chromaScale = max(0.25, 1.0 - max(0.0, abs(curFg.l - 0.55) - 0.25) * 2.2)
+                let candidate = color(
+                    Lab(l: curFg.l, a: fgLab.a * chromaScale, b: fgLab.b * chromaScale))
+                if passes(candidate, background) { return (candidate, background) }
+            }
+            if passes(extremeInk, background) { return (extremeInk, background) }
         }
-        let extremeInk = darkInk ? pureBlack : pureWhite
-        if passes(extremeInk, background) { return (extremeInk, background) }
 
         // 2. Step cloth gently in 5% lightness increments while preserving full in-gamut chroma.
-        let bgTarget: Double = darkInk ? 0.98 : 0.06
+        let bgTarget: Double = useDarkInk ? 0.98 : 0.06
         var curBg = bgLab
         for _ in 0..<40 {
             curBg.l += (bgTarget - curBg.l) * 0.05
