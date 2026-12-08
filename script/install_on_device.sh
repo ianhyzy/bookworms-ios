@@ -46,7 +46,8 @@ trap 'rm -f "$LOG"' EXIT
 if ! xcodebuild -quiet -project Bookworms.xcodeproj -scheme Bookworms -configuration Release \
     -destination "id=$DEVICE" -derivedDataPath "$DERIVED_DATA" \
     -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
-    CODE_SIGN_ENTITLEMENTS="$ENTITLEMENTS" SWIFT_ACTIVE_COMPILATION_CONDITIONS="$CONDITIONS" \
+    CODE_SIGN_ENTITLEMENTS="$ENTITLEMENTS" \
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS="\$(inherited)${CONDITIONS:+ $CONDITIONS}" \
     OTHER_SWIFT_FLAGS='$(inherited) -disable-sandbox' build 2>&1 | tee "$LOG"; then
     if grep -q 'No Account' "$LOG"; then
         echo "Xcode has no account to sign with. In Xcode > Settings > Accounts, add the Apple Account of team KSZ7QR8Y88, then run this script again." >&2
