@@ -166,18 +166,37 @@ final class LocalSpineModelTests: XCTestCase {
         XCTAssertFalse(SpineDesigner.Provider.pickerCases.contains(.bookworms))
         XCTAssertEqual(designer.readiness().problem, "Model not downloaded.")
 
+        let pccUp = ModelStatus(
+            tier: .privateCloudCompute, isAvailable: true, unavailableReason: nil,
+            coverReader: .designModel)
         let pccDown = ModelStatus(
             tier: .privateCloudCompute, isAvailable: false,
             unavailableReason: "Private Cloud Compute isn't available.", coverReader: .designModel)
+        let backupReady = ModelStatus(
+            tier: .backup, isAvailable: true, unavailableReason: nil, coverReader: .designModel,
+            designer: designer)
         let backupDown = ModelStatus(
             tier: .backup, isAvailable: false, unavailableReason: designer.readiness().problem,
             coverReader: .designModel, designer: designer)
         let onDeviceUp = ModelStatus(
             tier: .onDevice, isAvailable: true, unavailableReason: nil, coverReader: .onDevice)
-        let chosen = BookAnalyzer.bestStatus(
-            pcc: pccDown, backup: backupDown, onDevice: onDeviceUp, prefersBackup: true)
-        XCTAssertEqual(chosen.tier, .onDevice)
-        XCTAssertEqual(chosen.backupUnavailableReason, "Model not downloaded.")
+
+        // When Bookworms is ready, it runs ahead of Private Cloud Compute.
+        let chosenReady = BookAnalyzer.bestStatus(
+            pcc: pccUp, backup: backupReady, onDevice: onDeviceUp)
+        XCTAssertEqual(chosenReady.tier, .backup)
+        XCTAssertEqual(chosenReady.designer.provider, .bookworms)
+
+        // While Bookworms isn't downloaded yet, it falls back cleanly to PCC, then on-device.
+        let fallbackToPCC = BookAnalyzer.bestStatus(
+            pcc: pccUp, backup: backupDown, onDevice: onDeviceUp)
+        XCTAssertEqual(fallbackToPCC.tier, .privateCloudCompute)
+        XCTAssertEqual(fallbackToPCC.backupUnavailableReason, "Model not downloaded.")
+
+        let fallbackToOnDevice = BookAnalyzer.bestStatus(
+            pcc: pccDown, backup: backupDown, onDevice: onDeviceUp)
+        XCTAssertEqual(fallbackToOnDevice.tier, .onDevice)
+        XCTAssertEqual(fallbackToOnDevice.backupUnavailableReason, "Model not downloaded.")
     }
 
     func testLocalModelColorsRunThroughMutingContrastSurfaceAndValidation() throws {

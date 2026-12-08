@@ -2892,11 +2892,11 @@ private struct DetailsButtonStyle: ViewModifier {
 ///
 /// When this device's model ranks below the model that made `design`, the spine's current
 /// design, a note takes the button's place and says what would let this device redesign it
-/// (`SpineWorker.redesignAdvice(for:deviceTier:)`), leaving the model's name to the card's
-/// **Model** row: a redesign here would replace a better model's design, which a run never does
-/// (`SpineWorker.reconcile(mode:redesigning:)`). The reader's own model ranks with Private Cloud
-/// Compute while it overrides it (`ModelTier.redesignRank(prefersBackup:)`). After a cover
-/// change, `design` is `nil`, because the new cover is redesigned at any tier.
+/// (`SpineWorker.redesignAdvice`), leaving the model's name to the card's **Model** row: a
+/// redesign here would replace a better model's design, which a run never does
+/// (`SpineWorker.reconcile(mode:redesigning:)`). A chosen model ranks with Private Cloud
+/// Compute (`ModelTier.redesignRank`). After a cover change, `design` is `nil`, because the
+/// new cover is redesigned at any tier.
 private struct RedesignButton: View {
     let book: CloudBook
     /// Whether the redesign changes the book's whole series.
@@ -2943,11 +2943,10 @@ private struct RedesignButton: View {
                 LabeledContent("Designing spines") { ProgressView() }
             }
         } else if let design, let device = generation.status.model,
-            device.tier.redesignRank(prefersBackup: SpineDesigner.overridesPrivateCloudCompute)
-                < design.tier
+            device.tier.redesignRank < design.tier
         {
             Label(
-                SpineWorker.redesignAdvice(for: design.tier, deviceTier: device.tier),
+                SpineWorker.redesignAdvice,
                 systemImage: "info.circle"
             )
             .font(.footnote)

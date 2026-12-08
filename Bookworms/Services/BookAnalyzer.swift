@@ -5,10 +5,11 @@ import Synchronization
 import Vision
 
 /// The models that can design spines, from weakest to best: none, Apple's on-device model, the
-/// reader's backup model from a third-party provider, and Private Cloud Compute.
+/// reader's chosen model (Bookworms' local Mac model or a third-party provider), and Private Cloud
+/// Compute.
 ///
-/// Each run designs with the best tier available on this device when it starts, or with the
-/// backup model when the reader prefers it to Private Cloud Compute (`BookAnalyzer.status(for:)`).
+/// Each run designs with the reader's chosen model when one is selected and ready, else with the
+/// best Apple tier available on this device when the run starts (`BookAnalyzer.status(for:)`).
 /// Each design records its tier as a `provenance` model token (`SpineDesignV1.tier`), so a later
 /// run at a better tier redesigns it while its tier is replaceable (`isReplaced(by:)`).
 /// `WorkLedger` saves the raw values, which also order the tiers.
@@ -36,13 +37,11 @@ enum ModelTier: Int, Codable, Comparable, Sendable {
     func isReplaced(by tier: Self) -> Bool { self <= .onDevice && self < tier }
 
     /// The tier that the reader's redesign at this tier ranks as against a saved design's tier:
-    /// a redesign replaces designs from its rank or below. While the reader prefers the backup
-    /// model to Private Cloud Compute (`prefersBackup`,
-    /// `SpineDesigner.overridesPrivateCloudCompute`), the backup ranks with Private Cloud
-    /// Compute, so its redesign replaces Private Cloud Compute's designs too. Runs that the
-    /// reader didn't ask for follow `isReplaced(by:)` instead.
-    func redesignRank(prefersBackup: Bool) -> Self {
-        self == .backup && prefersBackup ? .privateCloudCompute : self
+    /// a redesign replaces designs from its rank or below. A chosen model (`.backup`) ranks with
+    /// Private Cloud Compute, so the reader's redesign with it replaces Private Cloud Compute's
+    /// designs too. Runs that the reader didn't ask for follow `isReplaced(by:)` instead.
+    var redesignRank: Self {
+        self == .backup ? .privateCloudCompute : self
     }
 
     /// The tier that a `provenance` model token names (`SpineDesignV1.modelToken`): no token is
@@ -212,19 +211,15 @@ actor BookAnalyzer {
         choices.
         """
 
-    /// Reads the best tier available now, with `designer` as the backup model, which designs
-    /// before Private Cloud Compute when the reader prefers it
-    /// (`prefersBackup`, by default `SpineDesigner.overridesPrivateCloudCompute`;
-    /// `bestStatus(pcc:backup:onDevice:prefersBackup:)`). Creates the Private Cloud Compute
+    /// Reads the best tier available now for `designer`: the chosen model when `designer.provider`
+    /// isn't `.apple` and it is ready, else Private Cloud Compute, Apple's on-device model, or
+    /// local defaults (`bestStatus(pcc:backup:onDevice:)`). Creates the Private Cloud Compute
     /// model on first use.
-    func status(
-        for designer: SpineDesigner = .current,
-        prefersBackup: Bool = SpineDesigner.overridesPrivateCloudCompute
-    ) -> ModelStatus {
+    func status(for designer: SpineDesigner = .current) -> ModelStatus {
         Self.bestStatus(
             pcc: status(of: .privateCloudCompute, designer: designer),
-            backup: Self.backupStatus(designer), onDevice: Self.onDeviceStatus(),
-            prefersBackup: prefersBackup)
+            backup: designer.provider == .apple ? nil : Self.backupStatus(designer),
+            onDevice: Self.onDeviceStatus())
     }
 
     /// Reads `tier`'s availability now, without falling to another tier, so a run can watch its
@@ -248,41 +243,50 @@ actor BookAnalyzer {
         }
     }
 
-    /// Picks the run's tier from each tier's status, best first.
+    /// Picks the run's tier from each tier's status.
     ///
-    /// Private Cloud Compute designs whenever the system reports it available with image input,
-    /// even over its daily limit, so the run waits for the reset instead of switching models
-    /// each day. Without it, the backup model designs when it is set up on this device and its
-    /// provider hasn't rejected these settings, then the on-device model, and otherwise local
-    /// defaults. With `prefersBackup`, the backup model designs first when it can, then Private
-    /// Cloud Compute. A backup model whose saved key the Keychain refused to read
-    /// (`ModelStatus.waitsForKey`) stays the run's tier, unavailable, so the run waits for the key.
-    /// The chosen tier's status records why Private Cloud Compute, a backup model the reader
-    /// chose, and, for local defaults, the on-device model are unavailable.
+    /// When the reader chose a model other than `.apple` (`backup != nil`), it designs first
+    /// whenever it is ready and its provider hasn't rejected these settings; a saved key the
+    /// Keychain refused to read (`ModelStatus.waitsForKey`) stays the run's tier, unavailable, so
+    /// the run waits for the key instead of falling back. While the chosen model isn't ready, or
+    /// when `.apple` is chosen (`backup == nil`), Private Cloud Compute designs whenever the
+    /// system reports it available with image input, even over its daily limit so the run waits
+    /// for the reset, then Apple's on-device model, and otherwise local defaults. The chosen
+    /// tier's status records why Private Cloud Compute, a chosen model that isn't ready, and, for
+    /// local defaults, the on-device model are unavailable.
     static func bestStatus(
-        pcc: ModelStatus, backup: @autoclosure () -> ModelStatus,
-        onDevice: @autoclosure () -> ModelStatus, prefersBackup: Bool = false
+        pcc: ModelStatus, backup: @autoclosure () -> ModelStatus?,
+        onDevice: @autoclosure () -> ModelStatus
     ) -> ModelStatus {
-        // Only a run that may use the backup reads its status, which reads the Keychain.
-        guard prefersBackup || !pcc.isAvailable else { return pcc }
         let backup = backup()
-        var status = backup
         // A key the Keychain refused to read may still be saved, so the run waits for it
         // (`SpineWorker.modelStop(_:mode:)`) instead of designing with a lower tier.
-        if !backup.waitsForKey {
-            if !status.isAvailable, pcc.isAvailable { status = pcc }
-            if !status.isAvailable { status = onDevice() }
-            if !status.isAvailable {
-                let reason = status.unavailableReason
+        if let backup, backup.waitsForKey {
+            var waiting = backup
+            waiting.pccUnavailableReason = pcc.unavailableReason
+            return waiting
+        }
+        var status: ModelStatus
+        if let backup, backup.isAvailable {
+            status = backup
+        } else if pcc.isAvailable {
+            status = pcc
+        } else {
+            let device = onDevice()
+            if device.isAvailable {
+                status = device
+            } else {
                 status = .local
-                status.onDeviceUnavailableReason = reason
+                status.onDeviceUnavailableReason = device.unavailableReason
             }
         }
         if status.tier != .privateCloudCompute {
             status.pccUnavailableReason = pcc.unavailableReason
         }
         // A waiting backup's reason is the status's own.
-        if !backup.isAvailable, backup.designer.provider != .apple, status.tier != .backup {
+        if let backup, !backup.isAvailable, backup.designer.provider != .apple,
+            status.tier != .backup
+        {
             status.backupUnavailableReason = backup.unavailableReason
         }
         return status

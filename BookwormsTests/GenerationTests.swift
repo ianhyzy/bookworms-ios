@@ -2065,7 +2065,7 @@ final class GenerationTests: XCTestCase {
             fonts: GoogleFonts(root: root, configuration: configuration), textReader: textReader)
     }
 
-    func testRunsPreferPrivateCloudComputeThenTheBackupThenTheOnDeviceModelThenLocalDefaults()
+    func testRunsPreferChosenModelElsePrivateCloudComputeThenOnDeviceThenLocalDefaults()
         async
     {
         func status(_ tier: ModelTier, available: Bool, quota: ModelStatus.Quota = .belowLimit)
@@ -2076,10 +2076,11 @@ final class GenerationTests: XCTestCase {
                 unavailableReason: available ? nil : "\(tier) unavailable",
                 coverReader: .designModel, quota: quota)
         }
-        // Private Cloud Compute over its daily limit still designs: the run waits for the reset.
+        // With the default Apple choice (no chosen backup), Private Cloud Compute over its daily
+        // limit still designs: the run waits for the reset.
         let pcc = BookAnalyzer.bestStatus(
             pcc: status(.privateCloudCompute, available: true, quota: .limitReached),
-            backup: status(.backup, available: true), onDevice: status(.onDevice, available: true))
+            backup: nil, onDevice: status(.onDevice, available: true))
         XCTAssertEqual(pcc.tier, .privateCloudCompute)
         XCTAssertNil(pcc.pccUnavailableReason)
         XCTAssertNotNil(SpineWorker.modelStop(pcc, mode: .foreground))
@@ -2095,22 +2096,22 @@ final class GenerationTests: XCTestCase {
         var blind = status(.privateCloudCompute, available: false)
         blind.unavailableReason = "Private Cloud Compute can't design spines on this iPhone."
         let sighted = BookAnalyzer.bestStatus(
-            pcc: blind, backup: status(.backup, available: false),
-            onDevice: status(.onDevice, available: true))
+            pcc: blind, backup: nil, onDevice: status(.onDevice, available: true))
         XCTAssertEqual(sighted.tier, .onDevice)
         XCTAssertEqual(sighted.provenance, ModelTier.onDeviceToken)
         XCTAssertEqual(sighted.pccUnavailableReason, blind.unavailableReason)
 
-        // A backup that isn't set up on this device, such as one without a key, is skipped.
+        // With the default Apple choice and no Private Cloud Compute, Apple's on-device model
+        // designs without naming a backup problem.
         let onDevice = BookAnalyzer.bestStatus(
             pcc: status(.privateCloudCompute, available: false),
-            backup: status(.backup, available: false), onDevice: status(.onDevice, available: true))
+            backup: nil, onDevice: status(.onDevice, available: true))
         XCTAssertEqual(onDevice.tier, .onDevice)
         XCTAssertEqual(onDevice.pccUnavailableReason, "privateCloudCompute unavailable")
         XCTAssertNil(onDevice.backupUnavailableReason, "No backup was chosen")
         XCTAssertNil(onDevice.onDeviceUnavailableReason)
 
-        // A backup the reader chose but didn't set up says why under the lower tier.
+        // A model the reader chose but didn't set up says why under the fallback tier.
         let custom = SpineDesigner(provider: .custom, model: "local-model", baseURL: "")
         var unset = status(.backup, available: false)
         unset.designer = custom
@@ -2129,12 +2130,15 @@ final class GenerationTests: XCTestCase {
         let pccOverUnset = BookAnalyzer.bestStatus(
             pcc: status(.privateCloudCompute, available: true), backup: unset,
             onDevice: status(.onDevice, available: true))
-        XCTAssertNil(pccOverUnset.backupUnavailableReason)
+        XCTAssertEqual(pccOverUnset.tier, .privateCloudCompute)
+        XCTAssertEqual(
+            pccOverUnset.backupUnavailableReason,
+            "Enter your endpoint's base URL, starting with http:// or https://.")
 
         // With no model available, local defaults design and record why each model is missing.
         let local = BookAnalyzer.bestStatus(
             pcc: status(.privateCloudCompute, available: false),
-            backup: status(.backup, available: false), onDevice: status(.onDevice, available: false)
+            backup: nil, onDevice: status(.onDevice, available: false)
         )
         XCTAssertEqual(local.tier, .local)
         XCTAssertEqual(local.coverReader, .measurementsOnly)
@@ -2148,7 +2152,12 @@ final class GenerationTests: XCTestCase {
 
         XCTAssertEqual(
             SpineDesigner.appleOnly.problem, "Choose a provider.",
-            "The on-device choice names no provider")
+            "The default Apple choice names no provider")
+        #if NO_PCC
+            XCTAssertEqual(SpineDesigner.Provider.apple.name, "Apple on-device (default)")
+        #else
+            XCTAssertEqual(SpineDesigner.Provider.apple.name, "Private Cloud Compute (default)")
+        #endif
     }
 
     /// A saved key that the Keychain refused to read for now says so instead of asking for a
@@ -2188,12 +2197,10 @@ final class GenerationTests: XCTestCase {
         let unavailablePCC = ModelStatus(
             tier: .privateCloudCompute, isAvailable: false, unavailableReason: "unavailable",
             coverReader: .designModel)
-        // Whenever the backup would design: without Private Cloud Compute, or before it.
-        for (pcc, prefersBackup) in [(unavailablePCC, false), (status(.privateCloudCompute), true)]
-        {
+        // Whether Private Cloud Compute is available or not, a chosen provider waits for its key.
+        for pcc in [unavailablePCC, status(.privateCloudCompute)] {
             let best = BookAnalyzer.bestStatus(
-                pcc: pcc, backup: waiting, onDevice: status(.onDevice),
-                prefersBackup: prefersBackup)
+                pcc: pcc, backup: waiting, onDevice: status(.onDevice))
             XCTAssertEqual(best.tier, .backup)
             XCTAssertFalse(best.isAvailable)
             XCTAssertNil(best.backupUnavailableReason, "The status's own reason says why")
@@ -2209,11 +2216,10 @@ final class GenerationTests: XCTestCase {
             .stopRun(retryAfter: now.addingTimeInterval(SpineWorker.keyRetryDelay)))
     }
 
-    /// With the reader's override, the backup model designs before Private Cloud Compute, which
-    /// designs only while the backup can't; the on-device model and local defaults follow as
-    /// before. The override is off by default, and builds without Private Cloud Compute ignore
-    /// it.
-    func testTheChosenModelCanDesignInsteadOfPrivateCloudCompute() throws {
+    /// Any ready non-Apple provider designs ahead of Private Cloud Compute; while it isn't ready,
+    /// Bookworms falls back cleanly to Private Cloud Compute, Apple's on-device model, then local
+    /// defaults and records why the chosen provider wasn't used.
+    func testAnyReadyNonAppleProviderDesignsAheadOfPrivateCloudComputeAndFallsBackWhenUnready() {
         func status(_ tier: ModelTier, available: Bool) -> ModelStatus {
             ModelStatus(
                 tier: tier, isAvailable: available,
@@ -2221,32 +2227,37 @@ final class GenerationTests: XCTestCase {
                 coverReader: .designModel)
         }
         let pcc = status(.privateCloudCompute, available: true)
-        let backup = status(.backup, available: true)
         let onDevice = status(.onDevice, available: true)
         XCTAssertEqual(
-            BookAnalyzer.bestStatus(pcc: pcc, backup: backup, onDevice: onDevice).tier,
-            .privateCloudCompute, "Private Cloud Compute designs first by default")
-        let preferred = BookAnalyzer.bestStatus(
-            pcc: pcc, backup: backup, onDevice: onDevice, prefersBackup: true)
-        XCTAssertEqual(preferred.tier, .backup)
-        XCTAssertNil(preferred.pccUnavailableReason, "Private Cloud Compute is available")
+            BookAnalyzer.bestStatus(pcc: pcc, backup: nil, onDevice: onDevice).tier,
+            .privateCloudCompute, "Private Cloud Compute designs first for the default Apple choice"
+        )
 
-        // A backup that can't design leaves the run to Private Cloud Compute, which says why.
+        for provider in SpineDesigner.Provider.allCases where provider != .apple {
+            let designer = SpineDesigner(choosing: provider)
+            var ready = status(.backup, available: true)
+            ready.designer = designer
+            let preferred = BookAnalyzer.bestStatus(pcc: pcc, backup: ready, onDevice: onDevice)
+            XCTAssertEqual(preferred.tier, .backup, "\(provider) designs ahead of PCC when ready")
+            XCTAssertEqual(preferred.designer.provider, provider)
+            XCTAssertNil(preferred.pccUnavailableReason, "Private Cloud Compute is available")
+
+            var unready = status(.backup, available: false)
+            unready.designer = designer
+            unready.unavailableReason = "\(provider.name) not ready."
+            let fallback = BookAnalyzer.bestStatus(pcc: pcc, backup: unready, onDevice: onDevice)
+            XCTAssertEqual(
+                fallback.tier, .privateCloudCompute, "\(provider) falls back to PCC when unready")
+            XCTAssertEqual(fallback.backupUnavailableReason, "\(provider.name) not ready.")
+        }
+
+        // Without both the chosen provider and Private Cloud Compute, on-device then local follow.
         let custom = SpineDesigner(provider: .custom, model: "local-model", baseURL: "")
         var unset = status(.backup, available: false)
         unset.designer = custom
         unset.unavailableReason = custom.problem
-        let fallback = BookAnalyzer.bestStatus(
-            pcc: pcc, backup: unset, onDevice: onDevice, prefersBackup: true)
-        XCTAssertEqual(fallback.tier, .privateCloudCompute)
-        XCTAssertEqual(
-            fallback.backupUnavailableReason,
-            "Enter your endpoint's base URL, starting with http:// or https://.")
-
-        // Without both, the on-device model designs, then local defaults.
         let neither = BookAnalyzer.bestStatus(
-            pcc: status(.privateCloudCompute, available: false), backup: unset,
-            onDevice: onDevice, prefersBackup: true)
+            pcc: status(.privateCloudCompute, available: false), backup: unset, onDevice: onDevice)
         XCTAssertEqual(neither.tier, .onDevice)
         XCTAssertEqual(neither.pccUnavailableReason, "privateCloudCompute unavailable")
         XCTAssertEqual(
@@ -2254,26 +2265,12 @@ final class GenerationTests: XCTestCase {
             "Enter your endpoint's base URL, starting with http:// or https://.")
         let local = BookAnalyzer.bestStatus(
             pcc: status(.privateCloudCompute, available: false), backup: unset,
-            onDevice: status(.onDevice, available: false), prefersBackup: true)
+            onDevice: status(.onDevice, available: false))
         XCTAssertEqual(local.tier, .local)
         XCTAssertEqual(local.onDeviceUnavailableReason, "onDevice unavailable")
-
-        // The override saves per device and starts off.
-        let key = "SpineDesignerOverridesPCC"
-        let readersChoice = UserDefaults.standard.object(forKey: key) as? Bool
-        let tests = try XCTUnwrap(UserDefaults(suiteName: "gay.ian.Bookworms.tests"))
-        defer { tests.removeObject(forKey: key) }
-        tests.removeObject(forKey: key)
-        XCTAssertFalse(SpineDesigner.overridesPrivateCloudCompute)
-        SpineDesigner.overridesPrivateCloudCompute = true
-        #if NO_PCC
-            XCTAssertFalse(SpineDesigner.overridesPrivateCloudCompute, "NO_PCC builds ignore it")
-        #else
-            XCTAssertTrue(SpineDesigner.overridesPrivateCloudCompute)
-        #endif
         XCTAssertEqual(
-            UserDefaults.standard.object(forKey: key) as? Bool, readersChoice,
-            "Tests keep their own defaults")
+            local.backupUnavailableReason,
+            "Enter your endpoint's base URL, starting with http:// or https://.")
     }
 
     func testThirdPartyProvidersNeedConsentOnce() throws {
@@ -2549,8 +2546,7 @@ final class GenerationTests: XCTestCase {
         func better(than tier: ModelTier, saved: SpineDesignV1?, look: SpineDesignV1? = nil)
             -> SpineDesignV1?
         {
-            SpineWorker.betterDesign(
-                than: tier, saved: saved, remadeLook: look, newCover: false, prefersBackup: false)
+            SpineWorker.betterDesign(than: tier, saved: saved, remadeLook: look, newCover: false)
         }
         XCTAssertNil(better(than: .backup, saved: gemini), "The run's own tier gives way")
         XCTAssertEqual(better(than: .onDevice, saved: gemini), gemini)
@@ -2559,8 +2555,7 @@ final class GenerationTests: XCTestCase {
         XCTAssertNil(better(than: .onDevice, saved: nil))
         XCTAssertNil(
             SpineWorker.betterDesign(
-                than: .local, saved: gemini, remadeLook: gemini, newCover: true,
-                prefersBackup: false),
+                than: .local, saved: gemini, remadeLook: gemini, newCover: true),
             "A cover the reader chose since gives way at any tier")
     }
 
@@ -3533,56 +3528,43 @@ final class GenerationTests: XCTestCase {
         XCTAssertFalse(standsIn, "The remade look keeps the stand-in")
     }
 
-    /// While the reader's model overrides Private Cloud Compute, the reader's redesign with it
-    /// replaces Private Cloud Compute's designs and looks; without the override, or from a
-    /// weaker tier, they stay. Runs the reader didn't ask for never replace them either way.
-    func testTheChosenModelRedesignsPrivateCloudComputeSpinesWhileItOverridesIt() {
+    /// A chosen model ranks with Private Cloud Compute for user-initiated redesigns, so its
+    /// redesign replaces Private Cloud Compute's designs and looks; weaker tiers keep them. Runs
+    /// the reader didn't ask for never replace Private Cloud Compute's designs either way.
+    func testTheChosenModelRedesignsPrivateCloudComputeSpines() {
         let book = LocalRun.book(7)
         let coverHash = String(repeating: "c", count: 64)
         let pcc = LocalRun.design(for: book, coverHash: coverHash, provenance: nil)
         XCTAssertEqual(pcc.tier, .privateCloudCompute)
-        func better(
-            than tier: ModelTier, saved: SpineDesignV1?, look: SpineDesignV1? = nil,
-            prefersBackup: Bool
-        ) -> SpineDesignV1? {
-            SpineWorker.betterDesign(
-                than: tier, saved: saved, remadeLook: look, newCover: false,
-                prefersBackup: prefersBackup)
+        func better(than tier: ModelTier, saved: SpineDesignV1?, look: SpineDesignV1? = nil)
+            -> SpineDesignV1?
+        {
+            SpineWorker.betterDesign(than: tier, saved: saved, remadeLook: look, newCover: false)
         }
-        XCTAssertEqual(better(than: .backup, saved: pcc, prefersBackup: false), pcc)
-        XCTAssertNil(better(than: .backup, saved: pcc, prefersBackup: true))
-        XCTAssertNil(better(than: .backup, saved: nil, look: pcc, prefersBackup: true))
+        XCTAssertNil(better(than: .backup, saved: pcc))
+        XCTAssertNil(better(than: .backup, saved: nil, look: pcc))
         XCTAssertEqual(
-            better(than: .onDevice, saved: pcc, prefersBackup: true), pcc,
-            "Only the backup model ranks with Private Cloud Compute")
-        XCTAssertEqual(ModelTier.local.redesignRank(prefersBackup: true), .local)
+            better(than: .onDevice, saved: pcc), pcc,
+            "Only a chosen model or Private Cloud Compute ranks with Private Cloud Compute")
+        XCTAssertEqual(ModelTier.backup.redesignRank, .privateCloudCompute)
+        XCTAssertEqual(ModelTier.local.redesignRank, .local)
         XCTAssertFalse(ModelTier.privateCloudCompute.isReplaced(by: .backup))
     }
 
     /// A redesign note says where the controls are that would let this device redesign a better
-    /// model's spine, and builds without Private Cloud Compute can't redesign its spines.
+    /// model's spine.
     func testRedesignAdviceNamesWhereToRedesign() {
-        let setUp =
+        XCTAssertEqual(
+            SpineWorker.redesignAdvice,
             "To redesign this spine here, open “Choose model” in the Spines tab and set up your own model."
-        XCTAssertEqual(SpineWorker.redesignAdvice(for: .backup, deviceTier: .onDevice), setUp)
-        XCTAssertEqual(SpineWorker.redesignAdvice(for: .onDevice, deviceTier: .local), setUp)
-        let pcc = SpineWorker.redesignAdvice(for: .privateCloudCompute, deviceTier: .backup)
-        #if NO_PCC
-            let noPCC =
-                "To redesign this spine, use a Bookworms build with Private Cloud Compute."
-            XCTAssertEqual(pcc, noPCC)
-            XCTAssertEqual(
-                SpineWorker.redesignAdvice(for: .privateCloudCompute, deviceTier: .onDevice), noPCC)
-        #else
-            XCTAssertEqual(
-                pcc,
-                "To redesign this spine here, open “Choose model” in the Spines tab and turn on “Use this model instead of Private Cloud Compute”."
-            )
-            XCTAssertEqual(
-                SpineWorker.redesignAdvice(for: .privateCloudCompute, deviceTier: .local),
-                "To redesign this spine here, open “Choose model” in the Spines tab and set up your own model, then turn on “Use this model instead of Private Cloud Compute”."
-            )
-        #endif
+        )
+        let book = LocalRun.book(7)
+        let pcc = LocalRun.design(
+            for: book, coverHash: String(repeating: "c", count: 64), provenance: nil)
+        XCTAssertEqual(
+            SpineWorker.keptMessage(for: pcc),
+            "Private Cloud Compute made this spine, so it stays. To redesign this spine here, open “Choose model” in the Spines tab and set up your own model."
+        )
     }
 
     /// The **Design model** footer suggests a fix only while Apple's on-device model or default
@@ -3618,19 +3600,20 @@ final class GenerationTests: XCTestCase {
 
         let unsupportedPCC = "This iPhone doesn't support Private Cloud Compute."
         let unsupportedAI = "This iPhone doesn't support Apple Intelligence."
-        func reason(_ status: ModelStatus, overrides: Bool = false) -> String? {
-            GenerationView.infoReason(status: status, tier: status.tier, overrides: overrides)
+        func reason(_ status: ModelStatus) -> String? {
+            GenerationView.infoReason(status: status, tier: status.tier)
         }
         XCTAssertNil(reason(off), "The footer says to turn on Apple Intelligence")
         XCTAssertEqual(
             reason(status(.local, pcc: unsupportedPCC, onDevice: unsupportedAI)), unsupportedAI,
             "One reason covers both models")
+        XCTAssertNil(
+            reason(status(.backup, pcc: unsupportedPCC)),
+            "A chosen model doesn't complain about Private Cloud Compute")
         #if NO_PCC
             XCTAssertNil(reason(status(.onDevice, pcc: unsupportedPCC)))
         #else
             XCTAssertEqual(reason(status(.onDevice, pcc: unsupportedPCC)), unsupportedPCC)
-            XCTAssertEqual(reason(status(.backup, pcc: unsupportedPCC)), unsupportedPCC)
-            XCTAssertNil(reason(status(.backup, pcc: unsupportedPCC), overrides: true))
         #endif
     }
 

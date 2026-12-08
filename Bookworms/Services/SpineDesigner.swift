@@ -4,17 +4,17 @@ import FoundationModels
 import ImageIO
 import UniformTypeIdentifiers
 
-/// The reader's backup model, which designs spines when Private Cloud Compute isn't available, or
-/// before it when the reader prefers it (`overridesPrivateCloudCompute`): a third-party provider
-/// chosen in Settings on the Mac or from the Spines tab on the iPhone. The `.apple` choice means
-/// no backup, so Apple's on-device model, or without it local defaults, designs when Private
-/// Cloud Compute isn't available (`ModelTier`).
+/// The model the reader chose in Settings on the Mac or from the Spines tab on the iPhone.
+/// `.apple` is the default: Private Cloud Compute when it is available, then Apple's on-device
+/// model, then local defaults (`ModelTier`). Any other choice — **Bookworms** (Mac only), a
+/// preset cloud provider, or an OpenAI-compatible endpoint — designs first whenever it is ready
+/// and falls back to Private Cloud Compute, Apple's on-device model, and local defaults while it
+/// isn't (`BookAnalyzer.bestStatus(pcc:backup:onDevice:)`).
 ///
-/// The choice, model name, each provider's thinking level, whether the choice overrides Private
-/// Cloud Compute, and which providers the reader allowed live in `UserDefaults`; each provider's
-/// API key lives in this device's Keychain (`KeychainSecret`), never synced.
-/// Third-party providers answer through `ProviderModel`, so `BookAnalyzer` asks every provider
-/// the same questions with the same schemas.
+/// The choice, model name, each provider's thinking level, and which providers the reader allowed
+/// live in `UserDefaults`; each provider's API key lives in this device's Keychain
+/// (`KeychainSecret`), never synced. Third-party providers answer through `ProviderModel`, so
+/// `BookAnalyzer` asks every provider the same questions with the same schemas.
 struct SpineDesigner: Hashable, Sendable {
     enum Provider: String, CaseIterable, Identifiable, Decodable, Sendable {
         case apple, bookworms, anthropic, openAI, google, custom
@@ -39,16 +39,13 @@ struct SpineDesigner: Hashable, Sendable {
         var needsAPIKey: Bool { !isBuiltIn && self != .custom }
 
         /// The choice's name as the **Model** picker lists it. Only third-party providers'
-        /// names go into messages, because the Apple choice's name marks it as the default. In
-        /// builds with Private Cloud Compute, the Apple choice designs with Private Cloud Compute
-        /// when it is available and with the on-device model otherwise, so its name names
-        /// neither.
+        /// names go into messages, because the Apple choice's name marks it as the default.
         var name: String {
             switch self {
             #if NO_PCC
                 case .apple: "Apple on-device (default)"
             #else
-                case .apple: "Apple (default)"
+                case .apple: "Private Cloud Compute (default)"
             #endif
             case .bookworms: "Bookworms"
             case .anthropic: "Anthropic"
@@ -127,7 +124,6 @@ struct SpineDesigner: Hashable, Sendable {
     var thinking = ""
 
     private static let providerKey = "SpineDesignerProvider"
-    private static let overridesPCCKey = "SpineDesignerOverridesPCC"
     private static let modelKey = "SpineDesignerModel"
     private static let baseURLKey = "SpineDesignerBaseURL"
     private static let rejectionKey = "SpineDesignerRejection"
@@ -163,24 +159,6 @@ struct SpineDesigner: Hashable, Sendable {
             thinking: thinking(
                 saved: defaults.string(forKey: thinkingKey(provider)), provider: provider,
                 model: model))
-    }
-
-    /// Whether the chosen provider designs instead of Private Cloud Compute, which then designs
-    /// only while the provider can't
-    /// (`BookAnalyzer.bestStatus(pcc:backup:onDevice:prefersBackup:)`). Off by default. It never
-    /// lets a run replace Private Cloud Compute's designs (`ModelTier.isReplaced(by:)`), but the
-    /// reader's redesign of a book with the provider does
-    /// (`ModelTier.redesignRank(prefersBackup:)`). Builds without Private Cloud Compute
-    /// (`NO_PCC`) read it as off.
-    static var overridesPrivateCloudCompute: Bool {
-        get {
-            #if NO_PCC
-                false
-            #else
-                defaults.bool(forKey: overridesPCCKey)
-            #endif
-        }
-        set { defaults.set(newValue, forKey: overridesPCCKey) }
     }
 
     /// Whether the reader allowed `provider` to receive each book's cover, title, and author on

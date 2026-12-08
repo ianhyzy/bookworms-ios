@@ -468,14 +468,14 @@ actor SpineWorker {
     /// it cancels the other books in flight and saves nothing from them, and they stay queued
     /// for the next run.
     ///
-    /// With `redesigningAllBefore`, the date of the reader's **Redesign all spines**, the run
-    /// prefers the chosen model to Private Cloud Compute (`prefersBackup`). When the chosen model
-    /// designs, the run checks every book with a cover and designs anew each design made before
-    /// that date that the reader didn't customize (`redesignsAll(_:look:bookID:before:)`). Those
-    /// books claim their designs as on any run, so two devices redesigning the library don't
-    /// both design a book; a design another device made after the date counts as done. When
-    /// another model designs, the redesign never falls back to it: the run designs as any other
-    /// would and says that the redesign waits (`redesignsLibrary(at:)`).
+    /// With `redesigningAllBefore`, the date of the reader's **Redesign all spines**, when the
+    /// chosen model designs, the run checks every book with a cover and designs anew each design
+    /// made before that date that the reader didn't customize
+    /// (`redesignsAll(_:look:bookID:before:)`). Those books claim their designs as on any run, so
+    /// two devices redesigning the library don't both design a book; a design another device made
+    /// after the date counts as done. When another model designs, the redesign never falls back to
+    /// it: the run designs as any other would and says that the redesign waits
+    /// (`redesignsLibrary(at:)`).
     ///
     /// Returns whether the run checked every book it queued, as a finished or up-to-date run
     /// does, rather than stopping or pausing, and no library redesign waits for its model.
@@ -543,14 +543,6 @@ actor SpineWorker {
     /// would, and the redesign waits for a later run.
     private func redesignsLibrary(at tier: ModelTier) -> Bool {
         redesignsAllBefore != nil && Self.isCloudModel(tier)
-    }
-
-    /// Whether the chosen backup model designs before Private Cloud Compute and its redesigns
-    /// rank with Private Cloud Compute's (`ModelTier.redesignRank(prefersBackup:)`): while the
-    /// reader prefers it (`SpineDesigner.overridesPrivateCloudCompute`), and in a library
-    /// redesign, which always uses the chosen model.
-    private var prefersBackup: Bool {
-        SpineDesigner.overridesPrivateCloudCompute || redesignsAllBefore != nil
     }
 
     /// Whether this run designs the book `id` anew at the reader's request, as **Redesign
@@ -915,13 +907,13 @@ actor SpineWorker {
     ///
     /// `redesign`, the reader's **Redesign spine** of this book, makes a new design at the run's
     /// tier, except over a design from a better tier: the book's saved design or, when the
-    /// redesign remakes the series look, that look. The backup model ranks with Private Cloud
-    /// Compute while the reader prefers it (`ModelTier.redesignRank(prefersBackup:)`). Only a
-    /// device with that tier, or a cover the reader chose since
+    /// redesign remakes the series look, that look. A chosen model ranks with Private Cloud
+    /// Compute (`ModelTier.redesignRank`). Only a device with that tier, or a cover the reader
+    /// chose since
     /// (`SpineDesignV1.comesFromAnotherCover(than:readerChoseCover:fromChosenCover:)`), replaces
     /// it, so the book is checked as on any run, and the run's message says why the spine stays
-    /// (`keptMessage(for:runTier:)`). The same check runs again against the new design's tier
-    /// when the backup model's lasting rejection lowered it (`newDesign`).
+    /// (`keptMessage(for:)`). The same check runs again against the new design's tier when the
+    /// backup model's lasting rejection lowered it (`newDesign`).
     ///
     /// A saved design without the reader's edits that another model made in place of the run's
     /// tier (`WorkLedger.standsIn(recordName:for:design:)`), such as Private Cloud Compute's or the
@@ -1108,12 +1100,11 @@ actor SpineWorker {
         if forced,
             let better = Self.betterDesign(
                 than: runTier, saved: saved, remadeLook: remadeLook,
-                newCover: newCover || redoesStandIn,
-                prefersBackup: prefersBackup)
+                newCover: newCover || redoesStandIn)
         {
             forced = false
             dropRedesign(of: book.id)
-            snapshot.error = Self.keptMessage(for: better, runTier: runTier)
+            snapshot.error = Self.keptMessage(for: better)
         }
         // A saved design from another cover than the reader's choice gives way at any tier, and
         // so do a stand-in for the run's model and, on the book that upgrades its group's look,
@@ -1199,8 +1190,7 @@ actor SpineWorker {
         if forced,
             Self.betterDesign(
                 than: made.tier, saved: saved, remadeLook: remadeLook,
-                newCover: newCover || redoesStandIn,
-                prefersBackup: prefersBackup) != nil
+                newCover: newCover || redoesStandIn) != nil
         {
             dropRedesign(of: book.id)
             if let saved, saved.outlasts(made, replacing: replacing) {
@@ -1234,14 +1224,12 @@ actor SpineWorker {
 
     /// The design that keeps a redesign at `tier` from replacing the book's `saved` design and
     /// the group's `remadeLook`: whichever of them comes from a tier above the redesign's rank
-    /// (`ModelTier.redesignRank(prefersBackup:)`), so the backup model's redesign replaces
-    /// Private Cloud Compute's designs while the reader prefers it (`prefersBackup`). A cover
-    /// the reader chose since (`newCover`) lets the redesign replace both.
+    /// (`ModelTier.redesignRank`), so a chosen model's redesign replaces Private Cloud Compute's
+    /// designs too. A cover the reader chose since (`newCover`) lets the redesign replace both.
     static func betterDesign(
-        than tier: ModelTier, saved: SpineDesignV1?, remadeLook: SpineDesignV1?, newCover: Bool,
-        prefersBackup: Bool
+        than tier: ModelTier, saved: SpineDesignV1?, remadeLook: SpineDesignV1?, newCover: Bool
     ) -> SpineDesignV1? {
-        let rank = tier.redesignRank(prefersBackup: prefersBackup)
+        let rank = tier.redesignRank
         return newCover ? nil : [saved, remadeLook].compactMap { $0 }.first { $0.tier > rank }
     }
 
@@ -1432,30 +1420,19 @@ actor SpineWorker {
             "\(sentence) Bookworms uses \(inSentence(next)) until you change your model settings or \(ThisDevice.press) Generate now."
     }
 
-    /// The run's message when a redesign at `runTier` keeps `design`, which a better tier made.
-    static func keptMessage(for design: SpineDesignV1, runTier: ModelTier) -> String {
-        "\(design.madeBy) made this spine, so it stays. \(redesignAdvice(for: design.tier, deviceTier: runTier))"
+    /// The run's message when a redesign keeps `design`, which a better tier made.
+    static func keptMessage(for design: SpineDesignV1) -> String {
+        "\(design.madeBy) made this spine, so it stays. \(redesignAdvice)"
     }
 
-    /// What the reader can do to redesign a spine from `designTier` when this device's model, at
-    /// `deviceTier`, ranks below it (`ModelTier.redesignRank(prefersBackup:)`), naming where the
-    /// controls are, because a book's details show it away from the Spines tab. All backup models
-    /// share one tier, so any model the reader sets up redesigns another model's spine or the
-    /// on-device model's. A Private Cloud Compute spine needs Private Cloud Compute or the
-    /// reader's model while it overrides Private Cloud Compute, which builds without it
-    /// (`NO_PCC`) can't offer. The text sets labels off with quotes, because the run's message
-    /// also shows it as plain text.
-    static func redesignAdvice(for designTier: ModelTier, deviceTier: ModelTier) -> String {
-        let open = "To redesign this spine here, open “Choose model” in the Spines tab and"
-        let override = "turn on “Use this model instead of Private Cloud Compute”."
-        guard designTier == .privateCloudCompute else { return "\(open) set up your own model." }
-        #if NO_PCC
-            return "To redesign this spine, use a Bookworms build with Private Cloud Compute."
-        #else
-            return deviceTier == .backup
-                ? "\(open) \(override)" : "\(open) set up your own model, then \(override)"
-        #endif
-    }
+    /// What the reader can do to redesign a spine whose model ranks above this device's
+    /// (`ModelTier.redesignRank`), naming where the controls are, because a book's details show
+    /// it away from the Spines tab. Every chosen model ranks with Private Cloud Compute for
+    /// redesigns, so setting up a model under **Choose model** lets this device redesign any
+    /// spine. The text sets labels off with quotes, because the run's message also shows it as
+    /// plain text.
+    static let redesignAdvice =
+        "To redesign this spine here, open “Choose model” in the Spines tab and set up your own model."
 
     /// `status`'s model as a message names it within a sentence.
     static func inSentence(_ status: ModelStatus) -> String {
@@ -1673,7 +1650,7 @@ actor SpineWorker {
     /// The best tier's status (`BookAnalyzer.status(for:)`), or the pinned status.
     private func bestStatus() async -> ModelStatus {
         if let pinnedStatus { return pinnedStatus }
-        return await analyzer.status(prefersBackup: prefersBackup)
+        return await analyzer.status()
     }
 
     /// How many books the pass designs at once: `backupConcurrency` at the backup tier for remote
