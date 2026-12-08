@@ -24,7 +24,7 @@
         nonisolated static let variantDirectoryName = "qwen35_2b_vis_bf16"
         nonisolated static let minimumFreeDiskBytes: Int64 = 2_200_000_000
 
-        /// Required files and exact byte sizes from `manifest_qwen35_2b_vis_bf16.json`.
+        /// Required base model files and their expected byte sizes.
         nonisolated static let requiredBaseFiles: [String: Int64] = [
             "config.json": 3_113,
             "model.safetensors": 1_722_271_785,
@@ -38,9 +38,9 @@
             "vocab.json": 6_722_759,
         ]
 
-        nonisolated static let requiredAdapterFiles: [String: Int64] = [
-            "adapter_config.json": 479,
-            "adapters.safetensors": 67_323_724,
+        nonisolated static let requiredAdapterFiles: [String] = [
+            "adapter_config.json",
+            "adapters.safetensors",
         ]
 
         enum State: Equatable, Sendable {
@@ -48,9 +48,13 @@
             case downloading(fraction: Double?)
             case ready
             case failed(String)
+
+            var isDownloading: Bool {
+                if case .downloading = self { true } else { false }
+            }
         }
 
-        private static let log = Logger(
+        nonisolated private static let log = Logger(
             subsystem: "gay.ian.Bookworms.iOS", category: "local-model")
 
         private(set) var state: State = .notDownloaded {
@@ -61,6 +65,8 @@
         /// main actor without crossing into `@MainActor`.
         nonisolated private static let syncedState = Mutex<State>(probeInitialState())
         @ObservationIgnored private var downloadTask: Task<Void, Never>?
+        @ObservationIgnored private var observerTask: Task<Void, Never>?
+        @ObservationIgnored private var activeDownloadID: UInt64 = 0
 
         private init() {
             state = Self.syncedState.withLock { $0 }
@@ -89,40 +95,14 @@
 
         /// Synchronous readiness problem for `SpineDesigner.readiness()`, or `nil` when ready.
         nonisolated static func readinessProblem() -> String? {
-            let current = syncedState.withLock { $0 }
-            switch current {
-            case .ready:
-                // Re-check local dev or managed availability in case files were removed.
-                if Self.validateDirectory(Self.devModelDirectory, expected: Self.requiredBaseFiles),
-                    Self.hasValidBundledAdapter()
-                {
-                    return nil
-                }
-                if Self.hasManagedAssetPacks,
-                    AssetPackManager.shared.assetPackIsAvailableLocally(withID: Self.assetPackID),
-                    Self.hasValidBundledAdapter()
-                {
-                    return nil
-                }
-                return "Model not downloaded."
+            switch syncedState.withLock({ $0 }) {
+            case .ready, .notDownloaded:
+                // Re-check local availability in case dev files appeared or were removed.
+                Self.isLocallyAvailable(verifyPackFiles: false) ? nil : "Model not downloaded."
             case .downloading(let fraction):
-                return Self.downloadingStatusText(fraction: fraction)
-            case .notDownloaded:
-                // Fast check in case files appeared in the dev folder after launch.
-                if Self.validateDirectory(Self.devModelDirectory, expected: Self.requiredBaseFiles),
-                    Self.hasValidBundledAdapter()
-                {
-                    return nil
-                }
-                if Self.hasManagedAssetPacks,
-                    AssetPackManager.shared.assetPackIsAvailableLocally(withID: Self.assetPackID),
-                    Self.hasValidBundledAdapter()
-                {
-                    return nil
-                }
-                return "Model not downloaded."
+                Self.downloadingStatusText(fraction: fraction)
             case .failed(let message):
-                return message
+                message
             }
         }
 
@@ -148,15 +128,17 @@
         /// Refreshes local availability without starting a network download.
         func refreshStatus() {
             guard downloadTask == nil else { return }
+            let startID = activeDownloadID
             Task {
                 let ready = await Self.checkLocalReadiness()
-                guard downloadTask == nil else { return }
+                guard downloadTask == nil, activeDownloadID == startID else { return }
                 if ready {
+                    let wasReady = state == .ready
                     state = .ready
-                    await GenerationController.shared.refreshModelStatus()
+                    await notifyModelStatus(becameReady: !wasReady)
                 } else if case .ready = state {
                     state = .notDownloaded
-                    await GenerationController.shared.refreshModelStatus()
+                    await notifyModelStatus()
                 }
             }
         }
@@ -165,37 +147,50 @@
         /// download if neither the dev directory nor the asset pack is ready yet.
         func ensureAvailable() {
             guard downloadTask == nil else { return }
+            activeDownloadID &+= 1
+            let id = activeDownloadID
             downloadTask = Task {
-                defer { downloadTask = nil }
-                if await Self.checkLocalReadiness() {
+                defer {
+                    if activeDownloadID == id {
+                        downloadTask = nil
+                        observerTask?.cancel()
+                        observerTask = nil
+                    }
+                }
+                let ready = await Self.checkLocalReadiness()
+                guard !Task.isCancelled, activeDownloadID == id else { return }
+                if ready {
                     state = .ready
-                    await GenerationController.shared.refreshModelStatus()
+                    await notifyModelStatus(becameReady: true)
                     return
                 }
                 guard Self.hasValidBundledAdapter() else {
                     state = .failed("Model files are missing from this app.")
-                    await GenerationController.shared.refreshModelStatus()
+                    await notifyModelStatus()
                     return
                 }
                 guard Self.hasManagedAssetPacks else {
                     state = .failed("Model download isn't available in this build.")
-                    await GenerationController.shared.refreshModelStatus()
+                    await notifyModelStatus()
                     return
                 }
                 if let free = Self.availableDiskBytes(), free < Self.minimumFreeDiskBytes {
                     state = .failed("Not enough free disk space (needs 2.2 GB).")
-                    await GenerationController.shared.refreshModelStatus()
+                    await notifyModelStatus()
                     return
                 }
-                await performManagedDownload()
+                await performManagedDownload(id: id)
             }
         }
 
         /// Cancels an in-flight download. `AssetPackManager` retains partial progress for resume.
         func cancelDownload() {
+            activeDownloadID &+= 1
             downloadTask?.cancel()
             downloadTask = nil
-            if case .downloading = state {
+            observerTask?.cancel()
+            observerTask = nil
+            if state.isDownloading {
                 state = .notDownloaded
                 Task { await GenerationController.shared.refreshModelStatus() }
             }
@@ -206,21 +201,28 @@
         @concurrent nonisolated static func resolveModelAndAdapter() async throws -> (
             model: URL, adapter: URL
         ) {
-            guard let adapterDir = Self.bundledAdapterDirectory,
-                Self.validateDirectory(adapterDir, expected: Self.requiredAdapterFiles)
-            else {
+            guard let adapterDir = Self.validBundledAdapterDirectory() else {
                 throw CompanionError.providerRejected("Model files are missing from this app.")
             }
             let devDir = Self.devModelDirectory
             if Self.validateDirectory(devDir, expected: Self.requiredBaseFiles) {
                 return (devDir, adapterDir)
             }
-            guard Self.hasManagedAssetPacks,
-                AssetPackManager.shared.assetPackIsAvailableLocally(withID: Self.assetPackID)
-            else {
+            guard Self.isManagedPackAvailableLocally else {
                 throw CompanionError.providerRejected("Model not downloaded.")
             }
-            let packURL = try AssetPackManager.shared.url(for: FilePath(Self.variantDirectoryName))
+            let packURL: URL
+            do {
+                packURL = try AssetPackManager.shared.url(for: FilePath(Self.variantDirectoryName))
+            } catch let error as CancellationError {
+                throw error
+            } catch {
+                Self.log.error(
+                    "Asset pack URL lookup failed: \(String(describing: error), privacy: .public)"
+                )
+                throw CompanionError.providerRejected(
+                    "Couldn't open the downloaded model. Download it again in Settings.")
+            }
             guard Self.validateDirectory(packURL, expected: Self.requiredBaseFiles) else {
                 throw CompanionError.providerRejected(
                     "The downloaded model is incomplete. Download it again in Settings.")
@@ -228,11 +230,22 @@
             return (packURL, adapterDir)
         }
 
-        private func performManagedDownload() async {
-            state = .downloading(fraction: nil)
-            await GenerationController.shared.refreshModelStatus()
+        private func notifyModelStatus(becameReady: Bool = false) async {
+            if becameReady, SpineDesigner.current.provider == .bookworms {
+                await GenerationController.shared.backupSettingsChanged()
+            } else {
+                await GenerationController.shared.refreshModelStatus()
+            }
+        }
 
-            let observerTask = Task { @MainActor [weak self] in
+        private func performManagedDownload(id: UInt64) async {
+            guard !Task.isCancelled, activeDownloadID == id else { return }
+            state = .downloading(fraction: nil)
+            await notifyModelStatus()
+            guard !Task.isCancelled, activeDownloadID == id else { return }
+
+            observerTask?.cancel()
+            let observer = Task { @MainActor [weak self] in
                 var observation: NSKeyValueObservation?
                 defer {
                     observation?.invalidate()
@@ -241,11 +254,10 @@
                 for await update in AssetPackManager.shared.statusUpdates(
                     forAssetPackWithID: Self.assetPackID)
                 {
-                    guard let self, !Task.isCancelled else { break }
+                    guard let self, !Task.isCancelled, self.activeDownloadID == id else { break }
                     switch update {
                     case .began:
-                        if case .downloading = self.state {
-                        } else {
+                        if !self.state.isDownloading {
                             self.state = .downloading(fraction: nil)
                         }
                     case .downloading(_, let progress):
@@ -255,7 +267,7 @@
                         ) { [weak self] _, change in
                             guard let fraction = change.newValue else { return }
                             Task { @MainActor in
-                                self?.updateProgress(fraction)
+                                self?.updateProgress(fraction, for: id)
                             }
                         }
                     case .paused:
@@ -276,63 +288,69 @@
                     }
                 }
             }
-            defer { observerTask.cancel() }
-
-            do {
-                let manifest = try await AssetPackManager.shared.manifest
-                guard let pack = manifest.assetPack(withID: Self.assetPackID) else {
-                    state = .failed("Model download isn't available yet.")
-                    await GenerationController.shared.refreshModelStatus()
-                    return
+            observerTask = observer
+            defer {
+                observer.cancel()
+                if activeDownloadID == id {
+                    observerTask = nil
                 }
-                try await AssetPackManager.shared.ensureLocalAvailability(of: pack)
-                try Task.checkCancellation()
-                let valid = await Self.checkLocalReadiness()
-                if valid {
-                    state = .ready
-                } else {
-                    state = .failed("The downloaded model is incomplete. Try again.")
-                }
-            } catch is CancellationError {
-                state = .notDownloaded
-            } catch {
-                Self.log.error(
-                    "Asset pack availability error: \(String(describing: error), privacy: .public)"
-                )
-                state = .failed(Self.friendlyErrorMessage(for: error))
             }
-            await GenerationController.shared.refreshModelStatus()
+
+            await withTaskCancellationHandler {
+                var becameReady = false
+                do {
+                    let manifest = try await AssetPackManager.shared.manifest
+                    guard !Task.isCancelled, activeDownloadID == id else { return }
+                    guard let pack = manifest.assetPack(withID: Self.assetPackID) else {
+                        state = .failed("Model download isn't available yet.")
+                        await notifyModelStatus()
+                        return
+                    }
+                    try await AssetPackManager.shared.ensureLocalAvailability(of: pack)
+                    guard !Task.isCancelled, activeDownloadID == id else { return }
+                    let valid = await Self.checkLocalReadiness()
+                    guard !Task.isCancelled, activeDownloadID == id else { return }
+                    if valid {
+                        state = .ready
+                        becameReady = true
+                    } else {
+                        state = .failed("The downloaded model is incomplete. Try again.")
+                    }
+                } catch is CancellationError {
+                    guard activeDownloadID == id else { return }
+                    state = .notDownloaded
+                } catch {
+                    guard !Task.isCancelled, activeDownloadID == id else { return }
+                    Self.log.error(
+                        "Asset pack availability error: \(String(describing: error), privacy: .public)"
+                    )
+                    state = .failed(Self.friendlyErrorMessage(for: error))
+                }
+                guard activeDownloadID == id else { return }
+                await notifyModelStatus(becameReady: becameReady)
+            } onCancel: {
+                observer.cancel()
+            }
         }
 
-        private func updateProgress(_ fraction: Double) {
-            guard case .downloading = state, fraction.isFinite else { return }
+        private func updateProgress(_ fraction: Double, for id: UInt64) {
+            guard activeDownloadID == id, state.isDownloading, fraction.isFinite else { return }
             let clamped = max(0, min(1, fraction))
             state = .downloading(fraction: clamped)
         }
 
-        nonisolated private static func probeInitialState() -> State {
-            guard hasValidBundledAdapter() else { return .notDownloaded }
-            if validateDirectory(devModelDirectory, expected: requiredBaseFiles) {
-                return .ready
-            }
-            if hasManagedAssetPacks,
-                AssetPackManager.shared.assetPackIsAvailableLocally(withID: assetPackID)
-            {
-                return .ready
-            }
-            return .notDownloaded
+        nonisolated private static var isManagedPackAvailableLocally: Bool {
+            hasManagedAssetPacks
+                && AssetPackManager.shared.assetPackIsAvailableLocally(withID: assetPackID)
         }
 
-        @concurrent nonisolated private static func checkLocalReadiness() async -> Bool {
+        nonisolated private static func isLocallyAvailable(verifyPackFiles: Bool) -> Bool {
             guard hasValidBundledAdapter() else { return false }
             if validateDirectory(devModelDirectory, expected: requiredBaseFiles) {
                 return true
             }
-            guard hasManagedAssetPacks,
-                AssetPackManager.shared.assetPackIsAvailableLocally(withID: assetPackID)
-            else {
-                return false
-            }
+            guard isManagedPackAvailableLocally else { return false }
+            guard verifyPackFiles else { return true }
             guard
                 let packURL = try? AssetPackManager.shared.url(
                     for: FilePath(variantDirectoryName))
@@ -342,9 +360,38 @@
             return validateDirectory(packURL, expected: requiredBaseFiles)
         }
 
+        nonisolated private static func probeInitialState() -> State {
+            isLocallyAvailable(verifyPackFiles: false) ? .ready : .notDownloaded
+        }
+
+        @concurrent nonisolated private static func checkLocalReadiness() async -> Bool {
+            isLocallyAvailable(verifyPackFiles: true)
+        }
+
+        nonisolated static func validBundledAdapterDirectory() -> URL? {
+            guard let dir = bundledAdapterDirectory,
+                validateNonEmptyFiles(dir, names: requiredAdapterFiles)
+            else { return nil }
+            return dir
+        }
+
         nonisolated static func hasValidBundledAdapter() -> Bool {
-            guard let dir = bundledAdapterDirectory else { return false }
-            return validateDirectory(dir, expected: requiredAdapterFiles)
+            validBundledAdapterDirectory() != nil
+        }
+
+        nonisolated static func validateNonEmptyFiles(_ directory: URL, names: [String]) -> Bool {
+            let fm = FileManager.default
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: directory.path, isDirectory: &isDir), isDir.boolValue
+            else { return false }
+            for name in names {
+                let file = directory.appending(path: name)
+                guard let attrs = try? fm.attributesOfItem(atPath: file.path),
+                    let size = (attrs[.size] as? NSNumber)?.int64Value,
+                    size > 0
+                else { return false }
+            }
+            return true
         }
 
         nonisolated static func validateDirectory(_ directory: URL, expected: [String: Int64])
@@ -381,19 +428,14 @@
 
         nonisolated private static func friendlyErrorMessage(for error: any Error) -> String {
             if let urlError = error as? URLError,
+                urlError.code != .cancelled,
                 SpineWorker.offlineErrors.contains(urlError.code)
+                    || urlError.code == .networkConnectionLost
             {
                 return "Connect to the internet to download the model."
             }
             if case ManagedBackgroundAssetsError.assetPackNotFound = error {
                 return "Model download isn't available yet."
-            }
-            let nsError = error as NSError
-            if nsError.domain == NSURLErrorDomain,
-                nsError.code == NSURLErrorNotConnectedToInternet
-                    || nsError.code == NSURLErrorNetworkConnectionLost
-            {
-                return "Connect to the internet to download the model."
             }
             return "Couldn't download the model. Try again."
         }

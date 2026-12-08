@@ -255,10 +255,9 @@ actor BookAnalyzer {
     /// tier's status records why Private Cloud Compute, a chosen model that isn't ready, and, for
     /// local defaults, the on-device model are unavailable.
     static func bestStatus(
-        pcc: ModelStatus, backup: @autoclosure () -> ModelStatus?,
+        pcc: ModelStatus, backup: ModelStatus?,
         onDevice: @autoclosure () -> ModelStatus
     ) -> ModelStatus {
-        let backup = backup()
         // A key the Keychain refused to read may still be saved, so the run waits for it
         // (`SpineWorker.modelStop(_:mode:)`) instead of designing with a lower tier.
         if let backup, backup.waitsForKey {
@@ -479,8 +478,15 @@ actor BookAnalyzer {
         let timeout = Self.answerTimeout(at: status.tier)
         switch status.coverReader {
         case .designModel:
+            let useLocalBookworms: Bool
             #if os(macOS)
-                if status.tier == .backup, status.designer.provider == .bookworms {
+                useLocalBookworms =
+                    status.tier == .backup && status.designer.provider == .bookworms
+            #else
+                useLocalBookworms = false
+            #endif
+            if useLocalBookworms {
+                #if os(macOS)
                     let local = try await BookwormsLocalSpineModel.shared.readCover(
                         cover.image, lines: lines, book: book)
                     lettering = local.titleLine.flatMap {
@@ -488,26 +494,10 @@ actor BookAnalyzer {
                     }
                     reading = local.reading
                     localColors = local.colors
-                } else {
-                    guard let model else { throw CompanionError.modelUnavailable }
-                    let options = Self.readingOptions(for: model)
-                    (lettering, reading) = try await Self.designModelReading(
-                        of: cover.image, lines: lines, title: book.title,
-                        readCover: { listed in
-                            try await Self.answer(within: timeout) {
-                                try await Self.readCover(
-                                    cover.image, lines: listed, book: book, model: model,
-                                    contextOptions: options)
-                            }
-                        },
-                        readLettering: { crop in
-                            try await Self.answer(within: timeout) {
-                                try await Self.readLettering(
-                                    crop, model: model, contextOptions: options)
-                            }
-                        })
-                }
-            #else
+                #else
+                    throw CompanionError.modelUnavailable
+                #endif
+            } else {
                 guard let model else { throw CompanionError.modelUnavailable }
                 let options = Self.readingOptions(for: model)
                 (lettering, reading) = try await Self.designModelReading(
@@ -525,7 +515,7 @@ actor BookAnalyzer {
                                 crop, model: model, contextOptions: options)
                         }
                     })
-            #endif
+            }
         case .onDevice:
             lettering = visionLettering()
             let crop = lettering?.crop ?? cover.image
@@ -563,11 +553,6 @@ actor BookAnalyzer {
         let text = SeriesDesigns.lettering(of: book, uppercase: uppercase)
         func designChoice(weight: Int) -> DesignChoice {
             if let localColors {
-                // Intentional exception (recorded in ios/AGENTS.md): the fine-tuned local
-                // Qwen3.5-2B model chooses its own cloth, ink, and accent colors from cover
-                // swatches rather than pixel clustering, then runs through `muted(_:)`,
-                // `SpineContrast.resolve` (APCA Lc 60 / 3.5:1), `SpineSurfaceBuilder`, and
-                // `SpineDesignV1.validate()`.
                 return Self.localModelChoice(colors: localColors, weight: weight)
             }
             return Self.choice(lettering, palette: palette, weight: weight)

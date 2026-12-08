@@ -33,15 +33,24 @@
         private var container: ModelContainer?
         private var loadedModelDirectory: URL?
         private var unloadTask: Task<Void, Never>?
+        private var activeRequests = 0
+        private var unloadGeneration: UInt64 = 0
 
         /// Reads `cover` with the fine-tuned local VLM and returns its typography reading,
         /// swatch-informed spine colors, and chosen OCR title line.
         func readCover(
             _ cover: CGImage, lines: [TitleLettering.Line], book: CloudBook
         ) async throws -> Result {
+            activeRequests += 1
+            unloadGeneration &+= 1
             unloadTask?.cancel()
             unloadTask = nil
-            defer { scheduleIdleUnload() }
+            defer {
+                activeRequests -= 1
+                if activeRequests == 0 {
+                    scheduleIdleUnload()
+                }
+            }
 
             let container = try await loadContainerIfNeeded()
             try Task.checkCancellation()
@@ -57,7 +66,7 @@
 
             // CRITICAL: Pass an explicit empty `UserInput.Processing()` (`resize: nil`) so
             // `ChatSession` does not apply its default 512x512 square crop/resize and distort
-            // cover aspect ratios (verified in Phase B-Spike).
+            // cover aspect ratios.
             let session = ChatSession(
                 container,
                 instructions: LocalSpinePrompt.systemPrompt,
@@ -106,6 +115,7 @@
 
         /// Releases the loaded model and clears MLX's GPU cache immediately.
         func unload() {
+            unloadGeneration &+= 1
             unloadTask?.cancel()
             unloadTask = nil
             if container != nil {
@@ -123,30 +133,51 @@
             }
             unload()
             let started = ContinuousClock.now
-            let modelContext = try await VLMModelFactory.shared.load(
-                from: paths.model, using: LocalTokenizerLoader())
-            let adapter = try LoRAContainer.from(directory: paths.adapter)
-            try adapter.load(into: modelContext.model)
-            modelContext.model.train(false)
-            let loaded = ModelContainer(context: modelContext)
-            self.container = loaded
-            self.loadedModelDirectory = paths.model
-            Self.log.info(
-                "Loaded local Qwen3.5-2B + LoRA in \(started.duration(to: .now), privacy: .public)"
-            )
-            return loaded
+            do {
+                let modelContext = try await VLMModelFactory.shared.load(
+                    from: paths.model, using: LocalTokenizerLoader())
+                let adapter = try LoRAContainer.from(directory: paths.adapter)
+                try adapter.load(into: modelContext.model)
+                modelContext.model.train(false)
+                let loaded = ModelContainer(context: modelContext)
+                self.container = loaded
+                self.loadedModelDirectory = paths.model
+                Self.log.info(
+                    "Loaded local Qwen3.5-2B + LoRA in \(started.duration(to: .now), privacy: .public)"
+                )
+                return loaded
+            } catch let error as CancellationError {
+                Memory.clearCache()
+                throw error
+            } catch {
+                Self.log.error(
+                    "Failed to load local spine model: \(String(describing: error), privacy: .public)"
+                )
+                Memory.clearCache()
+                throw CompanionError.providerRejected(
+                    "Couldn't load the local Bookworms model. Try downloading it again in Settings."
+                )
+            }
         }
 
         private func scheduleIdleUnload() {
             unloadTask?.cancel()
+            unloadGeneration &+= 1
+            let generation = unloadGeneration
             unloadTask = Task { [weak self] in
                 do {
                     try await Task.sleep(for: Self.idleUnloadDelay)
                 } catch {
                     return
                 }
-                await self?.unload()
+                guard !Task.isCancelled else { return }
+                await self?.unloadIfIdle(generation: generation)
             }
+        }
+
+        private func unloadIfIdle(generation: UInt64) {
+            guard activeRequests == 0, unloadGeneration == generation else { return }
+            unload()
         }
     }
 #endif

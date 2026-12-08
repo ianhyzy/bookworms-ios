@@ -39,7 +39,7 @@ targets:
       - path: ExampleProfile
         type: folder
         buildPhase: resources
-      # Rewritten LoRA adapter for the Mac-only local Qwen3.5-2B spine model; excluded from iPhone.
+      # Bundled LoRA adapter for the Mac-only local Qwen3.5-2B spine model; excluded from iPhone.
       - path: MacModelAdapter
         type: folder
         buildPhase: resources

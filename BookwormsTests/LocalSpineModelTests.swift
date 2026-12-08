@@ -23,8 +23,8 @@ final class LocalSpineModelTests: XCTestCase {
         // Distinct in OKLab: no two swatches closer than the 0.055 deduplication threshold.
         for i in 0..<swatches.count {
             for j in (i + 1)..<swatches.count {
-                let a = try XCTUnwrap(CoverSwatchSampler.hexToOKLab(swatches[i].hex))
-                let b = try XCTUnwrap(CoverSwatchSampler.hexToOKLab(swatches[j].hex))
+                let a = try XCTUnwrap(hexToOKLab(swatches[i].hex))
+                let b = try XCTUnwrap(hexToOKLab(swatches[j].hex))
                 XCTAssertGreaterThanOrEqual(a.distance(to: b), 0.05)
             }
         }
@@ -33,14 +33,6 @@ final class LocalSpineModelTests: XCTestCase {
         XCTAssertTrue(formatted.contains("L="))
         XCTAssertTrue(formatted.contains("C="))
         XCTAssertEqual(CoverSwatchSampler.format([]), "No swatches extracted.")
-    }
-
-    func testCoverSwatchSamplerSharesOKLabWithSpineContrast() throws {
-        let hex = "#1E4D7B"
-        let color = try XCTUnwrap(ColorValue(hex: hex))
-        XCTAssertEqual(CoverSwatchSampler.hexToOKLab(hex), SpineContrast.lab(color))
-        XCTAssertEqual(CoverSwatchSampler.hexToOKLab("1e4d7b"), SpineContrast.lab(color))
-        XCTAssertNil(CoverSwatchSampler.hexToOKLab("not-a-hex"))
     }
 
     func testLocalSpinePromptMatchesCompactSchemaAndSanitizesLines() {
@@ -147,6 +139,98 @@ final class LocalSpineModelTests: XCTestCase {
         XCTAssertEqual(invalidReading.clothHex, "#2A2B30")
     }
 
+    func testSanitizeAndDecodeStripsNewlinesAndQuotesInTitleTextAndValidates() throws {
+        let raw: [String: Any] = [
+            "titleLine": "L1",
+            "titleText": "  THE \"CLOCKWORK\"\nGARDEN\r\nOF GLASS  ",
+            "titleCase": "all capitals",
+            "making": "typeset font",
+            "category": "serif",
+            "subclass": "Serif / Old Style Garalde",
+            "themes": [],
+            "moods": ["Vintage"],
+            "weight": "bold",
+            "width": "normal",
+            "clothHex": "#1B365D",
+            "inkHex": "#F7E7B4",
+            "accentHex": "#C88A3B",
+            "note":
+                "Classic serif lettering\nwith crisp capitals and warm gold ink across two lines of cover type.",
+        ]
+        let (reading, valid) = LocalSpinePrompt.sanitizeSingleReading(
+            raw, validLineIDs: ["L1", "none"])
+        XCTAssertTrue(valid)
+        XCTAssertFalse(reading.titleText.contains(where: \.isNewline))
+        XCTAssertFalse(reading.titleText.contains("\""))
+        XCTAssertEqual(reading.titleText, "THE  CLOCKWORK  GARDEN OF GLASS")
+
+        let decoded = LocalSpinePrompt.decode(reading, lineCount: 1)
+        let choice = SpineChoice(
+            reading: decoded.coverReading,
+            titleLine: "THE CLOCKWORK GARDEN",
+            candidates: ["EB Garamond"])
+        let cover = try makeSyntheticCover()
+        let book = CloudBook(
+            id: 902, title: "The Clockwork Garden of Glass", author: "Clara Vance",
+            coverURL: nil, detailCoverURL: nil)
+        let design = try BookAnalyzer.design(
+            choice: BookAnalyzer.localModelChoice(colors: decoded.colors, weight: 700),
+            style: .bookSerif, font: nil, uppercase: true,
+            palette: [decoded.colors.background, decoded.colors.accent], book: book,
+            accountID: "acct-fictional",
+            workItemHash: String(repeating: "c", count: 64),
+            coverHash: String(repeating: "d", count: 64),
+            coverImage: cover, provenance: "model:bookworms/qwen3.5-2b", reading: choice)
+        try design.validate()
+        XCTAssertEqual(design.choice?.titleText, "THE  CLOCKWORK  GARDEN OF GLASS")
+    }
+
+    func testTrimNoteWordWrapsCleanlyWithin80Characters() {
+        XCTAssertEqual(
+            LocalSpinePrompt.trimNote("  Tall\n  serif   capitals.  "),
+            "Tall serif capitals.")
+
+        let longNote =
+            "Crisp high-contrast serif capitals stacked across two centered rows with wide tracking and delicate bracketed serifs."
+        let wrapped = LocalSpinePrompt.trimNote(longNote)
+        XCTAssertLessThanOrEqual(wrapped.count, 80)
+        XCTAssertTrue(wrapped.hasSuffix("."))
+        XCTAssertFalse(wrapped.contains(where: \.isNewline))
+        XCTAssertEqual(
+            wrapped,
+            "Crisp high-contrast serif capitals stacked across two centered rows with wide.")
+
+        // Word ending right at 79 chars followed by another word gets a period at char 80.
+        let exact79 = String(repeating: "a", count: 79)
+        let exactWrapped = LocalSpinePrompt.trimNote(exact79 + " extra")
+        XCTAssertEqual(exactWrapped.count, 80)
+        XCTAssertEqual(exactWrapped, exact79 + ".")
+
+        // Unbroken token longer than 80 chars stays within 80 chars.
+        let unbroken = String(repeating: "x", count: 100)
+        XCTAssertEqual(LocalSpinePrompt.trimNote(unbroken).count, 80)
+    }
+
+    func testBookwormsRejectionRememberAndForgetLifecycle() {
+        defer { _ = SpineDesigner.forgetRejection() }
+        _ = SpineDesigner.forgetRejection()
+
+        let designer = SpineDesigner(choosing: .bookworms)
+        XCTAssertNil(designer.rejection)
+
+        let message = "Couldn't load the local Bookworms model."
+        XCTAssertTrue(designer.rememberRejection(message, sentKey: nil))
+        XCTAssertEqual(designer.rejection, message)
+
+        // Another provider's settings do not surface Bookworms' rejection.
+        let other = SpineDesigner(choosing: .anthropic)
+        XCTAssertNil(other.rejection)
+
+        XCTAssertEqual(SpineDesigner.forgetRejection(), message)
+        XCTAssertNil(designer.rejection)
+        XCTAssertNil(SpineDesigner.forgetRejection())
+    }
+
     func testBookwormsProviderDefaultsConsentAndFallbackBehavior() {
         let designer = SpineDesigner(choosing: .bookworms)
         XCTAssertEqual(designer.provider, .bookworms)
@@ -232,6 +316,10 @@ final class LocalSpineModelTests: XCTestCase {
         let bg = try XCTUnwrap(ColorValue(hex: design.backgroundHex))
         let fg = try XCTUnwrap(ColorValue(hex: design.foregroundHex))
         XCTAssertGreaterThanOrEqual(bg.contrast(with: fg), 3.5)
+    }
+
+    private func hexToOKLab(_ hex: String) -> SpineContrast.Lab? {
+        ColorValue(hex: hex).map(SpineContrast.lab)
     }
 
     private func makeSyntheticCover() throws -> CGImage {

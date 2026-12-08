@@ -3,12 +3,11 @@ import Foundation
 
 /// Un-averaged regional color swatch extractor for Bookworms book covers.
 ///
-/// Platform-neutral Swift port of `spine-model/swatch_sampler.py`: extracts up to `maxSwatches`
-/// distinct medoid colors from flat grounds, inner framing strips, vivid motifs, and top OCR title
-/// boxes in OKLab (`SpineContrast.Lab`) so the local fine-tuned model picks deliberate cloth, ink,
-/// and accent colors rather than muddy pixel-cluster averages.
+/// Extracts up to `maxSwatches` distinct medoid colors from flat grounds, inner framing strips,
+/// vivid motifs, and top OCR title boxes in OKLab (`SpineContrast.Lab`) so the local fine-tuned
+/// model picks deliberate cloth, ink, and accent colors rather than muddy pixel-cluster averages.
 enum CoverSwatchSampler {
-    struct Swatch: Equatable, Sendable, Codable {
+    struct Swatch: Equatable, Sendable {
         let id: String
         let hex: String
         let region: String
@@ -18,7 +17,7 @@ enum CoverSwatchSampler {
     }
 
     /// A normalized OCR line bounding box in Vision coordinates (origin at bottom-left).
-    struct OCRBox: Equatable, Sendable, Codable {
+    struct OCRBox: Equatable, Sendable {
         let x: Double
         let y: Double
         let w: Double
@@ -220,12 +219,6 @@ enum CoverSwatchSampler {
                 )
             }
             .joined(separator: "\n")
-    }
-
-    static func hexToOKLab(_ hex: String) -> SpineContrast.Lab? {
-        let trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let normalized = trimmed.hasPrefix("#") ? trimmed : "#\(trimmed)"
-        return ColorValue(hex: normalized).map(SpineContrast.lab)
     }
 
     private static func renderSRGBSamples(

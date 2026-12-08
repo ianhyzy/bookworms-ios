@@ -16,9 +16,9 @@ struct GenerationView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var showsAccount = false
     @State private var confirmsRedesignAll = false
-    /// Whether **Redesign all spines** asks the reader to choose a cloud model first, because
+    /// Whether **Redesign all spines** asks the reader to choose another model first, because
     /// Apple's models are chosen.
-    @State private var asksForCloudModel = false
+    @State private var asksForOtherModel = false
     /// The book IDs pushed onto the tab's stack. On the Mac every section's stack shares the
     /// split view's detail column, so this has Library's and Desk's type: a `NavigationPath` here
     /// makes SwiftUI trap when it compares the two after a section switch.
@@ -155,10 +155,16 @@ struct GenerationView: View {
         /// Also the footer of the same toggle in Settings.
         static let chargingFooter =
             "Bookworms designs new spines while this Mac is idle and plugged in, even with its window closed. When this is off, it designs them only when you ask."
+        private static let redesignAllAlertTitle = "Choose another model first"
+        private static let redesignAllAlertMessage =
+            "Redesign all spines uses Bookworms, Anthropic, OpenAI, Google Gemini, or an OpenAI-compatible endpoint. Choose one under Choose model."
     #else
         private static let chargingLabel = "Generate while charging"
         private static let chargingFooter =
             "Bookworms designs new spines while this iPhone is charging, usually overnight. When this is off, it designs them only when you ask."
+        private static let redesignAllAlertTitle = "Choose a cloud model first"
+        private static let redesignAllAlertMessage =
+            "Redesign all spines uses Anthropic, OpenAI, Google Gemini, or an OpenAI-compatible endpoint. Choose one under Choose model."
     #endif
 
     /// Why the charging task cannot run, when Background App Refresh is off for this app. The
@@ -209,7 +215,7 @@ struct GenerationView: View {
             if model.library?.designs.isEmpty == false {
                 Button("Redesign all spines…") {
                     if SpineDesigner.current.provider == .apple {
-                        asksForCloudModel = true
+                        asksForOtherModel = true
                     } else {
                         confirmsRedesignAll = true
                     }
@@ -227,12 +233,10 @@ struct GenerationView: View {
                             : "Spines you customized stay as they are. Each spine costs about one request."
                     )
                 }
-                .alert("Choose a cloud model first", isPresented: $asksForCloudModel) {
+                .alert(Self.redesignAllAlertTitle, isPresented: $asksForOtherModel) {
                     Button("OK") {}
                 } message: {
-                    Text(
-                        "Redesign all spines uses Anthropic, OpenAI, Google Gemini, or an OpenAI-compatible endpoint. Choose one under Choose model."
-                    )
+                    Text(Self.redesignAllAlertMessage)
                 }
             }
         } header: {

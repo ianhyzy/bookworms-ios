@@ -510,7 +510,8 @@ actor SpineWorker {
         if changed { snapshot.phase = "Ready to continue" }
         // The tier the run ended at, after any fallback, decides whether the redesign waits.
         let redesignWaits =
-            redesignsAllBefore != nil && runModel.map { !Self.isCloudModel($0.tier) } == true
+            redesignsAllBefore != nil
+            && runModel.map { !Self.supportsRedesignAll($0.tier) } == true
         if redesignWaits, snapshot.error == nil {
             snapshot.error =
                 SpineDesigner.current.provider == .bookworms
@@ -532,17 +533,17 @@ actor SpineWorker {
                 .contains(snapshot.phase)
     }
 
-    /// Whether `tier` redesigns the library: only a provider's cloud model with the reader's
-    /// key, the backup tier. Apple's models never do, because the redesign exists to replace
-    /// their designs with a cloud model's.
-    private static func isCloudModel(_ tier: ModelTier) -> Bool { tier == .backup }
+    /// Whether `tier` redesigns the library: the backup tier (Bookworms on Mac, a preset cloud
+    /// provider, or a custom endpoint). Apple's models never do, because the redesign exists to
+    /// replace their designs with the reader's chosen model.
+    private static func supportsRedesignAll(_ tier: ModelTier) -> Bool { tier == .backup }
 
-    /// Whether the library redesign designs books anew at `tier`: only with a provider's cloud model
-    /// (`isCloudModel(_:)`). At another tier, as when the provider's key or consent is missing
-    /// on this device or the provider rejected these settings, the run designs as any other
-    /// would, and the redesign waits for a later run.
+    /// Whether the library redesign designs books anew at `tier`: only with a chosen model
+    /// (`supportsRedesignAll(_:)`). At another tier, as when the model isn't downloaded or its
+    /// key or consent is missing on this device or the provider rejected these settings, the run
+    /// designs as any other would, and the redesign waits for a later run.
     private func redesignsLibrary(at tier: ModelTier) -> Bool {
-        redesignsAllBefore != nil && Self.isCloudModel(tier)
+        redesignsAllBefore != nil && Self.supportsRedesignAll(tier)
     }
 
     /// Whether this run designs the book `id` anew at the reader's request, as **Redesign
