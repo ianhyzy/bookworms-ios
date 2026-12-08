@@ -1296,6 +1296,16 @@ final class ShelfLogicTests: XCTestCase {
         XCTAssertEqual(order, track.ids)
     }
 
+    func testADragTurnsTheBookFromItsFirstUpdate() {
+        // A quick swipe has moved this far by the time its first update arrives.
+        let first = CGSize(width: -200, height: 75)
+        let turn = BookTurn(pose: BookPose(yaw: 2, pitch: -0.12), translation: first)
+        XCTAssertEqual(turn.pose(at: first), turn.pose)
+        let later = turn.pose(at: CGSize(width: -211, height: 49))
+        XCTAssertEqual(later.yaw, 1.9, accuracy: 0.0001)
+        XCTAssertEqual(later.pitch, -0.02, accuracy: 0.0001)
+    }
+
     func testCoastSpringsFromTheShownPoseToTheTarget() {
         let start = Date(timeIntervalSince1970: 1_000)
         let coast = Coast(

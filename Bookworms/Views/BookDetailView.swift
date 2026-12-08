@@ -602,6 +602,27 @@ struct BookPose: Equatable {
     }
 }
 
+/// A drag that turns the 3D book, from its first update.
+///
+/// A drag's translation counts from where the finger touched down, and the finger has moved by
+/// the first update: at least the drag's minimum distance, and much further in a quick swipe,
+/// whose first updates arrive together. The turn counts from the first update instead, so the
+/// book starts from the pose on screen without a jump.
+struct BookTurn: Equatable {
+    /// The pose on screen at the drag's first update.
+    let pose: BookPose
+    /// The drag's translation at its first update.
+    let translation: CGSize
+
+    /// The pose once the drag's translation reaches `translation`.
+    func pose(at translation: CGSize) -> BookPose {
+        pose.turned(
+            by: CGSize(
+                width: translation.width - self.translation.width,
+                height: translation.height - self.translation.height))
+    }
+}
+
 /// Where a host behind `BookDetailView` draws the details' book, and how it turns.
 struct HostedBook {
     /// Receives the frame of the book's height, `TurningBook.bookHeight` points tall and
@@ -666,9 +687,9 @@ private struct TurningBook: View {
     @State private var hiddenSince: Date?
     /// The stage's width, at whose center the book stands.
     @State private var stageWidth: CGFloat = 0
-    /// The pose on screen when the current drag began. SwiftUI resets it when a drag ends or
-    /// is cancelled, so the next drag starts from the current pose.
-    @GestureState private var dragStart: BookPose?
+    /// The current drag. SwiftUI resets it when a drag ends or is cancelled, so the next drag
+    /// starts from the current pose.
+    @GestureState private var turn: BookTurn?
 
     var body: some View {
         let drifts = drift != nil && isOnScreen
@@ -783,13 +804,16 @@ private struct TurningBook: View {
 
     private var spin: some Gesture {
         DragGesture(minimumDistance: 2)
-            .updating($dragStart) { _, start, _ in
-                if start == nil { start = coast?.pose(at: .now) ?? pose }
+            .updating($turn) { value, turn, _ in
+                if turn == nil {
+                    turn = BookTurn(
+                        pose: coast?.pose(at: .now) ?? pose, translation: value.translation)
+                }
             }
             .onChanged { value in
-                guard let dragStart else { return }
+                guard let turn else { return }
                 coast = nil
-                pose = dragStart.turned(by: value.translation)
+                pose = turn.pose(at: value.translation)
             }
             .onEnded { value in
                 guard !reduceMotion else { return }
