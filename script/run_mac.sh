@@ -90,7 +90,8 @@ xcodegen generate --spec project.yml --quiet
 xcodebuild -quiet -project Bookworms.xcodeproj -scheme Bookworms -configuration Release \
     -destination 'platform=macOS,arch=arm64' -derivedDataPath "$DERIVED_DATA" \
     APP_BUNDLE_ID=gay.ian.Bookworms.Mac CODE_SIGNING_ALLOWED=NO \
-    SWIFT_ACTIVE_COMPILATION_CONDITIONS="$CONDITIONS" OTHER_SWIFT_FLAGS='$(inherited) -disable-sandbox' build
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS="\$(inherited)${CONDITIONS:+ $CONDITIONS}" \
+    OTHER_SWIFT_FLAGS='$(inherited) -disable-sandbox' build
 APP="$DERIVED_DATA/Build/Products/Release/Bookworms.app"
 # Sign the embedded Background Assets downloader extension inside-out before signing the host app.
 APPEX="$APP/Contents/Extensions/BookwormsDownloader.appex"
