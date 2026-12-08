@@ -20,7 +20,9 @@
     final class BookwormsModelStore {
         static let shared = BookwormsModelStore()
 
-        nonisolated static let assetPackID = "gay.ian.Bookworms.mac-spine-model-qwen35-2b-v1"
+        // App Store Connect `assetPackIdentifier` allows only ASCII letters, digits, and hyphens
+        // (no dots or underscores).
+        nonisolated static let assetPackID = "mac-spine-model-qwen35-2b-v1"
         nonisolated static let variantDirectoryName = "qwen35_2b_vis_bf16"
         nonisolated static let minimumFreeDiskBytes: Int64 = 2_200_000_000
 

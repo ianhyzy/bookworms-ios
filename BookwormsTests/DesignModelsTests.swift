@@ -23,6 +23,9 @@ final class DesignModelsTests: XCTestCase {
         XCTAssertNil(list.models[.apple])
         XCTAssertNil(list.models[.bookworms])
         XCTAssertNil(list.models[.custom], "The custom endpoint has only the field")
+        XCTAssertEqual(
+            list.models[.google]?.map(\.id), ["gemini-4-hydrogen", "gemini-4-neon"],
+            "Google Gemini offers Hydrogen and Neon only (never Carbon)")
         for provider in presets {
             let models = try XCTUnwrap(list.models[provider], "\(provider)")
             XCTAssertEqual(Set(models.map(\.id)).count, models.count, "IDs are unique")
