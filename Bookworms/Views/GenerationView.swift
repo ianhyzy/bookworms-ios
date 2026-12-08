@@ -222,7 +222,9 @@ struct GenerationView: View {
                     Button("Redesign All Spines") { generation.redesignAll() }
                 } message: {
                     Text(
-                        "Spines you customized stay as they are. Each spine costs about one request."
+                        SpineDesigner.current.provider == .bookworms
+                            ? "Spines you customized stay as they are. Designs run locally on this Mac."
+                            : "Spines you customized stay as they are. Each spine costs about one request."
                     )
                 }
                 .alert("Choose a cloud model first", isPresented: $asksForCloudModel) {
@@ -431,7 +433,9 @@ struct GenerationView: View {
             switch tier {
             case .privateCloudCompute:
                 "Free within Apple's daily limit, at about one request per new spine."
-            case .backup: "About one request per new spine."
+            case .backup:
+                status?.designer.provider == .bookworms
+                    ? "Free, runs locally on this Mac." : "About one request per new spine."
             case .onDevice: "Free, with no daily limit."
             case .local: "No model is available."
             }

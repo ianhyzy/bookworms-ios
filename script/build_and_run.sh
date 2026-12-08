@@ -36,7 +36,7 @@ xcodegen generate --spec project.yml --quiet
 # Restricted development shells block Xcode's first-party Swift macro plugin sandbox.
 xcodebuild -quiet -project Bookworms.xcodeproj -scheme Bookworms -configuration Debug \
     -destination "platform=iOS Simulator,id=$SIMULATOR" -derivedDataPath "$DERIVED_DATA" \
-    OTHER_SWIFT_FLAGS='-disable-sandbox' build
+    OTHER_SWIFT_FLAGS='$(inherited) -disable-sandbox' build
 xcrun simctl install "$SIMULATOR" "$DERIVED_DATA/Build/Products/Debug-iphonesimulator/Bookworms.app"
 if [[ $PREVIEW == 1 ]]; then
     xcrun simctl launch "$SIMULATOR" "$BUNDLE_ID" -BookwormsPreviewFolder preview

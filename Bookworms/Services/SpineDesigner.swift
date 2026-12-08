@@ -19,8 +19,15 @@ struct SpineDesigner: Hashable, Sendable {
     enum Provider: String, CaseIterable, Identifiable, Decodable, Sendable {
         case apple, bookworms, anthropic, openAI, google, custom
 
-        /// Providers offered in the settings **Model** picker.
-        static var pickerCases: [Provider] { allCases.filter { $0 != .bookworms } }
+        /// Providers offered in the settings **Model** picker. The local fine-tuned Bookworms
+        /// model runs on Apple silicon Macs only and stays hidden on iPhone.
+        static var pickerCases: [Provider] {
+            #if os(macOS)
+                allCases
+            #else
+                allCases.filter { $0 != .bookworms }
+            #endif
+        }
 
         var id: Self { self }
 
@@ -52,9 +59,13 @@ struct SpineDesigner: Hashable, Sendable {
         }
 
         /// The model a new choice of this provider starts with: the recommended model of
-        /// `DesignModels`, each provider's fast, low-cost tier. The reader can pick or type
-        /// another. Empty for built-in providers and the custom endpoint.
-        var defaultModel: String { DesignModels.bundled.recommended(for: self)?.id ?? "" }
+        /// `DesignModels`, each provider's fast, low-cost tier, or `"qwen3.5-2b"` for Bookworms'
+        /// local Mac model. The reader can pick or type another for third-party providers. Empty
+        /// for Apple and the custom endpoint.
+        var defaultModel: String {
+            if self == .bookworms { return "qwen3.5-2b" }
+            return DesignModels.bundled.recommended(for: self)?.id ?? ""
+        }
 
         /// The endpoint for the provider's API. A custom provider names its own.
         var defaultBaseURL: String {
@@ -141,7 +152,11 @@ struct SpineDesigner: Hashable, Sendable {
     /// The saved choice, or no backup model.
     static var current: SpineDesigner {
         let provider = defaults.string(forKey: providerKey).flatMap(Provider.init) ?? .apple
-        let model = defaults.string(forKey: modelKey) ?? provider.defaultModel
+        let savedModel = defaults.string(forKey: modelKey)
+        let model =
+            provider == .bookworms
+            ? provider.defaultModel
+            : (savedModel ?? provider.defaultModel)
         return SpineDesigner(
             provider: provider, model: model,
             baseURL: defaults.string(forKey: baseURLKey) ?? provider.defaultBaseURL,
@@ -225,7 +240,12 @@ struct SpineDesigner: Hashable, Sendable {
     ) {
         switch provider {
         case .apple: return ("Choose a provider.", false)
-        case .bookworms: return ("Model not downloaded.", false)
+        case .bookworms:
+            #if os(macOS)
+                return (BookwormsModelStore.readinessProblem(), false)
+            #else
+                return ("Model not downloaded.", false)
+            #endif
         case .custom where !hasWebAddress: return (Self.missingBaseURLMessage, false)
         default: break
         }
@@ -317,7 +337,7 @@ struct SpineDesigner: Hashable, Sendable {
     /// which the settings ID can't tell apart. The keys are compared in memory, and nothing about
     /// them is saved. Returns whether it remembered the rejection.
     @discardableResult func rememberRejection(_ message: String, sentKey: String?) -> Bool {
-        guard provider.key.read() == sentKey else { return false }
+        guard provider.isBuiltIn || provider.key.read() == sentKey else { return false }
         Self.defaults.set(["settings": settingsID, "message": message], forKey: Self.rejectionKey)
         return true
     }
@@ -335,7 +355,7 @@ struct SpineDesigner: Hashable, Sendable {
     /// level, and whether this device holds a key, never the key itself, which stays in the
     /// Keychain.
     private var settingsID: String {
-        let hasKey = !(provider.key.read()?.isEmpty ?? true)
+        let hasKey = !provider.isBuiltIn && !(provider.key.read()?.isEmpty ?? true)
         return [provider.rawValue, model, baseURL, thinking, hasKey ? "key" : "no key"]
             .joined(separator: "\n")
     }

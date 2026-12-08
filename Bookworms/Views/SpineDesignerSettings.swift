@@ -85,9 +85,38 @@ struct SpineDesignerSettings: View {
 
     var body: some View {
         Section {
-            Picker("Model", selection: $designer.provider) {
+            Picker(selection: $designer.provider) {
                 ForEach(SpineDesigner.Provider.pickerCases) { Text($0.name).tag($0) }
+            } label: {
+                Text("Model")
+                #if os(macOS)
+                    if designer.provider == .bookworms,
+                        let statusText = BookwormsModelStore.shared.settingsStatusText
+                    {
+                        Text(statusText)
+                    }
+                #endif
             }
+            #if os(macOS)
+                if designer.provider == .bookworms {
+                    switch BookwormsModelStore.shared.state {
+                    case .ready:
+                        EmptyView()
+                    case .downloading:
+                        Button("Cancel download") {
+                            BookwormsModelStore.shared.cancelDownload()
+                        }
+                    case .failed:
+                        Button("Try again") {
+                            BookwormsModelStore.shared.ensureAvailable()
+                        }
+                    case .notDownloaded:
+                        Button("Download model") {
+                            BookwormsModelStore.shared.ensureAvailable()
+                        }
+                    }
+                }
+            #endif
             if designer.provider == .custom {
                 TextField("Model name", text: $designer.model, prompt: Text("Model name"))
                     .plainEntry()
@@ -204,6 +233,13 @@ struct SpineDesignerSettings: View {
             newKey = ""
             keyError = nil
             commit()
+            #if os(macOS)
+                if provider == .bookworms {
+                    BookwormsModelStore.shared.ensureAvailable()
+                } else if old == .bookworms {
+                    BookwormsModelStore.shared.cancelDownload()
+                }
+            #endif
             // A choice of provider, not typing, reads the Keychain.
             Task { await showKey(of: provider) }
         }
@@ -214,6 +250,11 @@ struct SpineDesignerSettings: View {
         .onAppear {
             showModel()
             checkModel()
+            #if os(macOS)
+                if designer.provider == .bookworms {
+                    BookwormsModelStore.shared.refreshStatus()
+                }
+            #endif
             let provider = designer.provider
             Task { await showKey(of: provider) }
         }
@@ -228,7 +269,7 @@ struct SpineDesignerSettings: View {
             availabilityCheck?.cancel()
         }
         #if !NO_PCC
-            if !designer.provider.isBuiltIn {
+            if designer.provider != .apple {
                 Section {
                     Toggle("Use this model instead of Private Cloud Compute", isOn: $overridesPCC)
                         .onChange(of: overridesPCC) { _, overrides in

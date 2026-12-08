@@ -68,19 +68,19 @@ fi
 # the app with it after the build. A refreshed profile is a new file, so the newest one wins.
 PROFILE=""
 while IFS= read -r candidate; do
-    if grep -q 'gay.ian.Bookworms.Mac' "$candidate"; then
+    if grep -q 'gay.ian.Bookworms.Mac<' "$candidate"; then
         PROFILE="$candidate"
         break
     fi
 done < <(ls -t "$PROFILES"/*.provisionprofile 2>/dev/null)
 if [[ -z "$PROFILE" ]]; then
-    echo "No cached provisioning profile for gay.ian.Bookworms.Mac. With the team's account in Xcode > Settings > Accounts, run: xcodebuild -project Bookworms.xcodeproj -scheme Bookworms -destination 'platform=macOS,arch=arm64' -allowProvisioningUpdates PRODUCT_BUNDLE_IDENTIFIER=gay.ian.Bookworms.Mac build" >&2
+    echo "No cached provisioning profile for gay.ian.Bookworms.Mac. With the team's account in Xcode > Settings > Accounts, run: xcodebuild -project Bookworms.xcodeproj -scheme Bookworms -destination 'platform=macOS,arch=arm64' -allowProvisioningUpdates APP_BUNDLE_ID=gay.ian.Bookworms.Mac build" >&2
     exit 1
 fi
 # Decoded into a variable, not piped: grep -q closing the pipe early would fail it under pipefail.
 if [[ $PCC == 1 ]] && [[ "$(security cms -D -i "$PROFILE" 2>/dev/null)" \
     != *'<key>com.apple.developer.private-cloud-compute</key>'* ]]; then
-    echo "The provisioning profile for gay.ian.Bookworms.Mac lacks the Private Cloud Compute entitlement. In Certificates, Identifiers & Profiles (https://developer.apple.com/account/resources/identifiers/list), open the App ID gay.ian.Bookworms.Mac, turn on Private Cloud Compute, and save. Then let Xcode refresh the profile, which needs the team's account in Xcode > Settings > Accounts: xcodebuild -project Bookworms.xcodeproj -scheme Bookworms -destination 'platform=macOS,arch=arm64' -allowProvisioningUpdates PRODUCT_BUNDLE_IDENTIFIER=gay.ian.Bookworms.Mac build. To build without Private Cloud Compute, run script/run_mac.sh --no-pcc." >&2
+    echo "The provisioning profile for gay.ian.Bookworms.Mac lacks the Private Cloud Compute entitlement. In Certificates, Identifiers & Profiles (https://developer.apple.com/account/resources/identifiers/list), open the App ID gay.ian.Bookworms.Mac, turn on Private Cloud Compute, and save. Then let Xcode refresh the profile, which needs the team's account in Xcode > Settings > Accounts: xcodebuild -project Bookworms.xcodeproj -scheme Bookworms -destination 'platform=macOS,arch=arm64' -allowProvisioningUpdates APP_BUNDLE_ID=gay.ian.Bookworms.Mac build. To build without Private Cloud Compute, run script/run_mac.sh --no-pcc." >&2
     exit 1
 fi
 
@@ -89,9 +89,30 @@ xcodegen generate --spec project.yml --quiet
 # Restricted development shells block Xcode's first-party Swift macro plugin sandbox.
 xcodebuild -quiet -project Bookworms.xcodeproj -scheme Bookworms -configuration Release \
     -destination 'platform=macOS,arch=arm64' -derivedDataPath "$DERIVED_DATA" \
-    PRODUCT_BUNDLE_IDENTIFIER=gay.ian.Bookworms.Mac CODE_SIGNING_ALLOWED=NO \
-    SWIFT_ACTIVE_COMPILATION_CONDITIONS="$CONDITIONS" OTHER_SWIFT_FLAGS='-disable-sandbox' build
+    APP_BUNDLE_ID=gay.ian.Bookworms.Mac CODE_SIGNING_ALLOWED=NO \
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS="$CONDITIONS" OTHER_SWIFT_FLAGS='$(inherited) -disable-sandbox' build
 APP="$DERIVED_DATA/Build/Products/Release/Bookworms.app"
+# Sign the embedded Background Assets downloader extension inside-out before signing the host app.
+APPEX="$APP/Contents/Extensions/BookwormsDownloader.appex"
+if [[ -d "$APPEX" ]]; then
+    APPEX_PROFILE=""
+    while IFS= read -r candidate; do
+        if grep -q 'gay.ian.Bookworms.Mac.downloader<' "$candidate"; then
+            APPEX_PROFILE="$candidate"
+            break
+        fi
+    done < <(ls -t "$PROFILES"/*.provisionprofile 2>/dev/null)
+    APPEX_ENTITLEMENTS="$DERIVED_DATA/BookwormsDownloader.entitlements"
+    cp "$ROOT_DIR/BookwormsDownloader/BookwormsDownloader.entitlements" "$APPEX_ENTITLEMENTS"
+    if [[ -n "$APPEX_PROFILE" ]]; then
+        cp "$APPEX_PROFILE" "$APPEX/Contents/embedded.provisionprofile"
+        /usr/libexec/PlistBuddy -c 'Add :com.apple.application-identifier string KSZ7QR8Y88.gay.ian.Bookworms.Mac.downloader' \
+            -c 'Add :com.apple.developer.team-identifier string KSZ7QR8Y88' "$APPEX_ENTITLEMENTS"
+    else
+        echo "Note: no cached provisioning profile for gay.ian.Bookworms.Mac.downloader; signing extension with sandbox + App Group entitlements." >&2
+    fi
+    codesign --force --sign 'Apple Development' --entitlements "$APPEX_ENTITLEMENTS" --timestamp=none "$APPEX"
+fi
 cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
 # The entitlements add the identifiers the profile grants.
 ENTITLEMENTS="$DERIVED_DATA/Bookworms.entitlements"

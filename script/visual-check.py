@@ -265,13 +265,13 @@ def build(sha, work, log, platform, simulator=None):
     # Restricted development shells block Xcode's first-party Swift macro plugin sandbox.
     command = ["xcodebuild", "-quiet", "-project", "Bookworms.xcodeproj", "-scheme", "Bookworms",
                "-configuration", "Debug", "-derivedDataPath", str(products),
-               "OTHER_SWIFT_FLAGS=-disable-sandbox"]
+               "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox"]
     if platform == "iphone":
         command += ["-destination", f"platform=iOS Simulator,id={simulator}"]
     else:
         # Signed ad hoc and without entitlements, so the copy runs outside the sandbox and
         # reads the scratch home folder that CFFIXED_USER_HOME names.
-        command += ["-destination", "platform=macOS,arch=arm64", f"PRODUCT_BUNDLE_IDENTIFIER={MAC_BUNDLE_ID}",
+        command += ["-destination", "platform=macOS,arch=arm64", f"APP_BUNDLE_ID={MAC_BUNDLE_ID}",
                     "CODE_SIGN_IDENTITY=-", "CODE_SIGN_STYLE=Manual", "DEVELOPMENT_TEAM=", "CODE_SIGN_ENTITLEMENTS="]
     built = subprocess.run(command + ["build"], cwd=export(sha, work), stdout=log, stderr=subprocess.STDOUT)
     if built.returncode != 0 or not app.exists():

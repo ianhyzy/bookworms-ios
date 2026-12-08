@@ -7,7 +7,17 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		091A02D2F25BC1FB33EF9BDA /* MLX in Frameworks */ = {isa = PBXBuildFile; platformFilters = (macos, ); productRef = CF06045F4F3D1F1866AC1CD7 /* MLX */; };
 		0CD4A9222BFC636D7C8A96EA /* ExampleProfile in Resources */ = {isa = PBXBuildFile; fileRef = 8E67F0D59C597EADB1140D65 /* ExampleProfile */; };
+		52C2992F4C2DE5B4CAE1187A /* MacModelAdapter in Resources */ = {isa = PBXBuildFile; fileRef = 95B3E087732F2D8D6BB189F9 /* MacModelAdapter */; platformFilters = (macos, ); };
+		5CACC80CC200FA919151D808 /* Tokenizers in Frameworks */ = {isa = PBXBuildFile; platformFilters = (macos, ); productRef = 558B0530E9B645B341512CF8 /* Tokenizers */; };
+		765FCF8443423C0A89C5B413 /* ExtensionFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1895F7CDAD4659666F25C85C /* ExtensionFoundation.framework */; };
+		8F05324EFB395EA4ACB9B757 /* BookwormsDownloader.appex in Embed ExtensionKit Extensions */ = {isa = PBXBuildFile; fileRef = 66FFC5DCB4BAE1652EFF08F4 /* BookwormsDownloader.appex */; platformFilters = (macos, ); settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		9186D18657D8D9FACC9E2A4E /* StoreKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0636B7D5B5673C7F52928D22 /* StoreKit.framework */; };
+		9677C626A308D676E060785A /* MLXVLM in Frameworks */ = {isa = PBXBuildFile; platformFilters = (macos, ); productRef = 6C851AF4FD3563F959CCF3D2 /* MLXVLM */; };
+		AD9C121ED12C41145DD0DB79 /* MLXLMCommon in Frameworks */ = {isa = PBXBuildFile; platformFilters = (macos, ); productRef = 0B1F7EEF678170056D6E6422 /* MLXLMCommon */; };
+		E05A73F2A7B63C67A4E0DC8F /* BackgroundAssets.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B7531DA5F224B6E5531B648D /* BackgroundAssets.framework */; };
+		FCE183FE9CE1FDEC787B34F8 /* BackgroundDownloadHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AF3BE757FF9482485B32B92 /* BackgroundDownloadHandler.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -18,10 +28,37 @@
 			remoteGlobalIDString = 1899B9D397A348F940FF9909;
 			remoteInfo = Bookworms;
 		};
+		DF83159C4A3F51F202494496 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E420E1750AB680D84029711D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 681C028BBD1CA68FA8AFFCA7;
+			remoteInfo = BookwormsDownloader;
+		};
 /* End PBXContainerItemProxy section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		78BC04DBDA5A6E615AA51A1E /* Embed ExtensionKit Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(EXTENSIONS_FOLDER_PATH)";
+			dstSubfolderSpec = 16;
+			files = (
+				8F05324EFB395EA4ACB9B757 /* BookwormsDownloader.appex in Embed ExtensionKit Extensions */,
+			);
+			name = "Embed ExtensionKit Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		0636B7D5B5673C7F52928D22 /* StoreKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = StoreKit.framework; path = System/Library/Frameworks/StoreKit.framework; sourceTree = SDKROOT; };
+		1895F7CDAD4659666F25C85C /* ExtensionFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ExtensionFoundation.framework; path = System/Library/Frameworks/ExtensionFoundation.framework; sourceTree = SDKROOT; };
+		1AF3BE757FF9482485B32B92 /* BackgroundDownloadHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundDownloadHandler.swift; sourceTree = "<group>"; };
+		66FFC5DCB4BAE1652EFF08F4 /* BookwormsDownloader.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.extensionkit-extension"; includeInIndex = 0; path = BookwormsDownloader.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		8E67F0D59C597EADB1140D65 /* ExampleProfile */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ExampleProfile; sourceTree = SOURCE_ROOT; };
+		95B3E087732F2D8D6BB189F9 /* MacModelAdapter */ = {isa = PBXFileReference; lastKnownFileType = folder; path = MacModelAdapter; sourceTree = SOURCE_ROOT; };
+		B7531DA5F224B6E5531B648D /* BackgroundAssets.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = BackgroundAssets.framework; path = System/Library/Frameworks/BackgroundAssets.framework; sourceTree = SDKROOT; };
 		C2547F66E0C15CE3CACD73A2 /* BookwormsTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = BookwormsTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F49DE79460232CE2FCB2ACA4 /* Bookworms.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Bookworms.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -62,22 +99,68 @@
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
+/* Begin PBXFrameworksBuildPhase section */
+		6330B826CF25481DBCC58B0F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9677C626A308D676E060785A /* MLXVLM in Frameworks */,
+				AD9C121ED12C41145DD0DB79 /* MLXLMCommon in Frameworks */,
+				091A02D2F25BC1FB33EF9BDA /* MLX in Frameworks */,
+				5CACC80CC200FA919151D808 /* Tokenizers in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8273FED46471181A5952077E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E05A73F2A7B63C67A4E0DC8F /* BackgroundAssets.framework in Frameworks */,
+				9186D18657D8D9FACC9E2A4E /* StoreKit.framework in Frameworks */,
+				765FCF8443423C0A89C5B413 /* ExtensionFoundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
 /* Begin PBXGroup section */
+		81214454307A8F7B390D690D /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				B7531DA5F224B6E5531B648D /* BackgroundAssets.framework */,
+				1895F7CDAD4659666F25C85C /* ExtensionFoundation.framework */,
+				0636B7D5B5673C7F52928D22 /* StoreKit.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 		865B82ED2289C5361CA487E2 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				F49DE79460232CE2FCB2ACA4 /* Bookworms.app */,
+				66FFC5DCB4BAE1652EFF08F4 /* BookwormsDownloader.appex */,
 				C2547F66E0C15CE3CACD73A2 /* BookwormsTests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		A8F272D0F9C00FEC73C673A3 /* BookwormsDownloader */ = {
+			isa = PBXGroup;
+			children = (
+				1AF3BE757FF9482485B32B92 /* BackgroundDownloadHandler.swift */,
+			);
+			path = BookwormsDownloader;
 			sourceTree = "<group>";
 		};
 		AC7C8840890A027187197BE4 = {
 			isa = PBXGroup;
 			children = (
 				8E67F0D59C597EADB1140D65 /* ExampleProfile */,
+				95B3E087732F2D8D6BB189F9 /* MacModelAdapter */,
 				3E38F3960D512B9220DB0EAF /* Bookworms */,
+				A8F272D0F9C00FEC73C673A3 /* BookwormsDownloader */,
 				E9579B5BACA1DA949AD3791E /* BookwormsTests */,
+				81214454307A8F7B390D690D /* Frameworks */,
 				865B82ED2289C5361CA487E2 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -92,20 +175,45 @@
 				58240347301626D73B640126 /* Check the example profile */,
 				FFE718C56C6C37F2658909AC /* Sources */,
 				8ED2B7AD7417B3D8ED2E8092 /* Resources */,
+				6330B826CF25481DBCC58B0F /* Frameworks */,
+				78BC04DBDA5A6E615AA51A1E /* Embed ExtensionKit Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				4DA3708F53F5A7487117D370 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				3E38F3960D512B9220DB0EAF /* Bookworms */,
 			);
 			name = Bookworms;
 			packageProductDependencies = (
+				6C851AF4FD3563F959CCF3D2 /* MLXVLM */,
+				0B1F7EEF678170056D6E6422 /* MLXLMCommon */,
+				CF06045F4F3D1F1866AC1CD7 /* MLX */,
+				558B0530E9B645B341512CF8 /* Tokenizers */,
 			);
 			productName = Bookworms;
 			productReference = F49DE79460232CE2FCB2ACA4 /* Bookworms.app */;
 			productType = "com.apple.product-type.application";
+		};
+		681C028BBD1CA68FA8AFFCA7 /* BookwormsDownloader */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E6B87CCC72F9DE0D81D393E7 /* Build configuration list for PBXNativeTarget "BookwormsDownloader" */;
+			buildPhases = (
+				F4BE8E45051AF93E48D85804 /* Sources */,
+				8273FED46471181A5952077E /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BookwormsDownloader;
+			packageProductDependencies = (
+			);
+			productName = BookwormsDownloader;
+			productReference = 66FFC5DCB4BAE1652EFF08F4 /* BookwormsDownloader.appex */;
+			productType = "com.apple.product-type.extensionkit-extension";
 		};
 		BFB0404B130F45C1A3D9D45F /* BookwormsTests */ = {
 			isa = PBXNativeTarget;
@@ -142,6 +250,10 @@
 						DevelopmentTeam = KSZ7QR8Y88;
 						ProvisioningStyle = Automatic;
 					};
+					681C028BBD1CA68FA8AFFCA7 = {
+						DevelopmentTeam = KSZ7QR8Y88;
+						ProvisioningStyle = Automatic;
+					};
 					BFB0404B130F45C1A3D9D45F = {
 						DevelopmentTeam = KSZ7QR8Y88;
 						ProvisioningStyle = Automatic;
@@ -157,12 +269,18 @@
 			);
 			mainGroup = AC7C8840890A027187197BE4;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				D3F23624ABC8F1CE8A2F5177 /* XCRemoteSwiftPackageReference "mlx-swift" */,
+				88099FA8851FF0A12B6E5C0F /* XCRemoteSwiftPackageReference "mlx-swift-lm" */,
+				33711D7AF365624D7ECAD32B /* XCRemoteSwiftPackageReference "swift-transformers" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 865B82ED2289C5361CA487E2 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
 				1899B9D397A348F940FF9909 /* Bookworms */,
+				681C028BBD1CA68FA8AFFCA7 /* BookwormsDownloader */,
 				BFB0404B130F45C1A3D9D45F /* BookwormsTests */,
 			);
 		};
@@ -181,6 +299,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0CD4A9222BFC636D7C8A96EA /* ExampleProfile in Resources */,
+				52C2992F4C2DE5B4CAE1187A /* MacModelAdapter in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -216,6 +335,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F4BE8E45051AF93E48D85804 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FCE183FE9CE1FDEC787B34F8 /* BackgroundDownloadHandler.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		FFE718C56C6C37F2658909AC /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -230,6 +357,14 @@
 			isa = PBXTargetDependency;
 			target = 1899B9D397A348F940FF9909 /* Bookworms */;
 			targetProxy = 1C4E49031AC164D76ED9A4AD /* PBXContainerItemProxy */;
+		};
+		4DA3708F53F5A7487117D370 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			platformFilters = (
+				macos,
+			);
+			target = 681C028BBD1CA68FA8AFFCA7 /* BookwormsDownloader */;
+			targetProxy = DF83159C4A3F51F202494496 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -260,12 +395,13 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Bookworms/Bookworms-macOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Bookworms/Info.plist;
+				"INFOPLIST_FILE[sdk=macosx*]" = "config/Info-macOS.plist";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.books";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = gay.ian.Bookworms.iOS;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID)";
 				SDKROOT = auto;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = NO;
@@ -279,6 +415,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				APP_BUNDLE_ID = gay.ian.Bookworms.iOS;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -344,10 +481,26 @@
 			};
 			name = Debug;
 		};
+		6DC66103541A854FBBC2EA67 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_ENTITLEMENTS = BookwormsDownloader/BookwormsDownloader.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = YES;
+				INFOPLIST_FILE = BookwormsDownloader/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID).downloader";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
 		7E1F9118ECCD4C386A49DD2C /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				APP_BUNDLE_ID = gay.ian.Bookworms.iOS;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -406,6 +559,21 @@
 			};
 			name = Release;
 		};
+		993213AFBEB96DA8731A1989 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_ENTITLEMENTS = BookwormsDownloader/BookwormsDownloader.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = YES;
+				INFOPLIST_FILE = BookwormsDownloader/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID).downloader";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
 		F42AE1CEF2A10BDD1F9EF1E1 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -416,12 +584,13 @@
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "Bookworms/Bookworms-macOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Bookworms/Info.plist;
+				"INFOPLIST_FILE[sdk=macosx*]" = "config/Info-macOS.plist";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.books";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = gay.ian.Bookworms.iOS;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID)";
 				SDKROOT = auto;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = NO;
@@ -477,7 +646,66 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		E6B87CCC72F9DE0D81D393E7 /* Build configuration list for PBXNativeTarget "BookwormsDownloader" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6DC66103541A854FBBC2EA67 /* Debug */,
+				993213AFBEB96DA8731A1989 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		33711D7AF365624D7ECAD32B /* XCRemoteSwiftPackageReference "swift-transformers" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/huggingface/swift-transformers";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.4.0;
+			};
+		};
+		88099FA8851FF0A12B6E5C0F /* XCRemoteSwiftPackageReference "mlx-swift-lm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ml-explore/mlx-swift-lm";
+			requirement = {
+				kind = exactVersion;
+				version = 3.33.0;
+			};
+		};
+		D3F23624ABC8F1CE8A2F5177 /* XCRemoteSwiftPackageReference "mlx-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ml-explore/mlx-swift";
+			requirement = {
+				kind = upToNextMinorVersion;
+				minimumVersion = 0.33.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		0B1F7EEF678170056D6E6422 /* MLXLMCommon */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 88099FA8851FF0A12B6E5C0F /* XCRemoteSwiftPackageReference "mlx-swift-lm" */;
+			productName = MLXLMCommon;
+		};
+		558B0530E9B645B341512CF8 /* Tokenizers */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 33711D7AF365624D7ECAD32B /* XCRemoteSwiftPackageReference "swift-transformers" */;
+			productName = Tokenizers;
+		};
+		6C851AF4FD3563F959CCF3D2 /* MLXVLM */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 88099FA8851FF0A12B6E5C0F /* XCRemoteSwiftPackageReference "mlx-swift-lm" */;
+			productName = MLXVLM;
+		};
+		CF06045F4F3D1F1866AC1CD7 /* MLX */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D3F23624ABC8F1CE8A2F5177 /* XCRemoteSwiftPackageReference "mlx-swift" */;
+			productName = MLX;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = E420E1750AB680D84029711D /* Project object */;
 }

@@ -512,7 +512,10 @@ actor SpineWorker {
         let redesignWaits =
             redesignsAllBefore != nil && runModel.map { !Self.isCloudModel($0.tier) } == true
         if redesignWaits, snapshot.error == nil {
-            snapshot.error = "To redesign all spines, add an API key."
+            snapshot.error =
+                SpineDesigner.current.provider == .bookworms
+                ? "To redesign all spines, download the Bookworms model first."
+                : "To redesign all spines, add an API key."
         }
         redesign = nil
         redesignsAllBefore = nil
@@ -1291,7 +1294,7 @@ actor SpineWorker {
         // the reader replaced the key isn't remembered for the new one. The provider's requests
         // read the Keychain again, so a key replaced during the design makes the rejection
         // count for this book alone.
-        let key = model.designer.provider.key.read()
+        let key = model.designer.provider.isBuiltIn ? nil : model.designer.provider.key.read()
         // A request that timed out or got a server error may pass, so the book tries again
         // after growing waits, as Hardcover queries do.
         func retried() async throws -> SpineDesignV1 {
@@ -1673,10 +1676,12 @@ actor SpineWorker {
         return await analyzer.status(prefersBackup: prefersBackup)
     }
 
-    /// How many books the pass designs at once: `backupConcurrency` at the backup tier until its
-    /// lasting rejection, and one at Apple's tiers.
+    /// How many books the pass designs at once: `backupConcurrency` at the backup tier for remote
+    /// providers until a lasting rejection, and one for Apple's tiers and Bookworms' local Mac
+    /// model, which runs on this Mac's GPU.
     private var concurrency: Int {
-        runModel?.tier == .backup && !backupRejected ? Self.backupConcurrency : 1
+        runModel?.tier == .backup && runModel?.designer.provider != .bookworms && !backupRejected
+            ? Self.backupConcurrency : 1
     }
 
     /// Stops the run when `status` says its model should get no more requests.

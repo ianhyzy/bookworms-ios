@@ -24,7 +24,10 @@ This checklist covers what a TestFlight or App Store build of the iPhone and Mac
    | `com.apple.developer.icloud-container-environment` | `Production` | `Production` |
    | `com.apple.developer.private-cloud-compute` | `true` | `true` |
    | `com.apple.security.app-sandbox` | Absent | `true` |
+   | `com.apple.security.application-groups` | Absent | `KSZ7QR8Y88.gay.ian.Bookworms.mac` |
    | `com.apple.security.network.client`, `com.apple.security.personal-information.photos-library`, and `com.apple.security.files.user-selected.read-write` | Absent | `true` |
+
+   `script/release.sh check` also verifies strict iPhone isolation (`0` `PlugIns`/`Extensions`, `0` `mlx`/`*.metallib`, `0` `BA*` Info.plist keys, `0` `application-groups`, `0` `MacModelAdapter`/`adapters.safetensors`, `0` `Info-macOS.plist`) and verifies that the Mac `.pkg` includes `mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib`, `MacModelAdapter/{adapter_config.json,adapters.safetensors}`, the `BA*` Info.plist keys, and `Contents/Extensions/BookwormsDownloader.appex` with the `KSZ7QR8Y88.gay.ian.Bookworms.mac` App Group entitlement. The App ID `gay.ian.Bookworms.iOS.downloader` is used to sign the Mac downloader extension for distribution.
 
 3. **CloudKit production schema.** Production has the `SpineWorklistV1`, `SpineDesignV1`, `CoverChoiceV1`, `SeriesLookV1`, `SeriesLinkV1`, `TopFivePinsV1`, and `SpineClaimV1` record types, each with a `payload` field of type Bytes. Without `SpineClaimV1`, runs still design every book, but two devices that run at once may each send a request for the same book. The app also writes the `LibraryArchive` record type, whose `archive` asset field the Apple TV app's release workflow already requires in Production; confirm it is there, or every library upload fails and each device downloads from Hardcover on its own.
 4. **Apple TV build.** Apple TV 1.2.0 and later include the companion-designs and series-look work: they publish `SpineWorklistV1`, draw `SpineDesignV1` designs on Book Wall, show covers chosen in `CoverChoiceV1`, apply `SeriesLinkV1` choices, and create and draw `SeriesLookV1` looks (see `README-AI.md`'s [iCloud contract](../README-AI.md#icloud-contract)). They also include the shared-library work, which reads `library-v1` before a due Hardcover fetch, keeps each book's covers fixed by the same rule as this app, and keeps `review`, `editionFormat`, and `seriesMemberships`. Keep that work in every later Apple TV build. Apple TV 1.1.0 and earlier ignore the designs, looks, and choices, fetch on their own schedule, and drop `review` from every snapshot when they upload. Their covers can differ from this app's after the reader changes an edition, so some designs that a signed-in iPhone makes for its own copy may not match those books on that Apple TV. Books from the snapshots of an Apple TV build that doesn't download `seriesMemberships` group by their featured series.
@@ -54,6 +57,15 @@ This checklist covers what a TestFlight or App Store build of the iPhone and Mac
    # Only after the check passes:
    script/release.sh upload .local/releases/1.0.0-10 iOS
    script/release.sh upload .local/releases/1.0.0-10 macOS
+   ```
+
+   **Mac local spine model asset pack (only when the base model changes):** The immutable `qwen35_2b_vis_bf16` base model (`1,668 MiB`, asset pack ID `gay.ian.Bookworms.mac-spine-model-qwen35-2b-v1`, `onDemand` policy) is uploaded separately to App Store Connect once per base-model version (while the `64 MiB` LoRA adapter ships inside the Mac app bundle in lockstep with the prompt):
+
+   ```sh
+   script/package-mac-model.sh
+   . ~/.appstoreconnect/bookworms.env
+   script/release.sh asset-pack \
+     .local/asset-packs/gay.ian.Bookworms.mac-spine-model-qwen35-2b-v1.aar <apple-id>
    ```
 
    `archive` archives the **Bookworms** scheme in Release for the platform (`Bookworms-<platform>.xcarchive`) and exports it for App Store Connect to `export-<platform>/`, a `.ipa` for iOS and a `.pkg` for macOS. Its export options (`ExportOptions-export.plist`) have the destination `export`, so it never uploads; they sign for the Production iCloud environment and keep the build number in `project.yml`. Each `xcodebuild` call writes its log to the folder (`archive-<platform>.log`, `export-<platform>.log`, `upload-<platform>.log`), and the script prints the exit status and the log's result and error lines. `check` is the entitlement check in step 2 of **Before the first TestFlight build**. `upload` exports the same archive with the same options but the destination `upload` (`ExportOptions-upload.plist`), which sends it to App Store Connect; a successful upload prints "Upload succeeded" and "EXPORT SUCCEEDED". Each platform gets its own TestFlight build. Delete the folder's `dd-archive-<platform>/` derived data after the uploads, because it is large.

@@ -9,6 +9,8 @@
 #       prints the entitlement and bundle checks for the folder's exports
 #   script/release.sh upload <candidate folder> <iOS|macOS>
 #       uploads that platform's archive to App Store Connect
+#   script/release.sh asset-pack <aar path> <apple id>
+#       uploads a packaged Mac Background Assets archive (.aar) to App Store Connect
 #
 # Authentication: with ASC_KEY_PATH, ASC_KEY_ID, and ASC_ISSUER_ID set (`. ~/.appstoreconnect/
 # bookworms.env`), every xcodebuild call signs in with the team's App Store Connect API key, which
@@ -92,7 +94,7 @@ archive() {
     (cd "$ROOT_DIR" && xcodebuild_logged "$OUT/archive-$PLATFORM.log" "ARCHIVE (SUCCEEDED|FAILED)|error:" \
         archive -project Bookworms.xcodeproj -scheme Bookworms -configuration Release \
         -destination "generic/platform=$PLATFORM" -archivePath "$ARCHIVE" \
-        -derivedDataPath "$OUT/dd-archive-$PLATFORM" OTHER_SWIFT_FLAGS=-disable-sandbox)
+        -derivedDataPath "$OUT/dd-archive-$PLATFORM" 'OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox')
     export_archive export
     ls "$OUT/export-$PLATFORM"
 }
@@ -103,6 +105,22 @@ upload() {
         exit 1
     fi
     export_archive upload
+}
+
+asset_pack() {
+    if [[ ! -f "$AAR_PATH" ]]; then
+        echo "No asset-pack archive at $AAR_PATH. Run script/package-mac-model.sh first." >&2
+        exit 1
+    fi
+    if [[ -z "${ASC_KEY_PATH:-}" || -z "${ASC_KEY_ID:-}" || -z "${ASC_ISSUER_ID:-}" ]]; then
+        echo "Set ASC_KEY_PATH, ASC_KEY_ID, and ASC_ISSUER_ID (e.g. . ~/.appstoreconnect/bookworms.env) to upload an asset pack." >&2
+        exit 1
+    fi
+    local key_path="${ASC_KEY_PATH/#\~/$HOME}"
+    local key_dir
+    key_dir="$(cd "$(dirname "$key_path")" && pwd -P)"
+    API_PRIVATE_KEYS_DIR="$key_dir" xcrun altool --upload-asset-pack "$AAR_PATH" \
+        --apple-id "$APPLE_ID" --api-key "$ASC_KEY_ID" --api-issuer "$ASC_ISSUER_ID" --wait
 }
 
 # Prints one app bundle's version, privacy manifest, binary, example profile, and signature.
@@ -130,8 +148,18 @@ check() {
     echo "== iPhone .ipa"
     unzip -q export-iOS/Bookworms.ipa -d ipa
     local app=ipa/Payload/Bookworms.app
-    codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -p -
+    local ios_entitlements
+    ios_entitlements="$(codesign -d --entitlements - --xml "$app" 2>/dev/null)"
+    printf '%s\n' "$ios_entitlements" | plutil -p -
     check_bundle "$app" "$app/Info.plist" "$app/PrivacyInfo.xcprivacy" "$app/Bookworms" "$app"
+    local ios_plugins ios_mlx ios_ba_keys ios_app_groups ios_adapter ios_mac_plist
+    ios_plugins="$(find "$app" -maxdepth 2 \( -name 'PlugIns' -o -name 'Extensions' \) -print | wc -l | tr -d ' ')"
+    ios_mlx="$(find "$app" \( -name '*mlx*' -o \( -name '*.metallib' ! -path "$app/default.metallib" \) \) -print | wc -l | tr -d ' ')"
+    ios_ba_keys="$(plutil -p "$app/Info.plist" | grep -cE '"BA[A-Z]' || true)"
+    ios_app_groups="$(printf '%s\n' "$ios_entitlements" | grep -c 'application-groups' || true)"
+    ios_adapter="$(find "$app" \( -name 'MacModelAdapter' -o -name 'adapters.safetensors' \) -print | wc -l | tr -d ' ')"
+    ios_mac_plist="$(find "$app" -name 'Info-macOS.plist' -print | wc -l | tr -d ' ')"
+    echo "iPhone isolation — PlugIns/Extensions: $ios_plugins  mlx/metallib: $ios_mlx  BA* keys: $ios_ba_keys  application-groups: $ios_app_groups  MacModelAdapter: $ios_adapter  Info-macOS.plist: $ios_mac_plist"
     echo
     if [[ -f export-macOS/Bookworms.pkg ]]; then
         echo "== Mac .pkg"
@@ -144,6 +172,18 @@ check() {
     codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -p -
     check_bundle "$app" "$app/Contents/Info.plist" "$app/Contents/Resources/PrivacyInfo.xcprivacy" \
         "$app/Contents/MacOS/Bookworms" "$app/Contents/Resources"
+    local metallib="$app/Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib"
+    local adapter_cfg="$app/Contents/Resources/MacModelAdapter/adapter_config.json"
+    local adapter_weights="$app/Contents/Resources/MacModelAdapter/adapters.safetensors"
+    local appex="$app/Contents/Extensions/BookwormsDownloader.appex"
+    echo "Mac local model — default.metallib: $([[ -f "$metallib" ]] && echo present || echo MISSING)  adapter_config.json: $([[ -f "$adapter_cfg" ]] && echo present || echo MISSING)  adapters.safetensors: $([[ -f "$adapter_weights" ]] && echo present || echo MISSING)"
+    echo "Mac Background Assets — BAAppGroupID: $(plutil -extract BAAppGroupID raw "$app/Contents/Info.plist" 2>/dev/null || echo MISSING)  BAHasManagedAssetPacks: $(plutil -extract BAHasManagedAssetPacks raw "$app/Contents/Info.plist" 2>/dev/null || echo MISSING)  BAUsesAppleHosting: $(plutil -extract BAUsesAppleHosting raw "$app/Contents/Info.plist" 2>/dev/null || echo MISSING)"
+    if [[ -d "$appex" ]]; then
+        echo "BookwormsDownloader.appex: present at ${appex#"$app"/}"
+        codesign -d --entitlements - --xml "$appex" 2>/dev/null | plutil -p -
+    else
+        echo "BookwormsDownloader.appex: MISSING"
+    fi
     [[ -f export-macOS/Bookworms.pkg ]] && pkgutil --check-signature export-macOS/Bookworms.pkg | sed -n 1,6p
     rm -rf ipa pkg
 }
@@ -156,6 +196,14 @@ case "$COMMAND" in
         [[ "$COMMAND" == archive ]] && mkdir -p "$2"
         ;;
     check) [[ $# == 2 ]] || usage ;;
+    asset-pack)
+        [[ $# == 3 ]] || usage
+        AAR_PATH="$2"
+        APPLE_ID="$3"
+        read_authentication
+        asset_pack
+        exit 0
+        ;;
     *) usage ;;
 esac
 [[ -d "$2" ]] || { echo "No candidate folder at $2." >&2; exit 1; }

@@ -443,7 +443,15 @@ actor BookAnalyzer {
                     ? CompanionError.keyUnreadable(problem)
                     : CompanionError.providerRejected(problem)
             }
-            model = ProviderModel(designer: status.designer)
+            if status.designer.provider == .bookworms {
+                #if os(macOS)
+                    model = nil
+                #else
+                    throw CompanionError.modelUnavailable
+                #endif
+            } else {
+                model = ProviderModel(designer: status.designer)
+            }
         case .onDevice:
             guard SystemLanguageModel.default.isAvailable else {
                 throw CompanionError.modelUnavailable
@@ -461,27 +469,59 @@ actor BookAnalyzer {
         }
         let lettering: TitleLettering.Measurement?
         let reading: CoverReading?
+        var localColors: SpineColors? = nil
         // The run's status picks the cover reader, so a provider change during this design
         // cannot pair one provider's model with another's reading options.
         let timeout = Self.answerTimeout(at: status.tier)
         switch status.coverReader {
         case .designModel:
-            guard let model else { throw CompanionError.modelUnavailable }
-            let options = Self.readingOptions(for: model)
-            (lettering, reading) = try await Self.designModelReading(
-                of: cover.image, lines: lines, title: book.title,
-                readCover: { listed in
-                    try await Self.answer(within: timeout) {
-                        try await Self.readCover(
-                            cover.image, lines: listed, book: book, model: model,
-                            contextOptions: options)
+            #if os(macOS)
+                if status.tier == .backup, status.designer.provider == .bookworms {
+                    let local = try await BookwormsLocalSpineModel.shared.readCover(
+                        cover.image, lines: lines, book: book)
+                    lettering = local.titleLine.flatMap {
+                        TitleLettering.measure(cover.image, line: $0)
                     }
-                },
-                readLettering: { crop in
-                    try await Self.answer(within: timeout) {
-                        try await Self.readLettering(crop, model: model, contextOptions: options)
-                    }
-                })
+                    reading = local.reading
+                    localColors = local.colors
+                } else {
+                    guard let model else { throw CompanionError.modelUnavailable }
+                    let options = Self.readingOptions(for: model)
+                    (lettering, reading) = try await Self.designModelReading(
+                        of: cover.image, lines: lines, title: book.title,
+                        readCover: { listed in
+                            try await Self.answer(within: timeout) {
+                                try await Self.readCover(
+                                    cover.image, lines: listed, book: book, model: model,
+                                    contextOptions: options)
+                            }
+                        },
+                        readLettering: { crop in
+                            try await Self.answer(within: timeout) {
+                                try await Self.readLettering(
+                                    crop, model: model, contextOptions: options)
+                            }
+                        })
+                }
+            #else
+                guard let model else { throw CompanionError.modelUnavailable }
+                let options = Self.readingOptions(for: model)
+                (lettering, reading) = try await Self.designModelReading(
+                    of: cover.image, lines: lines, title: book.title,
+                    readCover: { listed in
+                        try await Self.answer(within: timeout) {
+                            try await Self.readCover(
+                                cover.image, lines: listed, book: book, model: model,
+                                contextOptions: options)
+                        }
+                    },
+                    readLettering: { crop in
+                        try await Self.answer(within: timeout) {
+                            try await Self.readLettering(
+                                crop, model: model, contextOptions: options)
+                        }
+                    })
+            #endif
         case .onDevice:
             lettering = visionLettering()
             let crop = lettering?.crop ?? cover.image
@@ -517,6 +557,17 @@ actor BookAnalyzer {
         let uppercase = Self.uppercase(
             reading: reading, titleLine: lettering?.text, observedText: observedText)
         let text = SeriesDesigns.lettering(of: book, uppercase: uppercase)
+        func designChoice(weight: Int) -> DesignChoice {
+            if let localColors {
+                // Intentional exception (recorded in ios/AGENTS.md): the fine-tuned local
+                // Qwen3.5-2B model chooses its own cloth, ink, and accent colors from cover
+                // swatches rather than pixel clustering, then runs through `muted(_:)`,
+                // `SpineContrast.resolve` (APCA Lc 60 / 3.5:1), `SpineSurfaceBuilder`, and
+                // `SpineDesignV1.validate()`.
+                return Self.localModelChoice(colors: localColors, weight: weight)
+            }
+            return Self.choice(lettering, palette: palette, weight: weight)
+        }
         var tried = Set<String>()
         var usesSystemFace = false
         var fontFailed = false
@@ -534,7 +585,7 @@ actor BookAnalyzer {
             if let font = downloaded {
                 if font.covers(text) {
                     return try Self.design(
-                        choice: Self.choice(lettering, palette: palette, weight: candidate.weight),
+                        choice: designChoice(weight: candidate.weight),
                         style: Self.style(of: candidate.family), font: (candidate.family, font),
                         uppercase: uppercase,
                         palette: palette, book: book, accountID: accountID,
@@ -551,7 +602,7 @@ actor BookAnalyzer {
         let tokens = [status.provenance, fontFailed ? SpineDesignV1.systemFontToken : nil]
             .compactMap { $0 }
         return try Self.design(
-            choice: Self.choice(lettering, palette: palette, weight: best.weight),
+            choice: designChoice(weight: best.weight),
             style: Self.style(of: best.family), font: nil, uppercase: uppercase, palette: palette,
             book: book,
             accountID: accountID, workItemHash: workItemHash, coverHash: cover.hash,
@@ -728,6 +779,21 @@ actor BookAnalyzer {
         return DesignChoice(
             background: background, ink: ink,
             accent: muted(palette.first { $0 != ground } ?? ground), weight: weight)
+    }
+
+    /// Colors chosen directly by the fine-tuned local Qwen3.5-2B model, muted to the shared chroma
+    /// ceiling before `SpineContrast.resolve` (APCA Lc 60 / 3.5:1), `SpineSurfaceBuilder`, and
+    /// `SpineDesignV1.validate()`.
+    ///
+    /// Intentional exception (recorded in `ios/AGENTS.md`): unlike cloud and Apple models, which
+    /// leave color selection to cover pixel clustering (`choice(_:palette:weight:)`), the local
+    /// model was trained to choose harmonious cloth, ink, and accent colors from cover swatches.
+    static func localModelChoice(colors: SpineColors, weight: Int) -> DesignChoice {
+        DesignChoice(
+            background: muted(colors.background),
+            ink: muted(colors.foreground),
+            accent: muted(colors.accent),
+            weight: weight)
     }
 
     /// `color` with its OKLCH chroma capped so true cover reds, blues, and yellows stay vivid
