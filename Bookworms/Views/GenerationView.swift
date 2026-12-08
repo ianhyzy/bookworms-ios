@@ -16,9 +16,9 @@ struct GenerationView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var showsAccount = false
     @State private var confirmsRedesignAll = false
-    /// Whether **Redesign all spines** asks the reader to choose a cloud model first, because
+    /// Whether **Redesign all spines** asks the reader to choose another model first, because
     /// Apple's models are chosen.
-    @State private var asksForCloudModel = false
+    @State private var asksForOtherModel = false
     /// The book IDs pushed onto the tab's stack. On the Mac every section's stack shares the
     /// split view's detail column, so this has Library's and Desk's type: a `NavigationPath` here
     /// makes SwiftUI trap when it compares the two after a section switch.
@@ -155,10 +155,16 @@ struct GenerationView: View {
         /// Also the footer of the same toggle in Settings.
         static let chargingFooter =
             "Bookworms designs new spines while this Mac is idle and plugged in, even with its window closed. When this is off, it designs them only when you ask."
+        private static let redesignAllAlertTitle = "Choose another model first"
+        private static let redesignAllAlertMessage =
+            "Redesign all spines uses Bookworms, Anthropic, OpenAI, Google Gemini, or an OpenAI-compatible endpoint. Choose one under Choose model."
     #else
         private static let chargingLabel = "Generate while charging"
         private static let chargingFooter =
             "Bookworms designs new spines while this iPhone is charging, usually overnight. When this is off, it designs them only when you ask."
+        private static let redesignAllAlertTitle = "Choose a cloud model first"
+        private static let redesignAllAlertMessage =
+            "Redesign all spines uses Anthropic, OpenAI, Google Gemini, or an OpenAI-compatible endpoint. Choose one under Choose model."
     #endif
 
     /// Why the charging task cannot run, when Background App Refresh is off for this app. The
@@ -209,7 +215,7 @@ struct GenerationView: View {
             if model.library?.designs.isEmpty == false {
                 Button("Redesign all spines…") {
                     if SpineDesigner.current.provider == .apple {
-                        asksForCloudModel = true
+                        asksForOtherModel = true
                     } else {
                         confirmsRedesignAll = true
                     }
@@ -222,15 +228,15 @@ struct GenerationView: View {
                     Button("Redesign All Spines") { generation.redesignAll() }
                 } message: {
                     Text(
-                        "Spines you customized stay as they are. Each spine costs about one request."
+                        SpineDesigner.current.provider == .bookworms
+                            ? "Spines you customized stay as they are. Designs run locally on this Mac."
+                            : "Spines you customized stay as they are. Each spine costs about one request."
                     )
                 }
-                .alert("Choose a cloud model first", isPresented: $asksForCloudModel) {
+                .alert(Self.redesignAllAlertTitle, isPresented: $asksForOtherModel) {
                     Button("OK") {}
                 } message: {
-                    Text(
-                        "Redesign all spines uses Anthropic, OpenAI, Google Gemini, or an OpenAI-compatible endpoint. Choose one under Choose model."
-                    )
+                    Text(Self.redesignAllAlertMessage)
                 }
             }
         } header: {
@@ -243,9 +249,8 @@ struct GenerationView: View {
         }
     }
 
-    /// The cloud model that **Redesign all spines** designs with: the chosen provider's, as if
-    /// the reader preferred it to Private Cloud Compute (`SpineWorker.reconcile(mode:redesigning:
-    /// redesigningAllBefore:)`).
+    /// The model that **Redesign all spines** designs with: the chosen provider's
+    /// (`SpineWorker.reconcile(mode:redesigning:redesigningAllBefore:)`).
     private static var redesignModelName: String {
         ModelTier.backup.name(backup: SpineDesigner.current)
     }
@@ -302,9 +307,8 @@ struct GenerationView: View {
         status?.designerName ?? expectedTier.name(backup: .current)
     }
 
-    /// The run's model tier: Private Cloud Compute with its daily limit, or, when it isn't
-    /// available or the reader prefers their own model, the reader's model with an API key, the
-    /// on-device model, or local defaults.
+    /// The run's model tier: the reader's chosen model when one is selected and ready, else
+    /// Private Cloud Compute with its daily limit, Apple's on-device model, or local defaults.
     /// **Choose model** opens the model settings. A provider the reader chose but didn't set up,
     /// or that rejected its settings, says why beside it, unless the run's message already says
     /// so. The info button explains what a design costs at this tier and why the better tiers
@@ -399,15 +403,14 @@ struct GenerationView: View {
             .map { ($0.key, $0.value.count) }
     }
 
-    /// The saved model choice, as **Choose model** shows it: Apple's models, which in builds
-    /// without Private Cloud Compute (`NO_PCC`) are only the on-device model, or the provider's
-    /// name.
+    /// The saved model choice, as **Choose model** shows it: Private Cloud Compute (or Apple
+    /// on-device in `NO_PCC` builds) for the default choice, or the provider's name.
     private static var choiceName: String {
         let provider = SpineDesigner.current.provider
         #if NO_PCC
             let apple = "Apple on-device"
         #else
-            let apple = "Apple"
+            let apple = "Private Cloud Compute"
         #endif
         return provider == .apple ? apple : provider.name
     }
@@ -422,8 +425,8 @@ struct GenerationView: View {
         }
     }
 
-    /// What a design costs at `tier`, and why the next better model can't design
-    /// (`infoReason(status:tier:overrides:)`). A series copy sends no request, so a new spine
+    /// What a design costs at `tier`, and why a better Apple model can't design
+    /// (`infoReason(status:tier:)`). A series copy sends no request, so a new spine
     /// costs about one request. Who bills a provider's requests shows where the reader chooses
     /// it (`SpineDesignerSettings`).
     private func modelInfo(status: ModelStatus?, tier: ModelTier) -> some View {
@@ -431,47 +434,46 @@ struct GenerationView: View {
             switch tier {
             case .privateCloudCompute:
                 "Free within Apple's daily limit, at about one request per new spine."
-            case .backup: "About one request per new spine."
+            case .backup:
+                (status?.designer ?? .current).provider == .bookworms
+                    ? "Runs locally on this Mac (1.7 GB of disk space required)."
+                    : "About one request per new spine."
             case .onDevice: "Free, with no daily limit."
             case .local: "No model is available."
             }
-        let reason = Self.infoReason(
-            status: status, tier: tier, overrides: SpineDesigner.overridesPrivateCloudCompute)
+        let reason = Self.infoReason(status: status, tier: tier)
         return Group {
             Text(note)
             if let reason { Text(reason) }
         }
     }
 
-    /// The info button's one reason why a better model can't design: under default styling,
+    /// The info button's one reason why a better Apple model can't design: under default styling,
     /// Apple's on-device model's, which also covers Private Cloud Compute on a device that
     /// supports neither, else Private Cloud Compute's. It leaves out Private Cloud Compute's
-    /// reason while the reader's model designs because it `overrides` Private Cloud Compute, and
-    /// every reason while Apple Intelligence is off, which the footer's tip
-    /// (`tip(status:tier:provider:)`) says how to fix. Builds without Private Cloud Compute
-    /// (`NO_PCC`) never give its reason.
-    static func infoReason(status: ModelStatus?, tier: ModelTier, overrides: Bool) -> String? {
+    /// reason while the reader's chosen model designs (`.backup`), and every reason while Apple
+    /// Intelligence is off, which the footer's tip (`tip(status:tier:provider:)`) says how to fix.
+    /// Builds without Private Cloud Compute (`NO_PCC`) never give its reason.
+    static func infoReason(status: ModelStatus?, tier: ModelTier) -> String? {
         guard let status, status.onDeviceUnavailableReason != BookAnalyzer.appleIntelligenceOff
         else { return nil }
         if let reason = status.onDeviceUnavailableReason { return reason }
         #if NO_PCC
             return nil
         #else
-            return tier == .backup && overrides ? nil : status.pccUnavailableReason
+            return tier == .backup ? nil : status.pccUnavailableReason
         #endif
     }
 
-    /// The best tier this build could use: Private Cloud Compute, or the saved backup model when
-    /// it overrides Private Cloud Compute, or in `NO_PCC` builds the saved backup model or the
-    /// on-device model. It reads no Keychain item, so it doesn't know whether the backup is set
-    /// up.
+    /// The best tier this build could use: the saved provider when one other than `.apple` is
+    /// chosen, else Private Cloud Compute (or the on-device model in `NO_PCC` builds). It reads
+    /// no Keychain item, so it doesn't know whether a chosen provider is set up.
     private static var expectedTier: ModelTier {
-        let hasBackup = SpineDesigner.current.provider != .apple
+        if SpineDesigner.current.provider != .apple { return .backup }
         #if NO_PCC
-            return hasBackup ? .backup : .onDevice
+            return .onDevice
         #else
-            return hasBackup && SpineDesigner.overridesPrivateCloudCompute
-                ? .backup : .privateCloudCompute
+            return .privateCloudCompute
         #endif
     }
 

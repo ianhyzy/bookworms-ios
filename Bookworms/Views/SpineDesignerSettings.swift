@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// Chooses the model that designs spines: Apple's models, the default, or a preset provider or
-/// any OpenAI-compatible endpoint with the reader's own API key. Builds with Private Cloud Compute
-/// design with it whenever it is available. Otherwise the chosen provider designs, then Apple's
-/// on-device model, then local defaults (`ModelTier`). In those builds, a provider's
-/// **Use this model instead of Private Cloud Compute** puts the provider first
-/// (`SpineDesigner.overridesPrivateCloudCompute`); it saves at once, per device.
+/// Chooses the model that designs spines: **Private Cloud Compute (default)** (or **Apple
+/// on-device (default)** in `NO_PCC` builds), **Bookworms** (Mac only), a preset cloud provider,
+/// or any OpenAI-compatible endpoint with the reader's own API key. Any non-Apple choice designs
+/// first whenever it is ready; while it isn't ready (for example, before a download finishes,
+/// without an API key, or after a rejection), Bookworms falls back to Private Cloud Compute,
+/// Apple's on-device model, then local defaults (`ModelTier`).
 ///
 /// A preset provider's **Model name** picker lists `DesignModels`, with a star on the
 /// recommended model, and **Custom…**, which shows a field for any model ID; a saved ID that the
@@ -50,7 +50,6 @@ struct SpineDesignerSettings: View {
     /// Why the key can't use the chosen model, from the provider's answer.
     @State private var availabilityNote: String?
     @State private var availabilityCheck: Task<Void, Never>?
-    @State private var overridesPCC = SpineDesigner.overridesPrivateCloudCompute
     /// The entry that waits for the reader to allow its provider.
     @State private var pending: PendingConsent?
     @State private var asksConsent = false
@@ -85,9 +84,38 @@ struct SpineDesignerSettings: View {
 
     var body: some View {
         Section {
-            Picker("Model", selection: $designer.provider) {
+            Picker(selection: $designer.provider) {
                 ForEach(SpineDesigner.Provider.pickerCases) { Text($0.name).tag($0) }
+            } label: {
+                Text("Model")
+                #if os(macOS)
+                    if designer.provider == .bookworms,
+                        let statusText = BookwormsModelStore.shared.settingsStatusText
+                    {
+                        Text(statusText)
+                    }
+                #endif
             }
+            #if os(macOS)
+                if designer.provider == .bookworms {
+                    switch BookwormsModelStore.shared.state {
+                    case .ready:
+                        EmptyView()
+                    case .downloading:
+                        Button("Cancel download") {
+                            BookwormsModelStore.shared.cancelDownload()
+                        }
+                    case .failed:
+                        Button("Try again") {
+                            BookwormsModelStore.shared.ensureAvailable()
+                        }
+                    case .notDownloaded:
+                        Button("Download model") {
+                            BookwormsModelStore.shared.ensureAvailable()
+                        }
+                    }
+                }
+            #endif
             if designer.provider == .custom {
                 TextField("Model name", text: $designer.model, prompt: Text("Model name"))
                     .plainEntry()
@@ -204,6 +232,13 @@ struct SpineDesignerSettings: View {
             newKey = ""
             keyError = nil
             commit()
+            #if os(macOS)
+                if provider == .bookworms {
+                    BookwormsModelStore.shared.ensureAvailable()
+                } else if old == .bookworms {
+                    BookwormsModelStore.shared.cancelDownload()
+                }
+            #endif
             // A choice of provider, not typing, reads the Keychain.
             Task { await showKey(of: provider) }
         }
@@ -214,6 +249,11 @@ struct SpineDesignerSettings: View {
         .onAppear {
             showModel()
             checkModel()
+            #if os(macOS)
+                if designer.provider == .bookworms {
+                    BookwormsModelStore.shared.refreshStatus()
+                }
+            #endif
             let provider = designer.provider
             Task { await showKey(of: provider) }
         }
@@ -227,25 +267,6 @@ struct SpineDesignerSettings: View {
             commit(closing: true)
             availabilityCheck?.cancel()
         }
-        #if !NO_PCC
-            if !designer.provider.isBuiltIn {
-                Section {
-                    Toggle("Use this model instead of Private Cloud Compute", isOn: $overridesPCC)
-                        .onChange(of: overridesPCC) { _, overrides in
-                            SpineDesigner.overridesPrivateCloudCompute = overrides
-                            Task { await generation.refreshModelStatus() }
-                        }
-                } footer: {
-                    // On, the reader's redesign ranks with Private Cloud Compute
-                    // (`ModelTier.redesignRank(prefersBackup:)`). Off, a run waits for Private
-                    // Cloud Compute's reset rather than spend the reader's key
-                    // (`BookAnalyzer.bestStatus`).
-                    Text(
-                        "When it's on, this model can also redesign Private Cloud Compute's spines."
-                    )
-                }
-            }
-        #endif
     }
 
     /// The **Model name** picker's choice: a listed model's ID, or `nil` for **Custom…**, which
@@ -279,7 +300,7 @@ struct SpineDesignerSettings: View {
     private static func providerNote(_ provider: SpineDesigner.Provider) -> String {
         switch provider {
         case .apple: appleNote
-        case .bookworms: "Bookworms designs spines locally on this Mac."
+        case .bookworms: "Runs locally on this Mac (1.7 GB of disk space required)."
         case .custom:
             "Your endpoint receives each book's cover, title, and author. Your key, if it needs one, stays on this \(ThisDevice.name)."
         case .anthropic, .openAI, .google:

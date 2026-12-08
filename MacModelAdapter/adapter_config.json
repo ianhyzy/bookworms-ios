@@ -1,0 +1,23 @@
+{
+  "fine_tune_type": "lora",
+  "num_layers": 24,
+  "lora_parameters": {
+    "rank": 16,
+    "scale": 1.0,
+    "dropout": 0.0,
+    "keys": [
+      "linear_attn.in_proj_a",
+      "linear_attn.in_proj_b",
+      "linear_attn.in_proj_qkv",
+      "linear_attn.in_proj_z",
+      "linear_attn.out_proj",
+      "mlp.down_proj",
+      "mlp.gate_proj",
+      "mlp.up_proj",
+      "self_attn.k_proj",
+      "self_attn.o_proj",
+      "self_attn.q_proj",
+      "self_attn.v_proj"
+    ]
+  }
+}

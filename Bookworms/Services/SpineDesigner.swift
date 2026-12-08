@@ -4,23 +4,30 @@ import FoundationModels
 import ImageIO
 import UniformTypeIdentifiers
 
-/// The reader's backup model, which designs spines when Private Cloud Compute isn't available, or
-/// before it when the reader prefers it (`overridesPrivateCloudCompute`): a third-party provider
-/// chosen in Settings on the Mac or from the Spines tab on the iPhone. The `.apple` choice means
-/// no backup, so Apple's on-device model, or without it local defaults, designs when Private
-/// Cloud Compute isn't available (`ModelTier`).
+/// The model the reader chose in Settings on the Mac or from the Spines tab on the iPhone.
+/// `.apple` is the default: Private Cloud Compute when it is available, then Apple's on-device
+/// model, then local defaults (`ModelTier`). Any other choice — **Bookworms** (Mac only), a
+/// preset cloud provider, or an OpenAI-compatible endpoint — designs first whenever it is ready
+/// and falls back to Private Cloud Compute, Apple's on-device model, and local defaults while it
+/// isn't (`BookAnalyzer.bestStatus(pcc:backup:onDevice:)`).
 ///
-/// The choice, model name, each provider's thinking level, whether the choice overrides Private
-/// Cloud Compute, and which providers the reader allowed live in `UserDefaults`; each provider's
-/// API key lives in this device's Keychain (`KeychainSecret`), never synced.
-/// Third-party providers answer through `ProviderModel`, so `BookAnalyzer` asks every provider
-/// the same questions with the same schemas.
+/// The choice, model name, each provider's thinking level, and which providers the reader allowed
+/// live in `UserDefaults`; each provider's API key lives in this device's Keychain
+/// (`KeychainSecret`), never synced. Third-party providers answer through `ProviderModel`, so
+/// `BookAnalyzer` asks every provider the same questions with the same schemas.
 struct SpineDesigner: Hashable, Sendable {
     enum Provider: String, CaseIterable, Identifiable, Decodable, Sendable {
         case apple, bookworms, anthropic, openAI, google, custom
 
-        /// Providers offered in the settings **Model** picker.
-        static var pickerCases: [Provider] { allCases.filter { $0 != .bookworms } }
+        /// Providers offered in the settings **Model** picker. The local fine-tuned Bookworms
+        /// model runs on Apple silicon Macs only and stays hidden on iPhone.
+        static var pickerCases: [Provider] {
+            #if os(macOS)
+                allCases
+            #else
+                allCases.filter { $0 != .bookworms }
+            #endif
+        }
 
         var id: Self { self }
 
@@ -32,16 +39,13 @@ struct SpineDesigner: Hashable, Sendable {
         var needsAPIKey: Bool { !isBuiltIn && self != .custom }
 
         /// The choice's name as the **Model** picker lists it. Only third-party providers'
-        /// names go into messages, because the Apple choice's name marks it as the default. In
-        /// builds with Private Cloud Compute, the Apple choice designs with Private Cloud Compute
-        /// when it is available and with the on-device model otherwise, so its name names
-        /// neither.
+        /// names go into messages, because the Apple choice's name marks it as the default.
         var name: String {
             switch self {
             #if NO_PCC
                 case .apple: "Apple on-device (default)"
             #else
-                case .apple: "Apple (default)"
+                case .apple: "Private Cloud Compute (default)"
             #endif
             case .bookworms: "Bookworms"
             case .anthropic: "Anthropic"
@@ -52,9 +56,13 @@ struct SpineDesigner: Hashable, Sendable {
         }
 
         /// The model a new choice of this provider starts with: the recommended model of
-        /// `DesignModels`, each provider's fast, low-cost tier. The reader can pick or type
-        /// another. Empty for built-in providers and the custom endpoint.
-        var defaultModel: String { DesignModels.bundled.recommended(for: self)?.id ?? "" }
+        /// `DesignModels`, each provider's fast, low-cost tier, or `"qwen3.5-2b"` for Bookworms'
+        /// local Mac model. The reader can pick or type another for third-party providers. Empty
+        /// for Apple and the custom endpoint.
+        var defaultModel: String {
+            if self == .bookworms { return "qwen3.5-2b" }
+            return DesignModels.bundled.recommended(for: self)?.id ?? ""
+        }
 
         /// The endpoint for the provider's API. A custom provider names its own.
         var defaultBaseURL: String {
@@ -116,7 +124,6 @@ struct SpineDesigner: Hashable, Sendable {
     var thinking = ""
 
     private static let providerKey = "SpineDesignerProvider"
-    private static let overridesPCCKey = "SpineDesignerOverridesPCC"
     private static let modelKey = "SpineDesignerModel"
     private static let baseURLKey = "SpineDesignerBaseURL"
     private static let rejectionKey = "SpineDesignerRejection"
@@ -141,31 +148,17 @@ struct SpineDesigner: Hashable, Sendable {
     /// The saved choice, or no backup model.
     static var current: SpineDesigner {
         let provider = defaults.string(forKey: providerKey).flatMap(Provider.init) ?? .apple
-        let model = defaults.string(forKey: modelKey) ?? provider.defaultModel
+        let savedModel = defaults.string(forKey: modelKey)
+        let model =
+            provider == .bookworms
+            ? provider.defaultModel
+            : (savedModel ?? provider.defaultModel)
         return SpineDesigner(
             provider: provider, model: model,
             baseURL: defaults.string(forKey: baseURLKey) ?? provider.defaultBaseURL,
             thinking: thinking(
                 saved: defaults.string(forKey: thinkingKey(provider)), provider: provider,
                 model: model))
-    }
-
-    /// Whether the chosen provider designs instead of Private Cloud Compute, which then designs
-    /// only while the provider can't
-    /// (`BookAnalyzer.bestStatus(pcc:backup:onDevice:prefersBackup:)`). Off by default. It never
-    /// lets a run replace Private Cloud Compute's designs (`ModelTier.isReplaced(by:)`), but the
-    /// reader's redesign of a book with the provider does
-    /// (`ModelTier.redesignRank(prefersBackup:)`). Builds without Private Cloud Compute
-    /// (`NO_PCC`) read it as off.
-    static var overridesPrivateCloudCompute: Bool {
-        get {
-            #if NO_PCC
-                false
-            #else
-                defaults.bool(forKey: overridesPCCKey)
-            #endif
-        }
-        set { defaults.set(newValue, forKey: overridesPCCKey) }
     }
 
     /// Whether the reader allowed `provider` to receive each book's cover, title, and author on
@@ -225,7 +218,12 @@ struct SpineDesigner: Hashable, Sendable {
     ) {
         switch provider {
         case .apple: return ("Choose a provider.", false)
-        case .bookworms: return ("Model not downloaded.", false)
+        case .bookworms:
+            #if os(macOS)
+                return (BookwormsModelStore.readinessProblem(), false)
+            #else
+                return ("Model not downloaded.", false)
+            #endif
         case .custom where !hasWebAddress: return (Self.missingBaseURLMessage, false)
         default: break
         }
@@ -317,7 +315,7 @@ struct SpineDesigner: Hashable, Sendable {
     /// which the settings ID can't tell apart. The keys are compared in memory, and nothing about
     /// them is saved. Returns whether it remembered the rejection.
     @discardableResult func rememberRejection(_ message: String, sentKey: String?) -> Bool {
-        guard provider.key.read() == sentKey else { return false }
+        guard provider.isBuiltIn || provider.key.read() == sentKey else { return false }
         Self.defaults.set(["settings": settingsID, "message": message], forKey: Self.rejectionKey)
         return true
     }
@@ -335,7 +333,7 @@ struct SpineDesigner: Hashable, Sendable {
     /// level, and whether this device holds a key, never the key itself, which stays in the
     /// Keychain.
     private var settingsID: String {
-        let hasKey = !(provider.key.read()?.isEmpty ?? true)
+        let hasKey = !provider.isBuiltIn && !(provider.key.read()?.isEmpty ?? true)
         return [provider.rawValue, model, baseURL, thinking, hasKey ? "key" : "no key"]
             .joined(separator: "\n")
     }

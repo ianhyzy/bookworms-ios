@@ -120,7 +120,8 @@ def build(run):
     run.command(["xcodegen", "generate", "--spec", "project.yml", "--quiet"])
     # Restricted development shells block Xcode's first-party Swift macro plugin sandbox.
     common = ["xcodebuild", "-quiet", "-project", "Bookworms.xcodeproj", "-scheme", "Bookworms",
-              "-configuration", "Release", "CODE_SIGNING_ALLOWED=NO", "OTHER_SWIFT_FLAGS=-disable-sandbox"]
+              "-configuration", "Release", "CODE_SIGNING_ALLOWED=NO",
+              "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox"]
     builds = run.folder.parent
     run.check("build iPhone", run.command([
         *common, "-destination", "generic/platform=iOS Simulator",
@@ -128,7 +129,7 @@ def build(run):
     run.check("build Mac", run.command([
         *common, "-destination", "platform=macOS,arch=arm64",
         "-derivedDataPath", str(builds / "DerivedData-mac"),
-        "PRODUCT_BUNDLE_IDENTIFIER=gay.ian.Bookworms.Mac", "build"]) == 0, "Apple silicon, Release")
+        "APP_BUNDLE_ID=gay.ian.Bookworms.Mac", "build"]) == 0, "Apple silicon, Release")
 
 
 def create_iphone(name):
@@ -201,7 +202,7 @@ def test(run, scope):
             "xcodebuild", "-project", "Bookworms.xcodeproj", "-scheme", "Bookworms",
             "-destination", f"platform=iOS Simulator,id={simulator}",
             "-derivedDataPath", str(run.folder.parent / "DerivedData-test"),
-            "OTHER_SWIFT_FLAGS=-disable-sandbox", "test",
+            "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox", "test",
             *(f"-only-testing:BookwormsTests/{test_class}" for test_class in scope or [])])
     finally:
         run.command(["xcrun", "simctl", "shutdown", simulator])
@@ -265,7 +266,7 @@ def main():
                 "xcodebuild", "-quiet", "-project", "Bookworms.xcodeproj", "-scheme", "Bookworms",
                 "-destination", "generic/platform=iOS Simulator",
                 "-derivedDataPath", str(run.folder.parent / "DerivedData-test"),
-                "CODE_SIGNING_ALLOWED=NO", "OTHER_SWIFT_FLAGS=-disable-sandbox", "build-for-testing"]) == 0,
+                "CODE_SIGNING_ALLOWED=NO", "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox", "build-for-testing"]) == 0,
                 "no test class names the changed code; the tests compile")
         else:
             test(run, scope)

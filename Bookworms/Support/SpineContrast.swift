@@ -22,7 +22,7 @@ enum SpineContrast {
     }
 
     // OKLab (Björn Ottosson), sRGB in and out with gamut clamping.
-    struct Lab: Sendable {
+    struct Lab: Equatable, Sendable {
         var l: Double
         var a: Double
         var b: Double
@@ -30,10 +30,14 @@ enum SpineContrast {
         var chroma: Double { hypot(a, b) }
 
         func distance(to other: Lab) -> Double {
+            squaredDistance(to: other).squareRoot()
+        }
+
+        func squaredDistance(to other: Lab) -> Double {
             let dl = l - other.l
             let da = a - other.a
             let db = b - other.b
-            return sqrt(dl * dl + da * da + db * db)
+            return dl * dl + da * da + db * db
         }
     }
 
