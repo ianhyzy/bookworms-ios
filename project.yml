@@ -21,9 +21,13 @@ settings:
     CODE_SIGN_STYLE: Automatic
     GENERATE_INFOPLIST_FILE: YES
     MARKETING_VERSION: '1.1.1'
-    CURRENT_PROJECT_VERSION: '22'
+    CURRENT_PROJECT_VERSION: '23'
     SWIFT_STRICT_CONCURRENCY: complete
     APP_BUNDLE_ID: gay.ian.Bookworms.iOS
+    # Lets automatic signing register the Mac's app group, so that each provisioning profile
+    # authorizes it. A Mac process that claims an app group its profile doesn't authorize loses
+    # its validated entitlements, and the data protection keychain then refuses every request.
+    REGISTER_APP_GROUPS: YES
 targets:
   Bookworms:
     type: application

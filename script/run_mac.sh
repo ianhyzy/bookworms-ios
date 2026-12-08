@@ -78,9 +78,16 @@ if [[ -z "$PROFILE" ]]; then
     exit 1
 fi
 # Decoded into a variable, not piped: grep -q closing the pipe early would fail it under pipefail.
-if [[ $PCC == 1 ]] && [[ "$(security cms -D -i "$PROFILE" 2>/dev/null)" \
-    != *'<key>com.apple.developer.private-cloud-compute</key>'* ]]; then
-    echo "The provisioning profile for gay.ian.Bookworms.Mac lacks the Private Cloud Compute entitlement. In Certificates, Identifiers & Profiles (https://developer.apple.com/account/resources/identifiers/list), open the App ID gay.ian.Bookworms.Mac, turn on Private Cloud Compute, and save. Then let Xcode refresh the profile, which needs the team's account in Xcode > Settings > Accounts: xcodebuild -project Bookworms.xcodeproj -scheme Bookworms -destination 'platform=macOS,arch=arm64' -allowProvisioningUpdates APP_BUNDLE_ID=gay.ian.Bookworms.Mac build. To build without Private Cloud Compute, run script/run_mac.sh --no-pcc." >&2
+PROFILE_PLIST="$(security cms -D -i "$PROFILE" 2>/dev/null)"
+REFRESH="let Xcode refresh the profile, which needs the team's account in Xcode > Settings > Accounts: xcodebuild -project Bookworms.xcodeproj -scheme Bookworms -destination 'platform=macOS,arch=arm64' -allowProvisioningUpdates APP_BUNDLE_ID=gay.ian.Bookworms.Mac build"
+if [[ $PCC == 1 ]] && [[ "$PROFILE_PLIST" != *'<key>com.apple.developer.private-cloud-compute</key>'* ]]; then
+    echo "The provisioning profile for gay.ian.Bookworms.Mac lacks the Private Cloud Compute entitlement. In Certificates, Identifiers & Profiles (https://developer.apple.com/account/resources/identifiers/list), open the App ID gay.ian.Bookworms.Mac, turn on Private Cloud Compute, and save. Then $REFRESH. To build without Private Cloud Compute, run script/run_mac.sh --no-pcc." >&2
+    exit 1
+fi
+# macOS clears the validated entitlements of a process that claims an app group its profile
+# doesn't authorize, and the data protection keychain then refuses the saved login.
+if [[ "$PROFILE_PLIST" != *'<string>group.gay.ian.Bookworms.mac</string>'* ]]; then
+    echo "The provisioning profile for gay.ian.Bookworms.Mac doesn't authorize the app group group.gay.ian.Bookworms.mac. To register the group and add it, $REFRESH." >&2
     exit 1
 fi
 

@@ -184,6 +184,13 @@ check() {
     else
         echo "BookwormsDownloader.appex: MISSING"
     fi
+    # Each profile must authorize the app group its bundle claims. macOS otherwise clears the
+    # process's validated entitlements, and the data protection keychain refuses every request.
+    local bundle
+    for bundle in "$app" "$appex"; do
+        echo "app groups that ${bundle##*/}'s profile authorizes: $(security cms -D -i "$bundle/Contents/embedded.provisionprofile" 2>/dev/null \
+            | plutil -extract 'Entitlements.com\.apple\.security\.application-groups' json -o - - 2>/dev/null || echo NONE)"
+    done
     [[ -f export-macOS/Bookworms.pkg ]] && pkgutil --check-signature export-macOS/Bookworms.pkg | sed -n 1,6p
     rm -rf ipa pkg
 }
