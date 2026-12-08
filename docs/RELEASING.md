@@ -59,13 +59,13 @@ This checklist covers what a TestFlight or App Store build of the iPhone and Mac
    script/release.sh upload .local/releases/1.0.0-10 macOS
    ```
 
-   **Mac local spine model asset pack (only when the base model changes):** The immutable `qwen35_2b_vis_bf16` base model (`1,668 MiB`, asset pack ID `gay.ian.Bookworms.mac-spine-model-qwen35-2b-v1`, `onDemand` policy) is uploaded separately to App Store Connect once per base-model version (while the `64 MiB` LoRA adapter ships inside the Mac app bundle in lockstep with the prompt):
+   **Mac local spine model asset pack (only when the base model changes):** The immutable `qwen35_2b_vis_bf16` base model (`1,668 MiB`, asset pack ID `mac-spine-model-qwen35-2b-v1`, `onDemand` policy) is uploaded separately to App Store Connect once per base-model version (while the `64 MiB` LoRA adapter ships inside the Mac app bundle in lockstep with the prompt):
 
    ```sh
    script/package-mac-model.sh
    . ~/.appstoreconnect/bookworms.env
    script/release.sh asset-pack \
-     .local/asset-packs/gay.ian.Bookworms.mac-spine-model-qwen35-2b-v1.aar <apple-id>
+     .local/asset-packs/mac-spine-model-qwen35-2b-v1.aar <apple-id>
    ```
 
    `archive` archives the **Bookworms** scheme in Release for the platform (`Bookworms-<platform>.xcarchive`) and exports it for App Store Connect to `export-<platform>/`, a `.ipa` for iOS and a `.pkg` for macOS. Its export options (`ExportOptions-export.plist`) have the destination `export`, so it never uploads; they sign for the Production iCloud environment and keep the build number in `project.yml`. Each `xcodebuild` call writes its log to the folder (`archive-<platform>.log`, `export-<platform>.log`, `upload-<platform>.log`), and the script prints the exit status and the log's result and error lines. `check` is the entitlement check in step 2 of **Before the first TestFlight build**. `upload` exports the same archive with the same options but the destination `upload` (`ExportOptions-upload.plist`), which sends it to App Store Connect; a successful upload prints "Upload succeeded" and "EXPORT SUCCEEDED". Each platform gets its own TestFlight build. Delete the folder's `dd-archive-<platform>/` derived data after the uploads, because it is large.

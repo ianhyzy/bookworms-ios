@@ -1,29 +1,21 @@
 {
-  "checked": "2026-10-21",
+  "checked": "2026-12-07",
   "models": [
     {
       "provider": "google",
-      "id": "gemini-3.8-flash",
-      "label": "Gemini 3.8 Flash — fast, low cost",
+      "id": "gemini-4-hydrogen",
+      "label": "Gemini 4 Hydrogen — fast, low cost",
       "tier": "low-cost",
       "recommended": true,
-      "thinking": ["low", "medium", "high"],
+      "thinking": ["low", "medium", "high", "xhigh"],
       "thinkingDefault": "low"
     },
     {
       "provider": "google",
-      "id": "gemini-3.5-flash-lite",
-      "label": "Gemini 3.5 Flash-Lite — fastest, lowest cost",
-      "tier": "low-cost",
-      "thinking": ["minimal", "low", "medium", "high"],
-      "thinkingDefault": "minimal"
-    },
-    {
-      "provider": "google",
-      "id": "gemini-4-argon",
-      "label": "Gemini 4 Argon — strongest, several times the cost",
+      "id": "gemini-4-neon",
+      "label": "Gemini 4 Neon — stronger, about 2× the cost",
       "tier": "stronger",
-      "thinking": ["low", "medium", "high"],
+      "thinking": ["low", "medium", "high", "xhigh"],
       "thinkingDefault": "low"
     },
     {

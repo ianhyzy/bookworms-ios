@@ -7,11 +7,11 @@
 #
 # Defaults:
 #   --source  ../spine-model/outputs/stage1/mac_package/qwen35_2b_vis_bf16
-#   --out     .local/asset-packs/gay.ian.Bookworms.mac-spine-model-qwen35-2b-v1.aar
+#   --out     .local/asset-packs/mac-spine-model-qwen35-2b-v1.aar
 #
 # Local testing with xcrun ba-serve (development-signed Mac build):
 #   1. Serve the packaged archive locally:
-#        xcrun ba-serve serve .local/asset-packs/gay.ian.Bookworms.mac-spine-model-qwen35-2b-v1.aar \
+#        xcrun ba-serve serve .local/asset-packs/mac-spine-model-qwen35-2b-v1.aar \
 #            --asset-pack-versions 1 --host localhost --port 64400
 #   2. Point Background Assets on this Mac at the local server:
 #        xcrun ba-serve url-override https://localhost:64400
@@ -20,7 +20,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-ASSET_PACK_ID="gay.ian.Bookworms.mac-spine-model-qwen35-2b-v1"
+ASSET_PACK_ID="mac-spine-model-qwen35-2b-v1"
 VARIANT_DIR="qwen35_2b_vis_bf16"
 SOURCE_DIR="$ROOT_DIR/../spine-model/outputs/stage1/mac_package/$VARIANT_DIR"
 OUT_PATH="$ROOT_DIR/.local/asset-packs/$ASSET_PACK_ID.aar"
