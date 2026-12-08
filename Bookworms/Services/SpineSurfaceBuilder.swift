@@ -121,18 +121,15 @@ enum SpineSurfaceBuilder {
         let darkCrossover: Double
         let darkRefScale: Double
         let lightMaxAlpha: Double
-        let lightMinAlpha: Double
-        let lightTargetLum: Double
-        let lightAlphaScale: Double
 
         static let extended = InkScrimProfile(
             darkCrossover: 0.46, darkRefScale: 0.85,
-            lightMaxAlpha: 0.55, lightMinAlpha: 0.15, lightTargetLum: 0.36, lightAlphaScale: 1.4)
+            lightMaxAlpha: 0.55)
 
         // 0.27 luminance crossover gives warm-gray caps crisp dark charcoal ink.
         static let banded = InkScrimProfile(
             darkCrossover: 0.27, darkRefScale: 0.90,
-            lightMaxAlpha: 0.50, lightMinAlpha: 0.14, lightTargetLum: 0.34, lightAlphaScale: 1.25)
+            lightMaxAlpha: 0.50)
     }
 
     private struct PixelBuffer: Sendable {
@@ -263,7 +260,7 @@ enum SpineSurfaceBuilder {
         canvas = gaussianBlur(
             canvas, width: canvasWidth, height: canvasHeight, sigmaX: 9.0, sigmaY: 10.0)
         for index in canvas.indices {
-            canvas[index] = softMute(canvas[index], maxChroma: 0.15)
+            canvas[index] = clothMute(canvas[index])
         }
 
         let (ink, _) = applyInkAndScrim(
@@ -338,7 +335,7 @@ enum SpineSurfaceBuilder {
             seg = gaussianBlur(
                 seg, width: segWidth, height: canvasHeight, sigmaX: sigX, sigmaY: 9.0)
             for index in seg.indices {
-                seg[index] = softMute(seg[index], maxChroma: 0.15)
+                seg[index] = clothMute(seg[index])
             }
 
             let hasText = (bi == titleBandIdx || bi == authorBandIdx)
@@ -419,13 +416,15 @@ enum SpineSurfaceBuilder {
                     preferredInk, useDarkInk: true, backgroundLuminance: refLum
                 )
                 .ink
-            if hasText && ColorValue.contrastRatio(p10, ink.relativeLuminance) < 6.0 {
-                let alpha = min(
-                    profile.lightMaxAlpha,
-                    max(
-                        profile.lightMinAlpha,
-                        (profile.lightTargetLum - p10) * profile.lightAlphaScale))
-                let target = RGB(r: 245, g: 242, b: 236)
+            // The lightest wash that lets the ink read on the darkest cells.
+            let target = RGB(r: 245, g: 242, b: 236)
+            let darkest = RGB(grayColor(forLuminance: p10))
+            let alpha =
+                stride(from: 0.0, through: profile.lightMaxAlpha, by: 0.02)
+                .first {
+                    reads(ink, on: blend(darkest, toward: target, alpha: $0).colorValue)
+                } ?? profile.lightMaxAlpha
+            if hasText, alpha > 0 {
                 for index in pixels.indices {
                     pixels[index] = blend(pixels[index], toward: target, alpha: alpha)
                 }
@@ -438,15 +437,24 @@ enum SpineSurfaceBuilder {
                     preferredInk, useDarkInk: false, backgroundLuminance: p92
                 )
                 .ink
-            let inkLum = ink.relativeLuminance
-            if hasText && ColorValue.contrastRatio(p92, inkLum) < 6.2 {
-                let targetBg = max(0.015, (inkLum + 0.05) / 6.3 - 0.05)
-                let needed = min(
-                    0.68, max(0.22, 1.0 - pow(targetBg / max(p92, targetBg + 0.01), 0.55)))
+            // The lightest scrim that lets the ink read on the brightest cells. Scaling sRGB
+            // channels by `keep` scales luminance by about `keep`^2.2.
+            let needed =
+                stride(from: 0.0, through: 0.68, by: 0.02)
+                .first {
+                    reads(ink, on: grayColor(forLuminance: p92 * pow(1 - $0, 2.2)))
+                } ?? 0.68
+            if hasText, needed > 0 {
                 applyDarkScrim(&pixels, width: width, height: height, needed: needed)
             }
             return (ink, false)
         }
+    }
+
+    /// Whether `ink` reads on `cloth` by the shared rule (`SpineContrast.passes`), with a margin
+    /// over 3.5:1 for the rounding that averaging cells adds.
+    private static func reads(_ ink: ColorValue, on cloth: ColorValue) -> Bool {
+        SpineContrast.passes(ink, on: cloth, minimumWCAG: 3.6)
     }
 
     private static func applyDarkScrim(
@@ -603,8 +611,8 @@ enum SpineSurfaceBuilder {
     }
 
     /// Guarantees every cell in both `ios` (`CloudContract.swift`) and `tvos`
-    /// (`SpineCloudStore.swift`) title and tail zones meets >= 3.6:1 WCAG contrast against its
-    /// respective ink, gently blending any lagging cell toward the light/dark scrim target.
+    /// (`SpineCloudStore.swift`) title and tail zones reads against its
+    /// respective ink (`reads(_:on:)`), gently blending any lagging cell toward the light/dark scrim target.
     private static func enforceGridContrast(
         _ cells: inout [ColorValue], columns: Int, rows: Int,
         seams: [Double]?, titleLead: Double?,
@@ -626,14 +634,14 @@ enum SpineSurfaceBuilder {
     }
 
     private static func nudgedCell(_ cell: ColorValue, against ink: ColorValue) -> ColorValue {
-        guard cell.contrast(with: ink) < 3.55 else { return cell }
+        guard !reads(ink, on: cell) else { return cell }
         let darkInk = ink.relativeLuminance < 0.25
         let target = darkInk ? RGB(r: 245, g: 242, b: 236) : RGB(r: 10, g: 10, b: 10)
         let base = RGB(cell)
         for step in 1...20 {
             let alpha = Double(step) / 20.0
             let candidate = blend(base, toward: target, alpha: alpha).colorValue
-            if candidate.contrast(with: ink) >= 3.6 {
+            if reads(ink, on: candidate) {
                 return candidate
             }
         }
@@ -1167,6 +1175,10 @@ enum SpineSurfaceBuilder {
         lab.a *= scale
         lab.b *= scale
         return RGB(lab: lab)
+    }
+
+    private static func clothMute(_ rgb: RGB) -> RGB {
+        SpineContrast.clothMuted(rgb.lab).map(RGB.init(lab:)) ?? rgb
     }
 
     private static func blend(_ a: RGB, toward b: RGB, alpha: Double) -> RGB {

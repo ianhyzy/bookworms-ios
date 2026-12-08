@@ -85,6 +85,27 @@ enum SpineContrast {
         return ColorValue(red: Int(r.rounded()), green: Int(g.rounded()), blue: Int(b.rounded()))
     }
 
+    /// Whether `ink` reads on `cloth`: the one contrast rule for spine lettering, on flat cloth
+    /// and on a cover-matched surface alike.
+    static func passes(
+        _ ink: ColorValue, on cloth: ColorValue,
+        minimumLc: Double = 60, minimumWCAG: Double = 3.5
+    ) -> Bool {
+        abs(apca(text: ink, background: cloth)) >= minimumLc
+            && ink.contrast(with: cloth) >= minimumWCAG
+    }
+
+    /// `lab` at no more chroma than dyed cloth shows, or `nil` when it is already within it: true
+    /// cover reds, blues, and yellows stay vivid, and only neon extremes are tamed. The ceiling is
+    /// 0.195 through mid-lightness and tapers above 0.78 lightness. Flat cloth and cover-matched
+    /// surfaces share it, so neither is duller than the other.
+    static func clothMuted(_ lab: Lab) -> Lab? {
+        let limit = 0.195 - max(0, lab.l - 0.78) * 0.30
+        guard lab.chroma > limit else { return nil }
+        let scale = limit / lab.chroma
+        return Lab(l: lab.l, a: lab.a * scale, b: lab.b * scale)
+    }
+
     /// Returns a pair whose absolute APCA contrast reaches `minimumLc` (default 60) and whose WCAG
     /// contrast reaches `minimumWCAG` (default 3.5:1), matching the shared contract floor while
     /// keeping saturated cover cloths vivid.
@@ -100,8 +121,7 @@ enum SpineContrast {
         minimumLc: Double = 60, minimumWCAG: Double = 3.5
     ) -> (foreground: ColorValue, background: ColorValue) {
         func passes(_ ink: ColorValue, _ cloth: ColorValue) -> Bool {
-            abs(apca(text: ink, background: cloth)) >= minimumLc
-                && ink.contrast(with: cloth) >= minimumWCAG
+            Self.passes(ink, on: cloth, minimumLc: minimumLc, minimumWCAG: minimumWCAG)
         }
         guard !passes(foreground, background) else { return (foreground, background) }
         let bgLab = lab(background)
