@@ -605,9 +605,9 @@ struct BookPose: Equatable {
 /// A drag that turns the 3D book, from its first update.
 ///
 /// A drag's translation counts from where the finger touched down, and the finger has moved by
-/// the first update: at least the drag's minimum distance, and most of a quick swipe, because
-/// the details' scroll view holds a touch back while it checks for a scroll. The turn counts
-/// from the first update instead, so the book starts from the pose on screen without a jump.
+/// the first update: at least the drag's minimum distance, and much further in a quick swipe,
+/// whose first updates arrive together. The turn counts from the first update instead, so the
+/// book starts from the pose on screen without a jump.
 struct BookTurn: Equatable {
     /// The pose on screen at the drag's first update.
     let pose: BookPose
