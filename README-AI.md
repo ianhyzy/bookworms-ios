@@ -945,8 +945,8 @@ Run `python3 script/premerge.py` on a pull request's head commit before it merge
 | `tree` | The working tree has no uncommitted or untracked files, at the start and at the end, so the pass names one commit. The script runs `xcodegen generate`, so a `project.yml` change without its regenerated project fails here. |
 | `lint` | `xcrun swift-format lint --strict` on the Swift files changed against the base, with the repository's `.swift-format`. |
 | `build iPhone` | A Release build for the iPhone simulator, which compiles the code that Debug-only launch arguments leave out. |
-| `build Mac` | A Release build for Apple silicon Macs, with the settings of `script/run_mac.sh`, unsigned. |
-| `test` | The unit test classes the change touches (see below) on one slim iPhone simulator, the newest iPhone Pro on the newest installed iOS runtime, which the script creates, slims with `simslim on`, and deletes. The step fails without starting a simulator when ten are booted (four without simslim) or less than 15 percent of memory is free, and when simslim can't slim the new simulator. |
+| `build Mac` | A Release build for Apple silicon Macs, with the settings of `script/run_mac.sh`, unsigned. It runs while the `test` step does, and its output goes to `build-mac.log` beside the run's log. |
+| `test` | The unit test classes the change touches (see below), in an optimized Debug build, on one slim iPhone simulator, the newest iPhone Pro on the newest installed iOS runtime, which the script creates, slims with `simslim on`, and deletes. The step fails without starting a simulator when ten are booted (four without simslim) or less than 15 percent of memory is free, and when simslim can't slim the new simulator. |
 | `links` | Every relative link in the changed Markdown files leads to a file. |
 
 A change that touches only Markdown files, `docs/`, the README's `screenshots/`, and `LICENSE` skips `lint`, both builds, and `test`. `--base BRANCH` compares with another branch than `origin/main`.
@@ -980,7 +980,7 @@ Each launch saves a picture after a fixed wait. An iPhone launch with motion als
 
 The last line the script prints names the bundle's `REVIEW.md`, which lists the images, the commits, the changed files, and eight fixed questions drawn from the workspace rules: regressions, physical realism, legible lettering, the camera facing the action, motion, clipped or overlapping content, the Mac layout, and eyebrow labels. Start one agent on it, which may be a Sonnet agent, and have it follow that file and end with `VERDICT: pass` or `VERDICT: fail`. After a pass, run `python3 script/visual-check.py --record pass`, which writes `premerge/<commit>.visual.json` beside the pre-merge pass. After a fail, fix the regression and capture the new commit. `--record` needs the bundle of the checked-out commit. A bundle that lacks a platform's pictures, because the Mac's lid was closed or the run used `--platforms`, records a pass only with `--allow-missing`; the marker lists what was missing, and the session tells the owner which launches nobody looked at.
 
-`--surfaces library,desk` captures the named views instead of the mapped ones, `--platforms iphone` or `--platforms mac` captures one platform, `--head COMMIT --base COMMIT` checks another change, such as a merged one, and `--keep-builds` keeps the builds in `.local/visual-check/build/` for another run.
+`--surfaces library,desk` captures the named views instead of the mapped ones, `--platforms iphone` or `--platforms mac` captures one platform, `--head COMMIT --base COMMIT` checks another change, such as a merged one, and `--keep-builds` keeps the head commit's builds in `.local/visual-check/build/` for another run. The base commit's builds always stay there for the checkout's next run.
 
 The check can't judge taste, or how the app performs and feels on a real iPhone or Mac. A view that the script doesn't capture still needs a look by hand.
 
