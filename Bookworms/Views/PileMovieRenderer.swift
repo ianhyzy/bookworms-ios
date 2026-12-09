@@ -23,16 +23,18 @@ struct PileMovie: Sendable {
 }
 
 extension PileSnapshotRenderer {
-    /// Films `books` falling into place under the heading `title`, as a six-second video at the
+    /// Films `books` flying into place under the heading `title`, as a six-second video at the
     /// pixel size of `aspect`, with the knocks of their landings.
     ///
     /// The books, the 150-book limit, the heading, the credit, the lamp-lit table, and the
     /// camera are those of `render(books:title:aspect:seed:username:model:)`, and the render
     /// takes its turn with images: one pile renders at a time, and the live pile steps out
-    /// meanwhile. Each book falls from behind the heading straight onto its place in the image's
-    /// spread, in the order the books go down, so the last frame is the image (see
-    /// `PileMovieTiming`). The books are kinematic: the video moves them along their falls, and
-    /// plays each landing's knock itself.
+    /// meanwhile. The books fly in from out of view into the image's spread, the last book read
+    /// last, past the camera, as the dominoes' books gather in their finale (see
+    /// `PileMovieTiming`). The spread puts the last book read down last, so it can differ from
+    /// the image's in where books lie. The books are kinematic along their ways, and the video
+    /// plays each landing's knock itself; from the last book's slam until they settle, physics
+    /// moves them.
     ///
     /// The scene steps on the main actor, `PileMovieTiming.stepsPerFrame` steps per frame.
     /// Each frame renders into a Metal texture (`FrameTarget`), and `FrameComposer` draws it,
@@ -207,8 +209,8 @@ extension PileSnapshotRenderer {
         try PileMovieWriter.writeStill(image, identifier: identifier, to: url)
     }
 
-    /// Drops the books into the image's spread in front of the camera, writes each frame and its
-    /// sound to `url`, and returns the writer, for the caller to finish the movie, and the last
+    /// Gathers the books into the image's spread in front of the camera (see `PileMovieTiming`),
+    /// writes each frame and its sound to `url`, and returns the writer, for the caller to finish the movie, and the last
     /// frame.
     private static func film(
         _ books: [CloudBook], title: String, count: Int, layout: PileSnapshotLayout,
@@ -231,73 +233,51 @@ extension PileSnapshotRenderer {
         renderer.activeCamera = scene.camera
         renderer.cameraSettings.antialiasing = .multisample4X
         renderer.cameraSettings.isToneMappingEnabled = true
+        let lastRead = DominoLayout.lastRead(of: DominoLayout.chain(books).map(\.book))
         let (spread, _) = await scene.prepareSpread(
-            books, in: layout.pileRect, of: layout.aspect.size, seed: seed, model: model)
+            books, in: layout.pileRect, of: layout.aspect.size, seed: seed, last: lastRead,
+            model: model)
         try Task.checkCancellation()
 
-        // Each book's fall: from straight above its place, high enough that the heading hides
-        // it, turned a little about the vertical and tipped about a level axis.
-        let headingY = 1 - 2 * Float(layout.pileTop / layout.aspect.size.height)
+        // Each book's way into its place, from where it waits out of view.
         let aspect = Float(width) / Float(height)
-        let falls = zip(spread.slots, spread.shapes)
-            .map { slot, shape in
-                let half = shape.size / 2
-                let corners = (0..<8)
-                    .map { corner in
-                        slot.transform.translation
-                            + slot.transform.rotation.act(
-                                SIMD3(
-                                    corner & 1 == 0 ? -half.x : half.x,
-                                    corner & 2 == 0 ? -half.y : half.y,
-                                    corner & 4 == 0 ? -half.z : half.z))
-                    }
-                func random(_ salt: UInt64) -> Float {
-                    Float(ShareStyle.unit(seed, slot.book.id, salt)) * 2 - 1
-                }
-                let axis = random(51) * .pi
-                let height =
-                    PileMovieTiming.startHeight(
-                        of: corners, camera: spread.camera, headingY: headingY, aspect: aspect)
-                    + 0.3
-                let (duration, speed) = PileMovieTiming.fall(height: height)
-                return (
-                    rest: slot.transform, height: height, duration: duration, speed: speed,
-                    turn: simd_quatf(angle: random(52) * 0.4, axis: [0, 1, 0])
-                        * simd_quatf(angle: random(53) * 0.25, axis: [cos(axis), 0, sin(axis)])
-                )
-            }
-        let landings = PileMovieTiming.landings(falls.map(\.duration))
-        func pose(_ index: Int, at time: Float) -> Transform {
-            let fall = falls[index]
-            return PileMovieTiming.pose(
-                rest: fall.rest, height: fall.height, duration: fall.duration, turn: fall.turn,
-                landing: landings[index], at: time)
-        }
+        let starts = PileMovieTiming.starts(for: spread, aspect: aspect, seed: seed)
+        let gather = await plan(
+            spread.slots.indices.map {
+                (from: starts[$0], to: spread.slots[$0].transform, size: spread.shapes[$0].size)
+            })
+        try Task.checkCancellation()
+        let flights = gather.flights
         let placed = scene.place(
-            spread.slots.indices.map { index in
-                var start = spread.slots[index]
-                start.transform = pose(index, at: 0)
-                return start
-            }, mode: .kinematic)
-        guard placed.count == falls.count else { throw PileSnapshotError.drawingFailed }
+            zip(spread.slots, flights)
+                .map { slot, flight in
+                    var start = slot
+                    start.transform = flight.pose(at: DominoFinale.hoverTime)
+                    return start
+                }, mode: .kinematic)
+        guard placed.count == spread.slots.count, flights.count == placed.count,
+            let last = spread.shapes.last
+        else { throw PileSnapshotError.drawingFailed }
+        var play = scene.play(
+            gather, of: placed, last: last, seenBy: spread.camera, in: layout.pileRect, of: size)
+        let view = spread.camera.transform
 
-        // Moves the falling books to where they are one step later, and plays the knocks of the
-        // books that land in that step. A book shows only once its fall begins, so books waiting
-        // behind the heading cast no shadows on the table.
+        // Moves the books to where they are one step later, with the knocks of the books that
+        // land in that step. A book shows only once it leaves for its place, so books waiting
+        // out of view cast no shadows on the table.
+        for book in placed { book.isEnabled = false }
         var steps = 0
-        var landed = 0
         func step() {
             steps += 1
-            let time = Float(Double(steps) * PileMovieTiming.stepDuration)
+            let time = PileMovieTiming.gatherTime(
+                at: Float(Double(steps) * PileMovieTiming.stepDuration))
             scene.feedback.advance(by: PileMovieTiming.stepDuration)
-            for index in landed..<placed.count {
-                placed[index].transform = pose(index, at: time)
-                placed[index].isEnabled = time >= landings[index] - falls[index].duration
+            for (order, flight) in flights.enumerated() where !placed[order].isEnabled {
+                placed[order].isEnabled =
+                    time >= (order == flights.count - 1 ? play.flybyStart : flight.start)
             }
-            while landed < placed.count, landings[landed] <= time {
-                scene.land(placed[landed], speed: falls[landed].speed)
-                landed += 1
-            }
+            scene.advance(
+                &play, to: time, by: Float(PileMovieTiming.stepDuration), seenFrom: view)
         }
 
         let writer = try PileMovieWriter(url: url, width: width, height: height)
@@ -323,6 +303,16 @@ extension PileSnapshotRenderer {
             scene.logSpread("video seed \(seed)", in: layout.pileRect, of: layout.aspect.size)
         #endif
         return (writer, poster, hits)
+    }
+
+    /// The ways of `books` into their places in a video's spread (`DominoFinale.Gather`), away
+    /// from the main actor, every book but the last landing within
+    /// `PileMovieTiming.gatherBudget`.
+    @concurrent
+    nonisolated private static func plan(
+        _ books: [(from: Transform, to: Transform, size: SIMD3<Float>)]
+    ) async -> DominoFinale.Gather {
+        DominoFinale.Gather(books, budget: PileMovieTiming.gatherBudget)
     }
 
     /// The heading and the credit of a pile image, without the pile, to draw over each frame.

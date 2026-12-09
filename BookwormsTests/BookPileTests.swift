@@ -663,6 +663,47 @@ final class BookPileTests: XCTestCase {
             .slots.map(\.transform))
     }
 
+    func testVideoBooksWaitOutOfViewApartFromOneAnother() {
+        for (aspect, count) in Self.spreadCases {
+            let layout = PileSnapshotLayout(aspect: aspect, count: count)
+            let size = layout.aspect.size
+            let spread = PileSpread(spreadBooks(count), in: layout.pileRect, of: size, seed: 5)
+            let ratio = Float(size.width / size.height)
+            let starts = PileMovieTiming.starts(for: spread, aspect: ratio, seed: 5)
+            let label = "\(aspect) \(count)"
+            XCTAssertEqual(starts.count, count, label)
+            XCTAssertEqual(starts, PileMovieTiming.starts(for: spread, aspect: ratio, seed: 5))
+            let eye = spread.camera.transform
+            for (index, start) in starts.enumerated() {
+                // Flat on the table, like its place.
+                XCTAssertEqual(
+                    start.translation.y, spread.shapes[index].size.z / 2, accuracy: 1e-4, label)
+                // Out of view on the table and wherever the book hovers above its place,
+                // scattered across the table.
+                for height: Float in [0, 3, 6, 9] {
+                    for turn in 0..<8 {
+                        let angle = Float(turn) * .pi / 4
+                        let point =
+                            start.translation
+                            + SIMD3(cos(angle), 0, sin(angle)) * DominoFinale.cloudScatter
+                            + [0, height, 0]
+                        // A point behind the camera is out of view too.
+                        guard eye.rotation.inverse.act(point - eye.translation).z < 0 else {
+                            continue
+                        }
+                        let seen = spread.camera.project(point, aspect: ratio)
+                        XCTAssertGreaterThan(max(abs(seen.x), abs(seen.y)), 1, label)
+                    }
+                }
+                // Farther from every other book than the largest book reaches.
+                for other in starts[..<index] {
+                    XCTAssertGreaterThan(
+                        simd_distance(start.translation, other.translation), 3.79, label)
+                }
+            }
+        }
+    }
+
     func testSpreadIsRepeatableAndShuffleVariesIt() {
         let layout = PileSnapshotLayout(aspect: .portrait, count: 30)
         let books = spreadBooks(30)

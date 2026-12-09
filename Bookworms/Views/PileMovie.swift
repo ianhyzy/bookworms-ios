@@ -8,125 +8,88 @@ import RealityKit
 import UniformTypeIdentifiers
 import os
 
-/// The timeline of a pile video: its frames, the physics steps behind each, and when and how
-/// each book falls into place.
+/// The timeline of a pile video: its frames, the physics steps behind each, and when and from
+/// where the books fly into place.
 ///
 /// Each 1/30-second frame advances the scene by two 1/60-second steps, then shows it. Frame `f`
 /// therefore shows the scene at `(f + 1) / 30` seconds, and a landing during its steps first
 /// shows in it.
 ///
-/// The books fall onto the places of the image's spread (`PileSpread`), in the order they go
-/// down, so a book lands only after the books it rests on (see `landings(_:)`). Each starts
-/// hidden behind the heading (`startHeight(of:camera:headingY:aspect:)`) and falls straight
-/// down under gravity and air drag (`fallen(after:)`), turning a little as it falls, and stops in
-/// its place. The camera holds the image's framing throughout, and the last frame, which the
-/// Live Photo's still shows, matches the image.
+/// The books gather into the image's spread (`PileSpread`) as the dominoes' books do in their
+/// finale (`DominoFinale.Gather`, played by `DominoFinale.Play`): each flies in from out of
+/// view (`starts(for:aspect:seed:)`) along a way of its own, a book landing only after the
+/// books it rests on, and the last book read flies past the camera and slams down, which
+/// shakes the camera and makes the books hop before they settle. The clip opens on the empty
+/// table, the camera otherwise holds the image's framing, and the frames after the books
+/// settle, the last of which the Live Photo's still shows, hold still.
 enum PileMovieTiming {
     static let framesPerSecond: Int32 = 30
     /// Six seconds of frames.
     static let frameCount = 180
     static let stepsPerFrame = 2
     static let stepDuration: TimeInterval = 1.0 / 60
-    /// The linear damping of a falling book, as air drag: from 15 units up, a book lands at
-    /// about the speed of a 7-unit drop without drag.
-    static let airDrag: Float = 1.5
-    /// The most time between two books' landings.
-    static let landingInterval: Float = 0.4
-    /// The earliest the first book lands, in seconds, so a clip opens on the empty table.
-    static let firstLanding: Float = 1
-    /// The latest a book lands, in seconds, which leaves the last 1.5 seconds still.
-    static let lastLanding: Float = 4.5
+    /// How long before the clip starts the books, out of view, start to rise, in seconds: the
+    /// first then leaves for its place `DominoFinale.hoverTime` + `DominoFinale.firstLeave`
+    /// later, 0.2 seconds into the clip, and flies into view about half a second after that,
+    /// so the clip opens on the empty table.
+    static let riseLead: Float = 0.7
+    /// How long every book but the last takes, at the longest, to land once the books start
+    /// to rise, in seconds, speeding up if they must: the last book then slams down by
+    /// 4 seconds into the clip, and the books have settled by 5.2, which leaves the last 0.8
+    /// seconds still.
+    static let gatherBudget: Float = 4.1
+    /// How far apart the middles of the books waiting out of view lie, in units: more than the
+    /// largest book's diagonal, 3.79 units, so none lies on another.
+    static let startPitch: Float = 4
     /// Audio sample frames per video frame: 1,600 at 48 kHz.
     static let samplesPerFrame = Int(ImpactSound.sampleRate) / Int(framesPerSecond)
 
-    /// How far a book falls in `seconds` from rest, under `PileLayout.gravity` and `airDrag`.
-    static func fallen(after seconds: Float) -> Float {
-        let (gravity, drag) = (PileLayout.gravity, airDrag)
-        return gravity / drag * (seconds - (1 - exp(-drag * seconds)) / drag)
-    }
+    /// The time on the gathering's clock, in seconds after the books start to rise, `time`
+    /// seconds into the clip.
+    static func gatherTime(at time: Float) -> Float { time + riseLead }
 
-    /// How long a book takes to fall `height` from rest, and how fast it lands.
-    static func fall(height: Float) -> (duration: Float, speed: Float) {
-        // A fall under drag has no closed-form time for a distance, so this halves its way to it.
-        var (low, high): (Float, Float) = (0, 10)
-        for _ in 0..<40 {
-            let middle = (low + high) / 2
-            if fallen(after: middle) < height { low = middle } else { high = middle }
-        }
-        return (high, PileLayout.gravity / airDrag * (1 - exp(-airDrag * high)))
-    }
-
-    /// When each book lands, in seconds from the clip's start, for books in the order they go
-    /// down that take `durations` to fall.
+    /// Where each book of `spread` lies before it flies in, in the spread's order, for a frame
+    /// of width-to-height `aspect`: flat on the table and out of view, turned at random about
+    /// the vertical.
     ///
-    /// The books land one after another at an even interval, so a book never lands before the
-    /// books under it: `landingInterval` apart, or closer for a pile that would otherwise land
-    /// after `lastLanding`. The first lands at `firstLanding`, or later when a book's fall would
-    /// otherwise start before the clip does.
-    static func landings(_ durations: [Float]) -> [Float] {
-        func first(_ interval: Float) -> Float {
-            max(firstLanding, durations.enumerated().map { $1 - Float($0) * interval }.max() ?? 0)
-        }
-        func last(_ interval: Float) -> Float {
-            first(interval) + Float(max(durations.count - 1, 0)) * interval
-        }
-        var interval = landingInterval
-        if last(interval) > lastLanding {
-            var low: Float = 0
-            for _ in 0..<30 {
-                let middle = (low + interval) / 2
-                if last(middle) <= lastLanding { low = middle } else { interval = middle }
+    /// The places lie on rings around the point the camera looks at, `startPitch` apart along
+    /// and between the rings, the nearest ring first. The first ring lies beyond the farthest
+    /// corner of the table that the frame shows, by `DominoFinale.cloudScatter` and a pitch, so
+    /// a book stays out of view where it hovers above its place too: the camera stands over
+    /// the table inside that ring, and sees less of each level above the table than of the
+    /// table. The seed decides which book takes which place.
+    static func starts(for spread: PileSpread, aspect: Float, seed: UInt64) -> [Transform] {
+        let camera = spread.camera
+        let middle = SIMD3(camera.target.x, 0, camera.target.z)
+        let corners: [SIMD2<Float>] = [[-1, -1], [1, -1], [-1, 1], [1, 1]]
+        let shown =
+            corners.compactMap {
+                PileCamera.intersect(camera.ray(ndc: $0, aspect: aspect), height: 0)
             }
-            interval = low
+            .map { simd_distance($0, middle) }.max() ?? 0
+        var places: [SIMD3<Float>] = []
+        var radius = shown + DominoFinale.cloudScatter + startPitch
+        while places.count < spread.slots.count {
+            let count = max(1, Int(2 * .pi * radius / startPitch))
+            places += (0..<count)
+                .map { place in
+                    let angle = 2 * .pi * Float(place) / Float(count)
+                    return middle + SIMD3(cos(angle), 0, sin(angle)) * radius
+                }
+            radius += startPitch
         }
-        let start = first(interval)
-        return durations.indices.map { start + Float($0) * interval }
-    }
-
-    /// How high above its place in the spread a book whose corners lie at `corners` starts, so
-    /// that `camera`, in a frame of width-to-height `aspect`, shows it wholly above `headingY`,
-    /// the heading's bottom edge in normalized device coordinates, where the heading hides it.
-    ///
-    /// A camera too close to raise the book that far, short of its own height, starts it as high
-    /// as it can, so the book falls in from the top of the frame instead.
-    static func startHeight(
-        of corners: [SIMD3<Float>], camera: PileCamera, headingY: Float, aspect: Float
-    ) -> Float {
-        let ceiling = camera.transform.translation.y - 1
-        return
-            corners.map { corner in
-                var (low, high) = (Float(0), max(0, ceiling - corner.y))
-                guard camera.project(corner + [0, high, 0], aspect: aspect).y > headingY else {
-                    return high
-                }
-                for _ in 0..<30 {
-                    let middle = (low + high) / 2
-                    if camera.project(corner + [0, middle, 0], aspect: aspect).y > headingY {
-                        high = middle
-                    } else {
-                        low = middle
-                    }
-                }
-                return high
-            }
-            .max() ?? 0
-    }
-
-    /// Where a book lies at `time` that lands at `landing` from `height` straight above `rest`,
-    /// its pose in the spread, after a fall of `duration` (see `fall(height:)`), turned by `turn`
-    /// as it starts: still until its fall begins, then falling and turning into `rest`, where it
-    /// stays.
-    static func pose(
-        rest: Transform, height: Float, duration: Float, turn: simd_quatf, landing: Float,
-        at time: Float
-    ) -> Transform {
-        let elapsed = min(max(time - landing + duration, 0), duration)
-        let progress = duration > 0 ? elapsed / duration : 1
-        var pose = rest
-        pose.translation.y += height - fallen(after: elapsed)
-        pose.rotation = simd_slerp(
-            turn * rest.rotation, rest.rotation, progress * progress * (3 - 2 * progress))
-        return pose
+        let order = spread.slots.indices.sorted {
+            (ShareStyle.unit(seed, spread.slots[$0].book.id, 51), $0)
+                < (ShareStyle.unit(seed, spread.slots[$1].book.id, 51), $1)
+        }
+        var starts = spread.slots.map(\.transform)
+        for (place, book) in order.enumerated() {
+            let yaw = Float(ShareStyle.unit(seed, spread.slots[book].book.id, 52)) * 2 * .pi
+            starts[book] = Transform(
+                rotation: simd_quatf(angle: yaw, axis: [0, 1, 0]) * PileSpread.upright,
+                translation: places[place] + [0, spread.shapes[book].size.z / 2, 0])
+        }
+        return starts
     }
 
     /// When frame `frame` shows.

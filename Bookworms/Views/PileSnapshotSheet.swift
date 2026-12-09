@@ -15,7 +15,7 @@ import os
 /// any, is ready. The previous image stays in view under a progress indicator until the new one
 /// is ready, and sharing waits for it, except after a new design alone, which leaves the image
 /// shareable while the next draws. The preview leaves out the credit, which the shared file
-/// carries. **Video** films the same books falling into the same spread (`PileVideoSheet`),
+/// carries. **Video** films the same books flying into the spread (`PileVideoSheet`),
 /// pushed in this sheet's navigation stack so only one sheet shows at a time. On a Mac, the sheet
 /// takes the page size, which leaves the preview room, and a failure shows in an alert in the
 /// sheet, since the main window's toasts sit behind it.

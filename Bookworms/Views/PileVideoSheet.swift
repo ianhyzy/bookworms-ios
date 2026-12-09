@@ -37,7 +37,7 @@ struct PileVideoSheet: View {
     let title: String
     let aspect: ShareAspect
     let seed: UInt64
-    /// What the video films: the Desk's pile dropping, or a Tall Stack toppling
+    /// What the video films: the Desk's books flying into their spread, or a Tall Stack toppling
     /// (`TowerSnapshotRenderer.renderMovie`).
     var template = ShareTemplate.pile
     /// Whether the view is a sheet's root, which closes with **Cancel** or the close button,

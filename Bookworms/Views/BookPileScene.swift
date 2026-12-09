@@ -2367,13 +2367,16 @@ extension BookPileScene {
     ///
     /// The layout runs away from the main actor. A book that RealityKit cannot build is left out.
     /// Also returns the books whose covers came too late, which show their titles on the cloth.
+    /// The book with ID `last`, if any, goes down last, where no book rests on it, as a video's
+    /// flourish needs (see `PileSpread`).
     func prepareSpread(
-        _ books: [CloudBook], in rect: CGRect, of size: CGSize, seed: UInt64, model: AppModel
+        _ books: [CloudBook], in rect: CGRect, of size: CGSize, seed: UInt64,
+        last: Int? = nil, model: AppModel
     ) async -> (spread: PileSpread, late: [CloudBook]) {
         let late = await factory.prepare(
             books, prefetching: [], loadWait: .seconds(10), waitsForFonts: true, model: model)
         let shaped = books.compactMap { book in factory.parts[book.id].map { (book, $0.shape) } }
-        let spread = await Self.layOut(shaped, in: rect, of: size, seed: seed)
+        let spread = await Self.layOut(shaped, in: rect, of: size, seed: seed, last: last)
         let reach = zip(spread.slots, spread.shapes)
             .map { slot, shape in
                 let middle = slot.transform.translation
@@ -2396,9 +2399,34 @@ extension BookPileScene {
     @concurrent
     nonisolated private static func layOut(
         _ books: [(book: CloudBook, shape: BookShape)], in rect: CGRect, of size: CGSize,
-        seed: UInt64
+        seed: UInt64, last: Int?
     ) async -> PileSpread {
-        PileSpread(books, in: rect, of: size, seed: seed)
+        PileSpread(books, in: rect, of: size, seed: seed, last: last)
+    }
+
+    /// The gathering of `books`, placed kinematic, along `gather`'s ways into a spread seen by
+    /// `camera`, in an image of `size` whose pile fills `rect`: the last book, of `shape`,
+    /// passes the camera in the middle of `rect`.
+    func play(
+        _ gather: DominoFinale.Gather, of books: [ModelEntity], last shape: BookShape,
+        seenBy camera: PileCamera, in rect: CGRect, of size: CGSize
+    ) -> DominoFinale.Play {
+        DominoFinale.Play(
+            gather, books: books,
+            near: DominoFinale.passPose(size: shape.size, seenBy: camera, in: rect, of: size),
+            size: shape.size, radius: stage.pool.radius)
+    }
+
+    /// Moves `play` on to `time`, a step of `deltaTime` after the last, with the knocks of its
+    /// landings, and looks through `view`, a camera's pose, as the slam shakes it.
+    func advance(
+        _ play: inout DominoFinale.Play, to time: Float, by deltaTime: Float,
+        seenFrom view: Transform
+    ) {
+        play.advance(to: time, by: deltaTime, stage: stage) { book, firmly in
+            feedback.land(book, firmly: firmly, in: root, pan: pan)
+        }
+        look(from: play.jolted(view, at: time), aspect: aspect)
     }
 
     /// Adds the books of `slots` at their poses, in order, and returns them.
