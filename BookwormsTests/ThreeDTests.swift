@@ -185,16 +185,16 @@ final class ThreeDTests: XCTestCase {
     }
 
     func testSpineProfileMeetsTheCoversSquare() {
-        for exponent: Float in [2, 4] {
-            let profile = BookGeometry.spineProfile(
-                x: -0.6, depth: 0.04, half: 0.09, exponent: exponent, segments: 14)
-            XCTAssertEqual(profile.first?.point.y ?? 0, -0.09, accuracy: 0.0001)
-            XCTAssertEqual(profile.last?.point.y ?? 0, 0.09, accuracy: 0.0001)
-            XCTAssertEqual(profile[7].point.x, -0.64, accuracy: 0.0001)
-            XCTAssertEqual(profile.first?.normal.y ?? 0, -1, accuracy: 0.0001)
-            XCTAssertEqual(profile.last?.normal.y ?? 0, 1, accuracy: 0.0001)
-            XCTAssertEqual(profile[7].normal.x, -1, accuracy: 0.0001)
-        }
+        let profile = BookGeometry.spineProfile(x: -0.6, depth: 0.04, half: 0.09, segments: 14)
+        XCTAssertEqual(profile.first?.point.y ?? 0, -0.09, accuracy: 0.0001)
+        XCTAssertEqual(profile.last?.point.y ?? 0, 0.09, accuracy: 0.0001)
+        XCTAssertEqual(profile[7].point.x, -0.64, accuracy: 0.0001)
+        XCTAssertEqual(profile.first?.normal.y ?? 0, -1, accuracy: 0.0001)
+        XCTAssertEqual(profile.last?.normal.y ?? 0, 1, accuracy: 0.0001)
+        XCTAssertEqual(profile[7].normal.x, -1, accuracy: 0.0001)
+        // The corners are soft, not round: a seventh of the way along, the spine already
+        // stands over half its depth.
+        XCTAssertLessThan(profile[2].point.x, -0.62)
     }
 
     func testRibbonHangsFromTheTailToTheBackCover() {

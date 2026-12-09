@@ -573,7 +573,7 @@ struct PileSpread: Sendable {
     /// How much of each book's front cover `camera` shows inside `rect` of an image of `size`,
     /// and which books hide the rest.
     ///
-    /// The front cover is the front board, from where the spine starts to curve to the fore
+    /// The front cover is the front board, from where the spine's corner starts to the fore
     /// edge, as `BookFactory` lays the cover over it. A grid of `samples` points across it, along
     /// its width and length, counts as shown when the point projects inside `rect` and the line
     /// from the camera to it passes through no other book's box. `hiders` counts the points each
