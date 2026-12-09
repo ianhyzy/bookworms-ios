@@ -127,9 +127,8 @@ struct BookShape: Hashable, Sendable {
     /// paperback, and at most six tenths of a thin board.
     var bevel: Float { min(binding == .hardcover ? 0.008 : 0.004, board * 0.6) }
 
-    /// How far the spine bulges out past the boards' edges. A hardcover's round is gentle, so
-    /// its spine reads close to the flat spine that the details and **Library** draw.
-    var spineDepth: Float { max(0.006, size.z * (binding == .hardcover ? 0.15 : 0.08)) }
+    /// How far the spine bulges out past the boards' edges.
+    var spineDepth: Float { max(0.006, size.z * (binding == .hardcover ? 0.22 : 0.08)) }
 
     /// The width-to-height aspect of the front board, from the spine's joint to the fore edge,
     /// which the cover fills.
@@ -214,8 +213,8 @@ extension BookGeometry {
     /// with outward normals.
     ///
     /// The curve is half a superellipse of exponent `exponent` around (`x`, 0): it bulges
-    /// `depth` toward -x and spans `half` to each side. An exponent of 2.5 gives a gently
-    /// rounded hardcover spine; 4 gives a paperback's flat spine with soft corners. The ends meet the
+    /// `depth` toward -x and spans `half` to each side. An exponent of 2 gives a rounded
+    /// hardcover spine; 4 gives a paperback's flat spine with soft corners. The ends meet the
     /// covers square, with normals along ±z.
     static func spineProfile(
         x: Float, depth: Float, half: Float, exponent: Float, segments: Int
@@ -240,7 +239,7 @@ extension BookGeometry {
     /// `BookShape.size`), with the material slots of `BookSlot`.
     ///
     /// A hardcover's boards (`BookShape.board`) overhang the page block by 3.5 mm at the head,
-    /// tail, and fore edge, and its spine is gently rounded. A paperback's covers are trimmed flush
+    /// tail, and fore edge, and its spine is rounded. A paperback's covers are trimmed flush
     /// with the pages, and its spine is flat with soft corners. The covers' outer edges are
     /// beveled, so they catch the light.
     ///
@@ -258,7 +257,7 @@ extension BookGeometry {
         let overhang: Float = hard ? 0.035 : 0
         let bevel = shape.bevel
         let depth = shape.spineDepth
-        let exponent: Float = hard ? 2.5 : 4
+        let exponent: Float = hard ? 2 : 4
         // Where the boards meet the spine.
         let x0 = -w + depth
         func profile(_ inset: Float) -> [(point: SIMD2<Float>, normal: SIMD2<Float>)] {
