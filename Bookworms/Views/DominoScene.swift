@@ -231,11 +231,6 @@ enum DominoLayout {
         return min(1, log2(Float(days) / Float(cobwebDays)) / doublings)
     }
 
-    /// `books` in finish order, oldest first, with the whole days from each finish to the next.
-    /// Books without a finish date, such as current reads, stand last, and the days to and
-    /// between them are 0, since they mark no gap between finishes. Books finished on the same
-    /// day stand in ID order, so the order of `books` does not matter. Past `maximumBooks`, only
-    /// the most recent books stand. The last book's days are 0.
     /// The ID of the last book read among `chain`, books in finish order: the last with a
     /// finish date, or, among books with none, the last. It does the finale's flyby
     /// (`DominoFinale.flybyPose`).
@@ -243,6 +238,11 @@ enum DominoLayout {
         (chain.last { $0.finishedDate != nil } ?? chain.last)?.id
     }
 
+    /// `books` in finish order, oldest first, with the whole days from each finish to the next.
+    /// Books without a finish date, such as current reads, stand last, and the days to and
+    /// between them are 0, since they mark no gap between finishes. Books finished on the same
+    /// day stand in ID order, so the order of `books` does not matter. Past `maximumBooks`, only
+    /// the most recent books stand. The last book's days are 0.
     static func chain(_ books: [CloudBook]) -> [(book: CloudBook, days: Int)] {
         // `finishedDate` parses a string, so each book's is read once rather than per
         // comparison: a scene of every book sorts hundreds in a frame.
