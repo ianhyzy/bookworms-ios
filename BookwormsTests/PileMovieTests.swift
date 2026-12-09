@@ -32,81 +32,72 @@ final class PileMovieTests: XCTestCase {
         XCTAssertEqual(PileMovieTiming.frame(showing: 0.05), 1)
     }
 
-    func testFallsLandAtTheirHeightsAndSpeeds() {
-        for height: Float in [0.5, 3, 15, 45] {
-            let (duration, speed) = PileMovieTiming.fall(height: height)
-            XCTAssertEqual(PileMovieTiming.fallen(after: duration), height, accuracy: 1e-3)
-            // Air drag holds a long fall well under its speed without drag.
-            XCTAssertLessThan(speed, (2 * PileLayout.gravity * height).squareRoot())
-            XCTAssertLessThan(speed, PileLayout.gravity / PileMovieTiming.airDrag)
-        }
-        // From 15 units up, a book lands about as fast as a 7-unit drop without drag.
-        XCTAssertEqual(
-            PileMovieTiming.fall(height: 15).speed, (2 * PileLayout.gravity * 7).squareRoot(),
-            accuracy: 3)
-    }
-
-    func testLandingsKeepTheOrderAndLeaveTimeForTheStill() {
+    func testTheBooksSettleBeforeTheClipEnds() {
+        // The first book leaves for its place after the clip has opened on the empty table.
+        let leaves = DominoFinale.hoverTime + DominoFinale.firstLeave
+        XCTAssertEqual(PileMovieTiming.gatherTime(at: 0.2), leaves, accuracy: 1e-5)
+        // The latest slam and the settling after it leave frames that hold still.
+        let slam =
+            PileMovieTiming.gatherBudget - DominoFinale.flybyLead + DominoFinale.flybyTime
         let clip = Float(PileMovieTiming.frameCount) / Float(PileMovieTiming.framesPerSecond)
-        for count in [1, 3, 12, 40, 150] {
-            // Falls of 0.5 to 2 seconds, longer for books nearer the camera, which go down later.
-            let durations = (0..<count).map { 0.5 + 1.5 * Float($0 % 7) / 6 }
-            let landings = PileMovieTiming.landings(durations)
-            XCTAssertEqual(landings.count, count)
-            XCTAssertGreaterThanOrEqual(landings[0], PileMovieTiming.firstLanding)
-            for (index, landing) in landings.enumerated() {
-                XCTAssertGreaterThanOrEqual(landing, durations[index])
-                if index > 0 { XCTAssertGreaterThan(landing, landings[index - 1]) }
+        XCTAssertEqual(PileMovieTiming.gatherTime(at: 4), slam, accuracy: 1e-5)
+        XCTAssertLessThanOrEqual(
+            slam + DominoFinale.settleTime, PileMovieTiming.gatherTime(at: clip - 0.5))
+    }
+
+    @MainActor
+    func testAPlayLandsEachBookAndSettlesAfterTheSlam() {
+        let size = SIMD3<Float>(1.4, 2.1, 0.3)
+        let hops = (0..<4)
+            .map { index in
+                (
+                    from: Transform(translation: [Float(index) * 4 - 6, 0.15, -12]),
+                    to: Transform(translation: [Float(index) * 2 - 3, 0.15, 0]), size: size
+                )
             }
-            XCTAssertLessThanOrEqual(landings.last!, clip - 1.5, "\(count)")
+        let gather = DominoFinale.Gather(hops, budget: 3)
+        let books = hops.map { hop in
+            let book = ModelEntity()
+            book.components.set(PhysicsBodyComponent(mode: .kinematic))
+            book.transform = hop.from
+            return book
         }
-        XCTAssertEqual(PileMovieTiming.landings([1, 1]), [1, 1.4])
-    }
-
-    func testBooksStartHiddenBehindTheHeading() {
-        let camera = PileCamera(target: [0, 0, 1], zoom: 1.5)
-        let aspect: Float = 1080.0 / 1350
-        let headingY: Float = 0.5
-        let corners: [SIMD3<Float>] = [[-1, 0, 4], [1, 0.3, 4], [-1, 0, 2], [1, 0.3, 2]]
-        let height = PileMovieTiming.startHeight(
-            of: corners, camera: camera, headingY: headingY, aspect: aspect)
-        XCTAssertGreaterThan(height, 0)
-        // Every corner starts above the heading's edge, and the lowest just reaches it.
-        let raised = corners.map { camera.project($0 + [0, height, 0], aspect: aspect).y }
-        XCTAssertGreaterThanOrEqual(raised.min()!, headingY - 1e-3)
-        XCTAssertEqual(raised.min()!, headingY, accuracy: 1e-2)
-        // A camera too close to hide the book it looks at starts it just under the camera's
-        // height.
-        let close = PileCamera(target: [0, 0, 1], zoom: 20)
-        XCTAssertEqual(
-            PileMovieTiming.startHeight(
-                of: [[0, 0, 1]], camera: close, headingY: 0.99, aspect: aspect),
-            close.transform.translation.y - 1, accuracy: 1e-3)
-    }
-
-    func testABookFallsStraightDownIntoItsPlace() {
-        let rest = Transform(
-            rotation: simd_quatf(angle: 0.2, axis: [0, 1, 0]), translation: [1, 0.1, 2])
-        let turn = simd_quatf(angle: 0.3, axis: [1, 0, 0])
-        let (duration, _) = PileMovieTiming.fall(height: 10)
-        func pose(_ time: Float) -> Transform {
-            PileMovieTiming.pose(
-                rest: rest, height: 10, duration: duration, turn: turn, landing: 2, at: time)
+        var play = DominoFinale.Play(
+            gather, books: books, near: Transform(translation: [0, 8, 4]), size: size, radius: 6)
+        var knocks: [(book: Int, firmly: Bool, time: Float)] = []
+        var time: Float = 0
+        var modes: Set<PhysicsBodyMode> = []
+        while !play.isSettled, time < 10 {
+            time += 1.0 / 60
+            play.advance(to: time, by: 1.0 / 60, stage: DeskStage()) { book, firmly in
+                knocks.append((books.firstIndex(of: book)!, firmly, time))
+            }
+            if play.slammed != nil, !play.isSettled {
+                modes.formUnion(books.compactMap { $0.components[PhysicsBodyComponent.self]?.mode })
+            }
         }
-        // Still and turned until the fall begins.
-        XCTAssertEqual(pose(0).translation, rest.translation + [0, 10, 0])
-        XCTAssertEqual(pose(2 - duration).translation.y, 10.1, accuracy: 1e-4)
-        XCTAssertEqual(pose(0).rotation.angle, (turn * rest.rotation).angle, accuracy: 1e-4)
-        // Falling straight down, faster as it goes, then at rest from the landing on.
-        let heights = stride(from: 2 - duration, through: 2, by: 0.05).map { pose($0).translation }
-        XCTAssertTrue(heights.allSatisfy { $0.x == 1 && $0.z == 2 })
-        let drops = zip(heights, heights.dropFirst()).map { $0.y - $1.y }
-        XCTAssertEqual(drops, drops.sorted())
-        for time: Float in [2, 3] {
-            XCTAssertEqual(pose(time).translation.y, 0.1, accuracy: 1e-3)
+        // Every book lands once, at its flight's landing, the last one firmly, after its flyby.
+        XCTAssertEqual(knocks.map(\.book).sorted(), [0, 1, 2, 3])
+        XCTAssertEqual(knocks.last?.book, 3)
+        XCTAssertEqual(knocks.map(\.firmly), [false, false, false, true])
+        for knock in knocks.dropLast() {
             XCTAssertEqual(
-                abs(simd_dot(pose(time).rotation.vector, rest.rotation.vector)), 1, accuracy: 1e-4)
+                knock.time, gather.flights[knock.book].landing, accuracy: 1.0 / 60 + 1e-4)
+            XCTAssertEqual(books[knock.book].transform.translation, hops[knock.book].to.translation)
         }
+        let slam = play.flybyStart + DominoFinale.flybyTime
+        XCTAssertEqual(play.slammed ?? 0, slam, accuracy: 1.0 / 60 + 1e-4)
+        XCTAssertGreaterThan(play.kick, 0)
+        XCTAssertLessThanOrEqual(play.kick, DominoFinale.tableKick)
+        // Physics moves the books from the slam until they settle, and they then hold.
+        XCTAssertEqual(modes, [.dynamic])
+        XCTAssertEqual(time, slam + DominoFinale.settleTime, accuracy: 2.0 / 60)
+        XCTAssertTrue(
+            books.allSatisfy { $0.components[PhysicsBodyComponent.self]?.mode == .kinematic })
+        // The slam shakes the view briefly.
+        let view = Transform(translation: [0, 20, 10])
+        XCTAssertNotEqual(play.jolted(view, at: slam + 0.03).translation, view.translation)
+        XCTAssertEqual(play.jolted(view, at: slam + 1).translation, view.translation)
     }
 
     func testEachSoundStartsOnItsFrameWithItsVolumeAndPan() {

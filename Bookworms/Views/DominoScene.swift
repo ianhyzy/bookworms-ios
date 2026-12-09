@@ -231,6 +231,13 @@ enum DominoLayout {
         return min(1, log2(Float(days) / Float(cobwebDays)) / doublings)
     }
 
+    /// The ID of the last book read among `chain`, books in finish order: the last with a
+    /// finish date, or, among books with none, the last. It does the finale's flyby
+    /// (`DominoFinale.flybyPose`).
+    static func lastRead(of chain: [CloudBook]) -> Int? {
+        (chain.last { $0.finishedDate != nil } ?? chain.last)?.id
+    }
+
     /// `books` in finish order, oldest first, with the whole days from each finish to the next.
     /// Books without a finish date, such as current reads, stand last, and the days to and
     /// between them are 0, since they mark no gap between finishes. Books finished on the same
@@ -865,19 +872,11 @@ final class DominoScene {
         let area: CGRect
         let view: CGSize
         /// Once the books' ways are planned, each book's index in the chain, in the spread's
-        /// order, the last one's place, their ways into the spread (`DominoFinale.Gather`), when
-        /// they start to rise, on `clock`, and which have landed.
+        /// order, their gathering into the spread, which plays their ways, the last book's
+        /// flyby, and the slam (`DominoFinale.Play`), and when they start to rise, on `clock`.
         var gathering: [Int] = []
-        var place: Transform?
-        var gather: DominoFinale.Gather?
+        var play: DominoFinale.Play?
         var gathered: Float?
-        var landed: [Bool] = []
-        /// When the spread's last book starts its flyby, on `clock`, once every other book has
-        /// landed, and when it slams down into its place.
-        var flybyStart: Float?
-        var slammed: Float?
-        /// How fast the slam knocked the table down, in units a second.
-        var kick: Float = 0
 
         /// Whether the camera still moves to the spread's view.
         var movesCamera: Bool { clock < DominoFinale.moveTime }
@@ -2526,7 +2525,6 @@ final class DominoScene {
             rest(on: ending.camera)
             let placed = places(in: ending)
             for (book, place) in placed { books[book].transform = place }
-            ending.landed = Array(repeating: true, count: placed.count)
             // A flyby that Reduce Motion cuts short leaves its book in the boosted light.
             if let last = placed.last { stage.light(books[last.book], boost: 0) }
             if let first = placed.first { land(books[first.book], firmly: false) }
@@ -2613,11 +2611,8 @@ final class DominoScene {
         }
     }
 
-    /// The ID of the last book read: the chain's last book with a finish date, or, in a chain
-    /// with none, its last book. It does the finale's flyby (`DominoFinale.flybyPose`).
-    private var lastRead: Int? {
-        (slots.last { $0.book.finishedDate != nil } ?? slots.last)?.book.id
-    }
+    /// The ID of the last book read in the chain (`DominoLayout.lastRead(of:)`).
+    private var lastRead: Int? { DominoLayout.lastRead(of: slots.map(\.book)) }
 
     @concurrent
     nonisolated private static func layOut(
@@ -2642,15 +2637,12 @@ final class DominoScene {
 
     /// Plans the books' ways into the spread from where they lie once every book lies still,
     /// from `DominoFinale.restDelay`, or at `DominoFinale.longestRest` at the latest
-    /// (`planGather(_:)`), moves them on, and lands each in its place with a soft knock.
-    /// `DominoFinale.flybyLead` before the last of the other books lands, the spread's last book
-    /// flies past the camera, and slams down into its place with a firm knock, a puff of dust
-    /// out from under it, and a jolt of the camera (`DominoFinale.jolt(_:time:)`). Its blow
-    /// knocks the table down (`DominoFinale.table(after:kick:)`), and the spread's books,
-    /// dynamic until they settle, hop as it springs back. `DominoFinale.settleTime` after the
-    /// slam, the books hold where they lie and the finale ends.
+    /// (`planGather(_:)`), and plays them (`DominoFinale.Play`): each book lands in its place
+    /// with a soft knock, and the spread's last book flies past the camera and slams down, with
+    /// a jolt of the camera (`DominoFinale.jolt(_:time:)`). Once the books have settled after
+    /// the slam, the finale ends.
     private func gather(_ ending: inout Ending, by deltaTime: Float) {
-        guard let gather = ending.gather, let gathered = ending.gathered else {
+        guard var play = ending.play, let gathered = ending.gathered else {
             if ending.gathering.isEmpty, ending.clock >= DominoFinale.restDelay,
                 ending.clock >= DominoFinale.longestRest || !books.contains(where: Self.isMoving)
             {
@@ -2659,110 +2651,34 @@ final class DominoScene {
             return
         }
         let time = ending.clock - gathered
-        let last = gather.flights.count - 1
-        for (order, flight) in gather.flights.enumerated() where !ending.landed[order] {
-            let book = books[ending.gathering[order]]
-            // The last book's flight ends in the air, where it waits for its flyby.
-            guard time < flight.landing || order == last else {
-                book.transform = flight.to
-                ending.landed[order] = true
-                land(book, firmly: false)
-                continue
-            }
-            if order != last || ending.flybyStart.map({ ending.clock < $0 }) ?? true {
-                book.transform = flight.pose(at: time)
-            }
-        }
-        if ending.flybyStart == nil {
-            // A chain of one book has no other book to land, so its book still rises first.
-            ending.flybyStart =
-                gathered + max(gather.landed - DominoFinale.flybyLead, DominoFinale.hoverTime)
-        }
-        if let start = ending.flybyStart, ending.clock >= start, !ending.landed[last] {
-            flyby(
-                gather.flights[last], of: ending.gathering[last], at: ending.clock - start,
-                from: start - gathered, in: &ending)
-        }
-        if let slammed = ending.slammed {
-            // The table gives under the slam and springs back, and the books ride along. The
-            // physics' clock runs `clockRate` times as fast as the finale's, and a stopped one
-            // moves nothing.
-            let speed = DominoFinale.tableSpeed(
-                after: ending.clock - slammed + deltaTime / 2, kick: ending.kick)
-            stage.moveTable(at: clockRate > 0 ? speed / Float(clockRate) : 0)
-            #if DEBUG
-                logSlam(gather, at: ending.clock - slammed, in: ending)
-            #endif
-        }
+        let slammed = play.slammed
+        play.advance(
+            to: time, by: deltaTime, clockRate: Float(clockRate), stage: stage,
+            knock: land)
+        ending.play = play
         #if DEBUG
+            if slammed == nil, play.slammed != nil {
+                slamLog = [String(format: "speed,%.1f,kick,%.2f", play.slamSpeed, play.kick)]
+            }
+            if let slammed = play.slammed { logSlam(play, at: time - slammed, in: ending) }
             logOverlaps("finale", at: ending.clock) {
                 var states = Array(repeating: "lying", count: books.count)
-                for (order, flight) in gather.flights.enumerated() {
+                for (order, flight) in play.gather.flights.enumerated() {
                     states[ending.gathering[order]] =
-                        ending.landed[order]
+                        play.landed[order]
                         ? "placed"
                         : time > flight.start ? "flying" : time > 0 ? "hovering" : "lying"
                 }
                 return states
             }
         #endif
-        if let slammed = ending.slammed, ending.clock - slammed >= DominoFinale.settleTime {
-            stage.moveTable(at: nil)
-            for book in ending.gathering {
-                books[book].components[PhysicsBodyComponent.self]?.mode = .kinematic
-                books[book].components.set(PhysicsMotionComponent())
-            }
+        if play.isSettled {
             status.phase = .finished
             #if DEBUG
                 writeOverlaps()
                 writeSlam()
             #endif
         }
-    }
-
-    /// Moves `book`, the spread's last, along its flyby, `time` seconds in, from where its
-    /// `flight` left it `from` seconds after the books started to rise, past the camera, to
-    /// its place, where it slams down with a firm knock and a puff of dust.
-    private func flyby(
-        _ flight: DominoFinale.Gather.Flight, of book: Int, at time: Float, from: Float,
-        in ending: inout Ending
-    ) {
-        let entity = books[book]
-        guard let place = ending.place else { return }
-        let near = DominoFinale.passPose(
-            size: size(of: book), seenBy: ending.camera, in: ending.area, of: ending.view)
-        guard time < DominoFinale.flybyTime else {
-            entity.transform = place
-            stage.light(entity, boost: 0)
-            ending.landed[ending.landed.count - 1] = true
-            ending.slammed = ending.clock
-            land(entity, firmly: true)
-            stage.puff(under: place, size: size(of: book))
-            // The slam's blow knocks the table down, and physics carries the spread's books
-            // from there, so they hop off it as it springs back.
-            let end = DominoFinale.flybyTime
-            let speed =
-                (DominoFinale.flybyPose(
-                    from: flight.pose(at: from), to: place, near: near, time: end - 1e-3
-                )
-                .translation.y - place.translation.y) / 1e-3
-            let mass = entity.components[PhysicsBodyComponent.self]?.massProperties.mass ?? 0
-            ending.kick = min(mass * speed / DominoFinale.tableMass, DominoFinale.tableKick)
-            for book in ending.gathering {
-                books[book].components[PhysicsBodyComponent.self]?.mode = .dynamic
-                books[book].components.set(PhysicsMotionComponent())
-            }
-            #if DEBUG
-                slamLog = [String(format: "speed,%.1f,kick,%.2f", speed, ending.kick)]
-            #endif
-            return
-        }
-        entity.transform = DominoFinale.flybyPose(
-            from: flight.pose(at: from), to: place, near: near, time: time)
-        stage.light(
-            entity,
-            boost: DominoFinale.boost(
-                at: entity.transform.translation, over: place.translation, radius: poolRadius))
     }
 
     /// Starts planning the books' ways into the spread from where they lie, away from the main
@@ -2773,8 +2689,6 @@ final class DominoScene {
         let placed = places(in: ending)
         guard !placed.isEmpty else { return }
         ending.gathering = placed.map(\.book)
-        ending.place = placed.last?.place
-        ending.landed = Array(repeating: false, count: placed.count)
         status.phase = .gathering
         let hops = placed.map {
             (from: books[$0.book].transform, to: $0.place, size: size(of: $0.book))
@@ -2791,7 +2705,13 @@ final class DominoScene {
             else { return }
             let start = max(ending.clock, DominoFinale.pause)
             // A late start comes out of the budget.
-            ending.gather = gather.paced(within: budget - (start - DominoFinale.pause))
+            let last = placed[placed.count - 1].book
+            ending.play = DominoFinale.Play(
+                gather.paced(within: budget - (start - DominoFinale.pause)),
+                books: placed.map { books[$0.book] },
+                near: DominoFinale.passPose(
+                    size: size(of: last), seenBy: ending.camera, in: ending.area, of: ending.view),
+                size: size(of: last), radius: poolRadius)
             ending.gathered = start
             self.ending = ending
         }
@@ -2809,10 +2729,7 @@ final class DominoScene {
     /// Plays a book's landing in the spread: a soft knock, or the flourish's deep knock and
     /// firm tap.
     private func land(_ book: ModelEntity, firmly: Bool) {
-        let position = book.position(relativeTo: root)
-        guard !firmly else { return feedback.slam(at: position, pan: pan) }
-        let mass = book.components[PhysicsBodyComponent.self]?.massProperties.mass ?? 0.4
-        feedback.impact(impulse: mass * 0.9, mass: mass, position: position, pan: pan)
+        feedback.land(book, firmly: firmly, in: root, pan: pan)
     }
 
     // MARK: Camera
@@ -2942,8 +2859,8 @@ final class DominoScene {
                 keeping: action, aspect: aspect)
             handoff = time < blend.duration ? (blend.from, time, blend.duration) : nil
         }
-        if let finale, let slammed = finale.slammed {
-            shown = DominoFinale.jolt(shown, time: finale.clock - slammed)
+        if let finale, let play = finale.play, let gathered = finale.gathered {
+            shown = play.jolted(shown, at: finale.clock - gathered)
         }
         #if DEBUG
             let moved =
@@ -3151,12 +3068,13 @@ final class DominoScene {
         /// the slam: the slam's speed and the table's kick, then, each frame, the time since the
         /// slam and the highest and farthest any book lies from its place, in units. `writeSlam()`
         /// writes the record once the books settle, so no frame waits on the file.
-        private func logSlam(_ gather: DominoFinale.Gather, at time: Float, in ending: Ending) {
+        private func logSlam(_ play: DominoFinale.Play, at time: Float, in ending: Ending) {
             guard Self.logsSetup else { return }
             var (high, far): (Float, Float) = (0, 0)
             for (order, book) in ending.gathering.enumerated() {
                 let offset =
-                    books[book].position(relativeTo: root) - gather.flights[order].to.translation
+                    books[book].position(relativeTo: root)
+                    - play.gather.flights[order].to.translation
                 high = max(high, offset.y)
                 far = max(far, simd_length(offset))
             }

@@ -284,6 +284,17 @@ final class ImpactFeedback {
             sharpness: mass < Self.heavyMass ? 0.6 : 0.25)
     }
 
+    /// Plays `book`'s landing in a spread, in `root`'s space: a soft knock, or, `firmly`, the
+    /// flourish's deep knock and firm tap (`slam(at:pan:)`).
+    func land(
+        _ book: ModelEntity, firmly: Bool, in root: Entity, pan: (SIMD3<Float>) -> Float
+    ) {
+        let position = book.position(relativeTo: root)
+        guard !firmly else { return slam(at: position, pan: pan) }
+        let mass = book.components[PhysicsBodyComponent.self]?.massProperties.mass ?? 0.4
+        impact(impulse: mass * 0.9, mass: mass, position: position, pan: pan)
+    }
+
     /// Plays a firm landing at `position`, such as the finale's last book: the deep knock at
     /// full strength and the strongest tap.
     func slam(at position: SIMD3<Float>, pan: (SIMD3<Float>) -> Float) {
