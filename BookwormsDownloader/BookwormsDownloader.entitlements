@@ -6,7 +6,7 @@
 	<true/>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>KSZ7QR8Y88.gay.ian.Bookworms.mac</string>
+		<string>group.gay.ian.Bookworms.mac</string>
 	</array>
 	<key>com.apple.security.network.client</key>
 	<true/>

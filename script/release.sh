@@ -14,7 +14,8 @@
 #
 # Authentication: with ASC_KEY_PATH, ASC_KEY_ID, and ASC_ISSUER_ID set (`. ~/.appstoreconnect/
 # bookworms.env`), every xcodebuild call signs in with the team's App Store Connect API key, which
-# needs the Admin role. With none of them set, xcodebuild uses the account signed in to Xcode.
+# needs the Admin role. With none of them set, xcodebuild uses the account signed in to Xcode,
+# and the script refuses to run while the screen is locked.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -53,6 +54,12 @@ read_authentication() {
 xcodebuild_logged() {  # <log> <pattern> <xcodebuild arguments>...
     local log="$1" pattern="$2" status=0
     shift 2
+    # Without the API key, xcodebuild signs in with Xcode's saved Apple Account. A locked screen
+    # blocks that sign-in's keychain item, and Xcode then removes the account.
+    if [[ ${#AUTH[@]} == 0 ]] && ioreg -n Root -d1 -a | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; then
+        echo "The screen is locked. Unlock the Mac, or set the ASC_* variables, before a run that uses Xcode's account." >&2
+        return 1
+    fi
     # macOS's bash 3.2 treats an empty array as unset under `set -u`, hence the + expansion.
     xcodebuild "$@" -allowProvisioningUpdates ${AUTH[@]+"${AUTH[@]}"} > "$log" 2>&1 || status=$?
     echo "$(basename "$log" .log) exit $status"
@@ -184,6 +191,13 @@ check() {
     else
         echo "BookwormsDownloader.appex: MISSING"
     fi
+    # Each profile must authorize the app group its bundle claims. macOS otherwise clears the
+    # process's validated entitlements, and the data protection keychain refuses every request.
+    local bundle
+    for bundle in "$app" "$appex"; do
+        echo "app groups that ${bundle##*/}'s profile authorizes: $(security cms -D -i "$bundle/Contents/embedded.provisionprofile" 2>/dev/null \
+            | plutil -extract 'Entitlements.com\.apple\.security\.application-groups' json -o - - 2>/dev/null || echo NONE)"
+    done
     [[ -f export-macOS/Bookworms.pkg ]] && pkgutil --check-signature export-macOS/Bookworms.pkg | sed -n 1,6p
     rm -rf ipa pkg
 }
