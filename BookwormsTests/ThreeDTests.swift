@@ -236,6 +236,22 @@ final class ThreeDTests: XCTestCase {
             accent.mixed(with: PageEdges.fresh, 0.12))
     }
 
+    @MainActor
+    func testTallStackLampHangsInFrontOfTheTower() {
+        let pool: SIMD3<Float> = [0, 4, 0]
+        let desk = DeskStage.lampPlacement(pool: pool, radius: 5)
+        let tower = DeskStage.lampPlacement(pool: pool, radius: 5, offset: TowerStage.lamp.offset)
+        func elevation(_ position: SIMD3<Float>) -> Float {
+            let ray = position - pool
+            return atan2(ray.y, simd_length(SIMD2(ray.x, ray.z))) * 180 / .pi
+        }
+        // Low enough to light a spine's whole round, where the Desk's lamp lights its top.
+        XCTAssertGreaterThan(elevation(desk.position), 55)
+        XCTAssertLessThan(elevation(tower.position), 30)
+        XCTAssertGreaterThan(tower.position.z, desk.position.z)
+        XCTAssertEqual(tower.aim, pool)
+    }
+
     func testLampLightsThePoolAndTheFacesTowardTheCamera() {
         let pool: SIMD3<Float> = [0, 0, 1]
         let placement = DeskStage.lampPlacement(pool: pool, radius: 7)

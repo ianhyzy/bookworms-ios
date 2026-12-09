@@ -362,7 +362,8 @@ final class DeskStage {
 
     /// Where the lamp stands for a pool of `radius` around `pool`, and where it points.
     ///
-    /// It hangs high above the pool, toward the camera and a little to its right, about 61
+    /// It hangs `offset` pool radii from the pool's middle. The Desk's offset, the default,
+    /// hangs it high above the pool, toward the camera and a little to its right, about 61
     /// degrees up: it lights the faces that turn toward the camera, its shadows fall up and to
     /// the left of the books, where the camera sees them, and flat covers reflect it away from
     /// the camera, though covers that tilt toward the camera reflect it into view (see
