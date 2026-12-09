@@ -789,12 +789,7 @@ actor BookAnalyzer {
     /// while neon extremes are gently tamed: up to 0.195 through mid-lightness, tapering above
     /// 0.78 lightness.
     static func muted(_ color: ColorValue) -> ColorValue {
-        let lab = SpineContrast.lab(color)
-        let chroma = hypot(lab.a, lab.b)
-        let limit = 0.195 - max(0, lab.l - 0.78) * 0.30
-        guard chroma > limit else { return color }
-        let scale = limit / chroma
-        return SpineContrast.color(SpineContrast.Lab(l: lab.l, a: lab.a * scale, b: lab.b * scale))
+        SpineContrast.clothMuted(SpineContrast.lab(color)).map(SpineContrast.color) ?? color
     }
 
     /// The model's answers about a cover's title lettering, in Google Fonts' terms
