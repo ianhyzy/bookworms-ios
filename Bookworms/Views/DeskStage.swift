@@ -62,9 +62,17 @@ final class DeskStage {
 
     /// The lamp's color: an incandescent bulb's warm white, about 2700 K.
     nonisolated static let lampColor = UIColor(red: 1, green: 0.78, blue: 0.55, alpha: 1)
-    /// This stage's lamp color, `lampColor` unless a scene asks for another before
-    /// `build(pool:radius:)`, as the Tall Stack image's more neutral lamp does.
-    var lampTint = DeskStage.lampColor
+    /// A stage's lamp: its color, where it hangs from the pool's middle, in pool radii, how
+    /// bright it is beside the Desk's, and how many stops brighter the room's light is.
+    struct Lamp {
+        var color = DeskStage.lampColor
+        var offset = DeskStage.lampOffset
+        var brightness: Float = 1
+        var roomBoost: Float = 0
+    }
+    /// This stage's lamp, the Desk's unless a scene asks for another before
+    /// `build(pool:radius:)`, as the Tall Stack image does (`TowerStage.lamp`).
+    var lampRig = Lamp()
     /// Where the lamp hangs from the pool's middle, in pool radii: toward the camera (+z), a
     /// little to its right (+x), and high above.
     nonisolated static let lampOffset = SIMD3<Float>(1.2, 4.6, 2.2)
@@ -91,11 +99,12 @@ final class DeskStage {
     /// `DeskScenes.prewarm()` does before the Desk tab shows. Later calls do nothing.
     func prepare() {
         guard table == nil else { return }
+        let intensity = Self.roomIntensity + lampRig.roomBoost
         environment = Task { [lighting] in
             guard let resource = await Self.roomLight() else { return }
             lighting.components.set(
                 ImageBasedLightComponent(
-                    source: .single(resource), intensityExponent: Self.roomIntensity))
+                    source: .single(resource), intensityExponent: intensity))
         }
         let table = makeTable()
         self.table = table
@@ -127,9 +136,10 @@ final class DeskStage {
     /// that moves from frame to frame.
     func moveLamp(pool center: SIMD3<Float>, radius: Float) {
         pool = (center, radius)
-        let placement = Self.lampPlacement(pool: center, radius: radius)
+        let placement = Self.lampPlacement(pool: center, radius: radius, offset: lampRig.offset)
         lamp.light = SpotLightComponent(
-            color: lampTint, intensity: 7e6 * pow(placement.distance / 19, 2),
+            color: lampRig.color,
+            intensity: 7e6 * lampRig.brightness * pow(placement.distance / 19, 2),
             innerAngleInDegrees: placement.innerAngle, outerAngleInDegrees: placement.outerAngle,
             attenuationRadius: placement.distance * 3)
         // The shadow map's depths end just past the pool's far side, where the dark table no
@@ -147,7 +157,7 @@ final class DeskStage {
         lamp.look(at: placement.aim, from: placement.position, relativeTo: nil)
         // Over the beam's axis, which runs from the lamp to the pool's middle, at the dust's
         // middle height (see `dustSize`).
-        dust.position = center + Self.lampOffset * (2 / Self.lampOffset.y)
+        dust.position = center + lampRig.offset * (2 / lampRig.offset.y)
     }
 
     /// Waits until the room's light reaches the scene, as a still image needs before it
@@ -166,7 +176,7 @@ final class DeskStage {
     func light(_ entity: Entity, boost: Float) {
         var source = lighting
         if boost > 0, var light = lighting.components[ImageBasedLightComponent.self] {
-            light.intensityExponent = Self.roomIntensity + boost
+            light.intensityExponent = Self.roomIntensity + lampRig.roomBoost + boost
             boosted.components.set(light)
             if boosted.parent == nil { root.addChild(boosted) }
             source = boosted
@@ -359,11 +369,13 @@ final class DeskStage {
     /// `BookFactory.finish`). Over the pile's pool it hangs above the camera, so above every book
     /// in view. It aims at the pool's middle. Full light spans the middle of the pool and fades
     /// out past its edge. Angles are the cone's full angles, in degrees.
-    nonisolated static func lampPlacement(pool: SIMD3<Float>, radius: Float) -> (
+    nonisolated static func lampPlacement(
+        pool: SIMD3<Float>, radius: Float, offset: SIMD3<Float> = lampOffset
+    ) -> (
         position: SIMD3<Float>, aim: SIMD3<Float>, distance: Float, innerAngle: Float,
         outerAngle: Float
     ) {
-        let position = pool + lampOffset * radius
+        let position = pool + offset * radius
         let distance = simd_distance(position, pool)
         let edge = 2 * atan(radius / distance) * 180 / .pi
         return (position, pool, distance, edge * 0.7, edge * 1.5)

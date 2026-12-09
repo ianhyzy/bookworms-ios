@@ -80,10 +80,15 @@ final class TowerStage {
     let target: FrameTarget
     let loupeTarget: FrameTarget?
 
-    /// The lamp's color: about 3,600 K, more neutral than the Desk's 2,700 K bulb
-    /// (`DeskStage.lampColor`), on purpose, so the spines' colors read truer down the tall
-    /// tower.
-    static let lampColor = UIColor(red: 1, green: 0.88, blue: 0.76, alpha: 1)
+    /// The lamp, which differs from the Desk's on purpose. Its color is about 3,600 K, more
+    /// neutral than the Desk's 2,700 K bulb, so the spines' colors read truer down the tall
+    /// tower. It hangs in front of the tower, about 23 degrees up, not high above it: every
+    /// spine faces the camera, and a lamp overhead lights the top of each spine's round and
+    /// leaves its underside dark, which makes thick books look swollen. It is dimmer, with a
+    /// brighter room, so the light from the front doesn't flatten the figure beside the tower.
+    static let lamp = DeskStage.Lamp(
+        color: UIColor(red: 1, green: 0.88, blue: 0.76, alpha: 1), offset: [0.8, 1.8, 4.2],
+        brightness: 0.6, roomBoost: 0.7)
 
     init(books: [CloudBook], aspect: ShareAspect, seed: UInt64, model: AppModel) async throws {
         let shown = BookTower.shown(books)
@@ -137,7 +142,7 @@ final class TowerStage {
         let span = max(right - left, top)
         await scene.light(
             pool: [(left + right) / 2, top / 2, 0], radius: max(span * 0.6, 3),
-            color: TowerStage.lampColor)
+            lamp: TowerStage.lamp)
         try Task.checkCancellation()
         self.books = scene.place(
             tower.slots.map { PileSlot(book: $0.book, transform: $0.transform) }, mode: .static)
