@@ -5,7 +5,8 @@ Steps, each printed as one PASS, FAIL, or SKIP line, with full output in the log
 
   tree   the working tree has no uncommitted or untracked files, so the pass names one commit
   lint   `swift-format lint --strict` on the Swift files changed against the base
-  build  Release builds for the iPhone simulator and for the Mac
+  build  Release builds for the iPhone simulator and for the Mac; the Mac build runs while the
+         tests do
   test   the unit test classes the change touches on one slim iPhone simulator, which the
          script creates and deletes (see `test_scope`); `--all-tests` runs every class
   links  relative links in the changed Markdown files
@@ -22,6 +23,7 @@ Run it with the Bash sandbox off, because xcodebuild can't reach the Metal toolc
 Exit codes: 0 pass, 1 fail.
 """
 import argparse
+import concurrent.futures
 import datetime
 import json
 import re
@@ -33,6 +35,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = Path(__file__).resolve().parent.relative_to(ROOT)
+# Restricted development shells block Xcode's first-party Swift macro plugin sandbox.
+XCODEBUILD = ["xcodebuild", "-project", "Bookworms.xcodeproj", "-scheme", "Bookworms",
+              "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox"]
+RELEASE = [*XCODEBUILD, "-quiet", "-configuration", "Release", "CODE_SIGNING_ALLOWED=NO"]
 DOCUMENTATION = re.compile(r"(^|/)[^/]+\.md$|^docs/|^screenshots/|^LICENSE")
 LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)\s]*)?\)")
 # Attributes and modifiers before a Swift declaration, which may be indented, such as in `#if`.
@@ -59,9 +65,12 @@ class Run:
         self.log = self.folder / "premerge.log"
         self.results = {}
 
-    def command(self, arguments):
-        """Runs a command with its output appended to the log, and returns its exit code."""
-        with self.log.open("a") as log:
+    def command(self, arguments, log_name=None):
+        """Runs a command with its output appended to the log, and returns its exit code.
+
+        A command that runs beside another one names its own log file in the run's folder.
+        """
+        with (self.folder / log_name if log_name else self.log).open("a") as log:
             log.write(f"\n$ {' '.join(map(str, arguments))}\n")
             log.flush()
             return subprocess.run(arguments, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT).returncode
@@ -115,21 +124,30 @@ def broken_links(files):
     return broken
 
 
-def build(run):
-    """Builds both platforms as script/build_and_run.sh and script/run_mac.sh do, in Release."""
+def build_iphone(run):
+    """Builds the iPhone app as script/build_and_run.sh does, in Release."""
     run.command(["xcodegen", "generate", "--spec", "project.yml", "--quiet"])
-    # Restricted development shells block Xcode's first-party Swift macro plugin sandbox.
-    common = ["xcodebuild", "-quiet", "-project", "Bookworms.xcodeproj", "-scheme", "Bookworms",
-              "-configuration", "Release", "CODE_SIGNING_ALLOWED=NO",
-              "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox"]
-    builds = run.folder.parent
     run.check("build iPhone", run.command([
-        *common, "-destination", "generic/platform=iOS Simulator",
-        "-derivedDataPath", str(builds / "DerivedData-ios"), "build"]) == 0, "simulator, Release")
-    run.check("build Mac", run.command([
-        *common, "-destination", "platform=macOS,arch=arm64",
-        "-derivedDataPath", str(builds / "DerivedData-mac"),
-        "APP_BUNDLE_ID=gay.ian.Bookworms.Mac", "build"]) == 0, "Apple silicon, Release")
+        *RELEASE, "-destination", "generic/platform=iOS Simulator",
+        "-derivedDataPath", str(run.folder.parent / "DerivedData-ios"), "build"]) == 0, "simulator, Release")
+
+
+def build_mac(run):
+    """Builds the Mac app as script/run_mac.sh does, in Release, and returns the exit code."""
+    return run.command([
+        *RELEASE, "-destination", "platform=macOS,arch=arm64",
+        "-derivedDataPath", str(run.folder.parent / "DerivedData-mac"),
+        "APP_BUNDLE_ID=gay.ian.Bookworms.Mac", "build"], log_name="build-mac.log")
+
+
+def test_build(run, *arguments):
+    """Runs xcodebuild on the tests' own Debug build and returns the exit code.
+
+    The build is optimized, because the font ranking and physics tests take many times as long
+    without it; `@testable import` needs testability, not an unoptimized build.
+    """
+    return run.command([*XCODEBUILD, "-derivedDataPath", str(run.folder.parent / "DerivedData-test"),
+                        "SWIFT_OPTIMIZATION_LEVEL=-O", *arguments])
 
 
 def create_iphone(name):
@@ -198,12 +216,9 @@ def test(run, scope):
     try:
         # The tests need no simslim category.
         problem = boot_slim(simulator, run.command)
-        code = problem or run.command([
-            "xcodebuild", "-project", "Bookworms.xcodeproj", "-scheme", "Bookworms",
-            "-destination", f"platform=iOS Simulator,id={simulator}",
-            "-derivedDataPath", str(run.folder.parent / "DerivedData-test"),
-            "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox", "test",
-            *(f"-only-testing:BookwormsTests/{test_class}" for test_class in scope or [])])
+        code = problem or test_build(
+            run, "-destination", f"platform=iOS Simulator,id={simulator}", "test",
+            *(f"-only-testing:BookwormsTests/{test_class}" for test_class in scope or []))
     finally:
         run.command(["xcrun", "simctl", "shutdown", simulator])
         deleted = run.command(["xcrun", "simctl", "delete", simulator]) == 0
@@ -251,25 +266,26 @@ def main():
         run.check("lint", not swift or run.command(
             ["xcrun", "swift-format", "lint", "--strict", "--configuration", ".swift-format", *swift]) == 0,
             f"{len(swift)} changed Swift files")
-        build(run)
+        build_iphone(run)
         scope, reason = (None, "--all-tests") if arguments.all_tests else test_scope(base, every_change)
         print(f"     {'tests':<14} {'every class' if scope is None else ', '.join(scope) or 'none'} ({reason})",
               flush=True)
-        if {"build iPhone", "build Mac"} & set(run.failed):
-            run.report("test", "SKIP", "the build failed")
-        elif all(name.startswith(f"{SCRIPTS}/") for name in code_changed):
-            run.report("test", "SKIP", f"only {SCRIPTS}/ changed")
-        elif scope == []:
-            # A test may still use what changed through a name the scan misses, so the tests
-            # must at least compile.
-            run.check("test", run.command([
-                "xcodebuild", "-quiet", "-project", "Bookworms.xcodeproj", "-scheme", "Bookworms",
-                "-destination", "generic/platform=iOS Simulator",
-                "-derivedDataPath", str(run.folder.parent / "DerivedData-test"),
-                "CODE_SIGNING_ALLOWED=NO", "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox", "build-for-testing"]) == 0,
-                "no test class names the changed code; the tests compile")
-        else:
-            test(run, scope)
+        # The Mac build and the tests use separate build folders, so they run at the same time.
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            mac = pool.submit(build_mac, run)
+            if "build iPhone" in run.failed:
+                run.report("test", "SKIP", "the iPhone build failed")
+            elif not arguments.all_tests and all(name.startswith(f"{SCRIPTS}/") for name in code_changed):
+                run.report("test", "SKIP", f"only {SCRIPTS}/ changed")
+            elif scope == []:
+                # A test may still use what changed through a name the scan misses, so the tests
+                # must at least compile.
+                run.check("test", test_build(run, "-quiet", "-destination", "generic/platform=iOS Simulator",
+                                             "CODE_SIGNING_ALLOWED=NO", "build-for-testing") == 0,
+                          "no test class names the changed code; the tests compile")
+            else:
+                test(run, scope)
+            run.check("build Mac", mac.result() == 0, f"Apple silicon, Release; log {run.folder / 'build-mac.log'}")
     if not run.failed:
         broken = broken_links([name for name in changed if name.endswith(".md")])
         run.check("links", not broken, "; ".join(broken[:5]) or "relative links in changed Markdown resolve")

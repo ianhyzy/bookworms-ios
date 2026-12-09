@@ -213,6 +213,18 @@ QUESTIONS = """\
 """
 
 
+def remove_builds(work, keep):
+    """Deletes the exported sources and every build but those of commit `keep`.
+
+    The base commit's builds stay for this checkout's next run, which compares with the same
+    commit until the branch takes a newer `main`.
+    """
+    shutil.rmtree(work / "source", ignore_errors=True)
+    for build in (work / "build").glob("*"):
+        if not build.name.startswith(keep[:9]):
+            shutil.rmtree(build, ignore_errors=True)
+
+
 def git(*arguments):
     return subprocess.run(["git", *arguments], cwd=ROOT, capture_output=True, text=True).stdout.strip()
 
@@ -613,7 +625,7 @@ def main():
     parser.add_argument("--allow-missing", action="store_true",
                         help="with --record pass: accept a bundle that lacks a platform's pictures; "
                              "tell the owner which launches nobody looked at")
-    parser.add_argument("--keep-builds", action="store_true", help="keep both builds for another run")
+    parser.add_argument("--keep-builds", action="store_true", help="keep the head commit's builds too, for another run")
     arguments = parser.parse_args()
     if arguments.record:
         return record(arguments.record, arguments.note, arguments.allow_missing)
@@ -660,8 +672,7 @@ def main():
     finally:
         shutil.rmtree(work / "mac-home", ignore_errors=True)
         if not arguments.keep_builds:
-            shutil.rmtree(work / "build", ignore_errors=True)
-            shutil.rmtree(work / "source", ignore_errors=True)
+            remove_builds(work, base)
     for platform, surface, shot in wanted:
         stem = f"{platform}-{surface}-{shot.name}"
         images = [f"{stem}-before.png", f"{stem}-after.png", f"{stem}-pair.png",
