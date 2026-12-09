@@ -210,8 +210,8 @@ extension PileSnapshotRenderer {
     }
 
     /// Gathers the books into the image's spread in front of the camera (see `PileMovieTiming`),
-    /// writes each frame and its sound to `url`, and returns the writer, for the caller to finish the movie, and the last
-    /// frame.
+    /// writes each frame and its sound to `url`, and returns the writer, for the caller to finish
+    /// the movie, and the last frame.
     private static func film(
         _ books: [CloudBook], title: String, count: Int, layout: PileSnapshotLayout,
         seed: UInt64, model: AppModel, to url: URL, progress: (Double?) -> Void,
@@ -237,6 +237,12 @@ extension PileSnapshotRenderer {
         let (spread, _) = await scene.prepareSpread(
             books, in: layout.pileRect, of: layout.aspect.size, seed: seed, last: lastRead,
             model: model)
+        // The last book read passes close to the camera, so it gets as sharp a cover as the
+        // dominoes give theirs.
+        if let book = books.first(where: { $0.id == lastRead }) {
+            await scene.sharpenCover(
+                of: book, to: DominoFinale.flybyCoverPixels, model: model)
+        }
         try Task.checkCancellation()
 
         // Each book's way into its place, from where it waits out of view.

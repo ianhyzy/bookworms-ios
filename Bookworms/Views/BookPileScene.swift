@@ -2396,6 +2396,16 @@ extension BookPileScene {
         return (spread, books.filter { late.contains($0.id) })
     }
 
+    /// Gives `book`, already prepared, a cover of up to `pixels` on its long side, for a book
+    /// that passes close to the camera. Call it before `place(_:mode:)`. A cover that fails to
+    /// load leaves the book's own.
+    func sharpenCover(of book: CloudBook, to pixels: Int, model: AppModel) async {
+        guard pixels > factory.coverPixels(for: book),
+            let cover = await model.covers.image(for: book, maximumPixelSize: pixels)
+        else { return }
+        await factory.addCover(cover, to: book.id)
+    }
+
     @concurrent
     nonisolated private static func layOut(
         _ books: [(book: CloudBook, shape: BookShape)], in rect: CGRect, of size: CGSize,
