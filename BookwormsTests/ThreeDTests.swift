@@ -185,7 +185,7 @@ final class ThreeDTests: XCTestCase {
     }
 
     func testSpineProfileMeetsTheCoversSquare() {
-        for exponent: Float in [2, 4] {
+        for exponent: Float in [2.5, 4] {
             let profile = BookGeometry.spineProfile(
                 x: -0.6, depth: 0.04, half: 0.09, exponent: exponent, segments: 14)
             XCTAssertEqual(profile.first?.point.y ?? 0, -0.09, accuracy: 0.0001)
