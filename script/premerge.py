@@ -65,12 +65,12 @@ class Run:
         self.log = self.folder / "premerge.log"
         self.results = {}
 
-    def command(self, arguments, log=None):
+    def command(self, arguments, log_name=None):
         """Runs a command with its output appended to the log, and returns its exit code.
 
-        A command that runs beside another one names its own `log` file in the run's folder.
+        A command that runs beside another one names its own log file in the run's folder.
         """
-        with (self.folder / log if log else self.log).open("a") as log:
+        with (self.folder / log_name if log_name else self.log).open("a") as log:
             log.write(f"\n$ {' '.join(map(str, arguments))}\n")
             log.flush()
             return subprocess.run(arguments, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT).returncode
@@ -137,7 +137,7 @@ def build_mac(run):
     return run.command([
         *RELEASE, "-destination", "platform=macOS,arch=arm64",
         "-derivedDataPath", str(run.folder.parent / "DerivedData-mac"),
-        "APP_BUNDLE_ID=gay.ian.Bookworms.Mac", "build"], log="build-mac.log")
+        "APP_BUNDLE_ID=gay.ian.Bookworms.Mac", "build"], log_name="build-mac.log")
 
 
 def test_build(run, *arguments):
@@ -275,7 +275,7 @@ def main():
             mac = pool.submit(build_mac, run)
             if "build iPhone" in run.failed:
                 run.report("test", "SKIP", "the iPhone build failed")
-            elif all(name.startswith(f"{SCRIPTS}/") for name in code_changed):
+            elif not arguments.all_tests and all(name.startswith(f"{SCRIPTS}/") for name in code_changed):
                 run.report("test", "SKIP", f"only {SCRIPTS}/ changed")
             elif scope == []:
                 # A test may still use what changed through a name the scan misses, so the tests
