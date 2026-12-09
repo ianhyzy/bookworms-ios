@@ -184,8 +184,20 @@ final class ThreeDTests: XCTestCase {
         XCTAssertEqual(fold, (shape.board - shape.bevel) / shape.size.y, accuracy: 0.0001)
     }
 
+    func testThickHardcoversHaveFlatterSpines() {
+        let thin = BookShape(size: [1.2, 2.1, 0.12], binding: .hardcover)
+        let middle = BookShape(size: [1.5, 2.3, 0.4], binding: .hardcover)
+        let thick = BookShape(size: [1.9, 2.8, 0.88], binding: .hardcover)
+        XCTAssertEqual(thin.spineDepth / thin.size.z, 0.22, accuracy: 0.0001)
+        XCTAssertEqual(thin.spineExponent, 2)
+        XCTAssertEqual(middle.spineDepth / middle.size.z, 0.16, accuracy: 0.0001)
+        XCTAssertEqual(middle.spineExponent, 2.5, accuracy: 0.0001)
+        XCTAssertEqual(thick.spineDepth / thick.size.z, 0.1, accuracy: 0.0001)
+        XCTAssertEqual(thick.spineExponent, 3)
+    }
+
     func testSpineProfileMeetsTheCoversSquare() {
-        for exponent: Float in [2.5, 4] {
+        for exponent: Float in [2, 3, 4] {
             let profile = BookGeometry.spineProfile(
                 x: -0.6, depth: 0.04, half: 0.09, exponent: exponent, segments: 14)
             XCTAssertEqual(profile.first?.point.y ?? 0, -0.09, accuracy: 0.0001)

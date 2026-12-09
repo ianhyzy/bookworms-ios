@@ -127,9 +127,20 @@ struct BookShape: Hashable, Sendable {
     /// paperback, and at most six tenths of a thin board.
     var bevel: Float { min(binding == .hardcover ? 0.008 : 0.004, board * 0.6) }
 
-    /// How far the spine bulges out past the boards' edges. A hardcover's round is gentle, so
-    /// its spine reads close to the flat spine that the details and **Library** draw.
-    var spineDepth: Float { max(0.006, size.z * (binding == .hardcover ? 0.15 : 0.08)) }
+    /// How far a hardcover's spine has flattened, from 0 on a book up to 2 cm thick to 1 on one
+    /// 6 cm thick or more. A full round suits a thin book and makes a thick one look swollen.
+    private var flattening: Float { min(1, max(0, (size.z - 0.2) / 0.4)) }
+
+    /// How far the spine bulges out past the boards' edges: 22 percent of a thin hardcover's
+    /// thickness, down to 10 percent of a thick one's, and 8 percent of a paperback's.
+    var spineDepth: Float {
+        max(0.006, size.z * (binding == .hardcover ? 0.22 - 0.12 * flattening : 0.08))
+    }
+
+    /// The exponent of the spine's curve (`BookGeometry.spineProfile`): 2, a half-round, on a
+    /// thin hardcover, up to 3, a flattened face with round shoulders, on a thick one, and 4,
+    /// flat with soft corners, on a paperback.
+    var spineExponent: Float { binding == .hardcover ? 2 + flattening : 4 }
 
     /// The width-to-height aspect of the front board, from the spine's joint to the fore edge,
     /// which the cover fills.
@@ -214,8 +225,8 @@ extension BookGeometry {
     /// with outward normals.
     ///
     /// The curve is half a superellipse of exponent `exponent` around (`x`, 0): it bulges
-    /// `depth` toward -x and spans `half` to each side. An exponent of 2.5 gives a gently
-    /// rounded hardcover spine; 4 gives a paperback's flat spine with soft corners. The ends meet the
+    /// `depth` toward -x and spans `half` to each side. An exponent of 2 gives a rounded
+    /// spine; 4 gives a flat spine with soft corners (`BookShape.spineExponent`). The ends meet the
     /// covers square, with normals along ±z.
     static func spineProfile(
         x: Float, depth: Float, half: Float, exponent: Float, segments: Int
@@ -240,7 +251,7 @@ extension BookGeometry {
     /// `BookShape.size`), with the material slots of `BookSlot`.
     ///
     /// A hardcover's boards (`BookShape.board`) overhang the page block by 3.5 mm at the head,
-    /// tail, and fore edge, and its spine is gently rounded. A paperback's covers are trimmed flush
+    /// tail, and fore edge, and its spine is rounded, less so the thicker the book. A paperback's covers are trimmed flush
     /// with the pages, and its spine is flat with soft corners. The covers' outer edges are
     /// beveled, so they catch the light.
     ///
@@ -258,12 +269,11 @@ extension BookGeometry {
         let overhang: Float = hard ? 0.035 : 0
         let bevel = shape.bevel
         let depth = shape.spineDepth
-        let exponent: Float = hard ? 2.5 : 4
         // Where the boards meet the spine.
         let x0 = -w + depth
         func profile(_ inset: Float) -> [(point: SIMD2<Float>, normal: SIMD2<Float>)] {
             spineProfile(
-                x: x0, depth: max(0.001, depth - inset), half: t - inset, exponent: exponent,
+                x: x0, depth: max(0.001, depth - inset), half: t - inset, exponent: shape.spineExponent,
                 segments: 14)
         }
         let outer = profile(0)
