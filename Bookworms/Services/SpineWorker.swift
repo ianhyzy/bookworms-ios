@@ -241,6 +241,14 @@ enum WorkerUpdate: Sendable {
     case savedLook(SeriesLookV1)
 }
 
+/// The reader's request to design the library anew with the chosen model: every design made
+/// before `before` (**Redesign all spines**), or only the ones that the model `madeBy` names
+/// made (`SpineDesignV1.madeBy`), as a **Saved designs** row asks.
+struct LibraryRedesign: Codable, Equatable, Sendable {
+    var before: Date
+    var madeBy: String?
+}
+
 /// Serializes reconciliation so a push, the charging task, and **Generate now** cannot
 /// duplicate work.
 ///
@@ -313,10 +321,10 @@ actor SpineWorker {
     private var looks: [SeriesLookKey: SeriesLookV1?] = [:]
     /// The book that the reader asked to design anew in this run, until the run tries it.
     private var redesign: (bookID: Int, remakesLook: Bool)?
-    /// When the reader asked to design the whole library anew (**Redesign all spines**), while
-    /// this run continues that request: designs made before it give way to the chosen model
-    /// (`redesignsAll(_:look:bookID:before:)`). `nil` between runs.
-    private var redesignsAllBefore: Date?
+    /// The reader's request to design the library anew (**Redesign all spines**, or one model's
+    /// spines from **Saved designs**), while this run continues it: the designs it covers give
+    /// way to the chosen model (`redesignsAll(_:look:bookID:for:)`). `nil` between runs.
+    private var libraryRedesign: LibraryRedesign?
     /// The books in flight that the library redesign designs anew, and whether each one's look
     /// group's look follows, until the run tries them.
     private var libraryRedesigns: [Int: Bool] = [:]
@@ -468,12 +476,12 @@ actor SpineWorker {
     /// it cancels the other books in flight and saves nothing from them, and they stay queued
     /// for the next run.
     ///
-    /// With `redesigningAllBefore`, the date of the reader's **Redesign all spines**, when the
-    /// chosen model designs, the run checks every book with a cover and designs anew each design
-    /// made before that date that the reader didn't customize
-    /// (`redesignsAll(_:look:bookID:before:)`). Those books claim their designs as on any run, so
-    /// two devices redesigning the library don't both design a book; a design another device made
-    /// after the date counts as done. When another model designs, the redesign never falls back to
+    /// With `redesigningLibrary`, the reader's **Redesign all spines** or one model's redesign
+    /// from **Saved designs**, when the chosen model designs, the run checks every book with a
+    /// cover and designs anew each design the request covers: made before it, by the model it
+    /// names if any, and not customized by the reader (`redesignsAll(_:look:bookID:for:)`).
+    /// Those books claim their designs as on any run, so two devices redesigning the library
+    /// don't both design a book; a design another device made after the date counts as done. When another model designs, the redesign never falls back to
     /// it: the run designs as any other would and says that the redesign waits
     /// (`redesignsLibrary(at:)`).
     ///
@@ -482,7 +490,7 @@ actor SpineWorker {
     @discardableResult
     func reconcile(
         mode: RunMode, redesigning: (bookID: Int, remakesLook: Bool)? = nil,
-        redesigningAllBefore: Date? = nil
+        redesigningLibrary: LibraryRedesign? = nil
     ) async -> Bool {
         // Overlapping runs are rare, and polling keeps the wait cancellable.
         while isRunning {
@@ -490,7 +498,7 @@ actor SpineWorker {
         }
         isRunning = true
         redesign = redesigning
-        redesignsAllBefore = redesigningAllBefore
+        libraryRedesign = redesigningLibrary
         libraryRedesigns = [:]
         runModel = nil
         refusals = RefusalStreak()
@@ -510,16 +518,16 @@ actor SpineWorker {
         if changed { snapshot.phase = "Ready to continue" }
         // The tier the run ended at, after any fallback, decides whether the redesign waits.
         let redesignWaits =
-            redesignsAllBefore != nil
+            libraryRedesign != nil
             && runModel.map { !Self.supportsRedesignAll($0.tier) } == true
         if redesignWaits, snapshot.error == nil {
             snapshot.error =
                 SpineDesigner.current.provider == .bookworms
-                ? "To redesign all spines, download the Bookworms model first."
-                : "To redesign all spines, add an API key."
+                ? "To redesign spines, download the Bookworms model first."
+                : "To redesign spines, add an API key."
         }
         redesign = nil
-        redesignsAllBefore = nil
+        libraryRedesign = nil
         libraryRedesigns = [:]
         runModel = nil
         // The best tier again, as the next run would pick it, such as below a backup model that
@@ -543,7 +551,7 @@ actor SpineWorker {
     /// key or consent is missing on this device or the provider rejected these settings, the run
     /// designs as any other would, and the redesign waits for a later run.
     private func redesignsLibrary(at tier: ModelTier) -> Bool {
-        redesignsAllBefore != nil && Self.supportsRedesignAll(tier)
+        libraryRedesign != nil && Self.supportsRedesignAll(tier)
     }
 
     /// Whether this run designs the book `id` anew at the reader's request, as **Redesign
@@ -559,18 +567,20 @@ actor SpineWorker {
         libraryRedesigns[id] = nil
     }
 
-    /// Whether a library redesign asked at `date` designs the book `bookID` anew over its `saved`
+    /// Whether the library redesign `request` designs the book `bookID` anew over its `saved`
     /// design, and if so, whether its group's `look` follows (`SeriesLookV1.remade(from:at:)`);
-    /// `nil` leaves the book to the tier rule. It designs anew a design made before `date`
-    /// without the reader's edits that is no series copy. In a look group, only the look's
-    /// source book is designed anew, while the look predates `date` and keeps the generator's
-    /// colors and font; the group's other books then copy the remade look.
+    /// `nil` leaves the book to the tier rule. It designs anew a design made before the request,
+    /// by the model the request names if any (`SpineDesignV1.madeBy`), without the reader's edits,
+    /// that is no series copy. In a look group, only the look's source book is designed anew,
+    /// while the look predates the request and keeps the generator's colors and font; the
+    /// group's other books then copy the remade look.
     static func redesignsAll(
-        _ saved: SpineDesignV1, look: SeriesLookV1?, bookID: Int, before date: Date
+        _ saved: SpineDesignV1, look: SeriesLookV1?, bookID: Int, for request: LibraryRedesign
     ) -> Bool? {
-        guard saved.generatedAt < date, !saved.hasReaderEdits, !saved.isSeriesReuse else {
-            return nil
-        }
+        let date = request.before
+        guard saved.generatedAt < date, !saved.hasReaderEdits, !saved.isSeriesReuse,
+            request.madeBy == nil || saved.madeBy == request.madeBy
+        else { return nil }
         guard let look else { return false }
         guard look.sourceBookID == bookID, look.editedAt == nil,
             !look.design(bookID: bookID).hasReaderEdits, (look.remadeAt ?? look.createdAt) < date
@@ -967,10 +977,10 @@ actor SpineWorker {
         var redesign = redesign
         // A book requeued after a tier change is decided again at the new tier.
         libraryRedesigns[book.id] = nil
-        if redesign == nil, let date = redesignsAllBefore, redesignsLibrary(at: runTier),
+        if redesign == nil, let request = libraryRedesign, redesignsLibrary(at: runTier),
             let saved,
             let remakesLook = Self.redesignsAll(
-                saved, look: savedLook, bookID: book.id, before: date)
+                saved, look: savedLook, bookID: book.id, for: request)
         {
             redesign = (book.id, remakesLook)
             libraryRedesigns[book.id] = remakesLook
