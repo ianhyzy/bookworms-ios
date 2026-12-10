@@ -724,8 +724,7 @@ private struct TurningBook: View {
     var body: some View {
         let drifts = drift != nil && isOnScreen
         let height = bookHeight
-        let width = height * Book3DView.aspect(of: cover)
-        let thickness = height * ratio
+        let (width, thickness) = dimensions(height)
         // Without a coast, the pose holds, so the drift's frames share one projection.
         let resting =
             host == nil && coast == nil
@@ -768,10 +767,11 @@ private struct TurningBook: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: inColumn ? .infinity : nil)
-        .frame(height: inColumn ? nil : height / Self.stageShare)
+        .frame(height: inColumn ? nil : stageHeight(height))
         .background {
-            // Larger than the book's reach so the glow's falloff never meets an edge. A host's
-            // book lies behind the details, where the glow would veil it.
+            // About 1.7 times the book's height, wider than its turned and drifting reach, so the
+            // glow's falloff never meets an edge. A host's book lies behind the details, where
+            // the glow would veil it.
             if host == nil {
                 RadialGradient(
                     colors: [ShelfPalette.lamp.opacity(0.22), .clear], center: .center,
@@ -874,6 +874,16 @@ private struct TurningBook: View {
         return max(Self.minimumHeight, fit)
     }
 
+    /// The book's width and thickness at `height`.
+    private func dimensions(_ height: CGFloat) -> (width: CGFloat, thickness: CGFloat) {
+        (height * Book3DView.aspect(of: cover), height * ratio)
+    }
+
+    /// The stage's height above the text for a book `height` tall.
+    private func stageHeight(_ height: CGFloat) -> CGFloat {
+        height / Self.stageShare
+    }
+
     /// Whether `point`, in the stage's coordinates, lies on the book's spine as it is drawn now,
     /// or within 10 points of it, since a three-quarter view shows a narrow spine.
     private func showsSpine(at point: CGPoint) -> Bool {
@@ -881,14 +891,15 @@ private struct TurningBook: View {
         let turned = coast?.pose(at: now) ?? pose
         let height = bookHeight
         let float = drift?.offset(at: now, height: height) ?? .zero
+        let (width, thickness) = dimensions(height)
         let projection = BookProjection(
-            width: height * Book3DView.aspect(of: cover), height: height,
-            thickness: height * ratio, yaw: turned.yaw + float.yaw, pitch: turned.pitch)
+            width: width, height: height, thickness: thickness, yaw: turned.yaw + float.yaw,
+            pitch: turned.pitch)
         // The book stands centered on the stage, moved by the drift.
-        let stageHeight = inColumn ? space.height : height / Self.stageShare
+        let stage = inColumn ? space.height : stageHeight(height)
         let origin = CGPoint(
             x: (space.width - projection.bounds.width) / 2 + float.translation.width,
-            y: (stageHeight - projection.bounds.height) / 2 + float.translation.height)
+            y: (stage - projection.bounds.height) / 2 + float.translation.height)
         return projection.face(
             .spine, contains: CGPoint(x: point.x - origin.x, y: point.y - origin.y), within: 10)
     }
