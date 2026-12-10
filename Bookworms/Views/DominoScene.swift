@@ -656,7 +656,8 @@ final class DominoScene {
     private static let pokeReach: Float = 0.35
     private static let pokeTime: TimeInterval = 0.22
     private static let handFade: TimeInterval = 0.35
-    private static let handDriftHeight: CGFloat = 0.008 * 380  // a 380-point book at 0.008 units a point
+    // A 380-point book, at the 0.008 units a point that the hand's hover used before.
+    private static let handDriftHeight: CGFloat = 0.008 * 380
     /// The least width a tap on the hand counts within, about a fingertip, and how far past
     /// the hand a tap that hits no book still pushes, in points.
     private static let handTouch: CGFloat = 44
