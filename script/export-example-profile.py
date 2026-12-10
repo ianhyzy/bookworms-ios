@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Exports the owner's recent reading as the app's bundled example profile.
 
-Reads the signed-in Mac app's launch cache (`library-snapshot.json`) and writes the folder shape
-that `LocalSpineStore` reads: `library-v1.json`, `spine-designs-v1.json`,
+Reads the launch cache (`library-snapshot.json`) of the Mac's TestFlight copy, signed in, and
+writes the folder shape that `LocalSpineStore` reads: `library-v1.json`, `spine-designs-v1.json`,
 `series-looks-v1.json`, `cover-choices-v1.json`, and `series-links-v1.json`. It keeps only books
 on the Read shelf finished on or after `SINCE`, and only their finish dates since then, with the
 series, designs, looks, chosen covers, and series links those books use. Every record moves to the
@@ -19,13 +19,15 @@ Run it with `python3 -I script/export-example-profile.py --out ExampleProfile` b
 import argparse
 import hashlib
 import json
+import plistlib
+import sys
 import unicodedata
 from pathlib import Path
 
-SOURCE = (Path.home() / "Library/Containers/gay.ian.Bookworms.Mac/Data/Library/Caches"
-          / "Bookworms/library-snapshot.json")
 ACCOUNT = "example"
 SINCE = "2024-01-01"
+# The Mac's TestFlight copy, whose launch cache `testflight_snapshot()` finds.
+TESTFLIGHT_ID = "gay.ian.Bookworms.iOS"
 READ_STATUS = 3
 # Reviews are the owner's to share, and Hardcover allows its aggregates only when labeled as
 # Hardcover data, which the details card doesn't do.
@@ -75,19 +77,39 @@ def first_author(book):
     return next((k for k in keys if k), "")
 
 
-def export(snapshot, out):
+def testflight_snapshot():
+    """Returns the launch cache of the Mac's TestFlight copy, which holds the Production designs
+    that the Apple TV and iPhone show, or `None` without one. Its container folder has a UUID
+    name, so the bundle ID in each folder's metadata finds it."""
+    for folder in (Path.home() / "Library/Containers").iterdir():
+        metadata = folder / ".com.apple.containermanagerd.metadata.plist"
+        try:
+            identifier = plistlib.loads(metadata.read_bytes()).get("MCMMetadataIdentifier")
+        except (OSError, plistlib.InvalidFileException):
+            continue
+        snapshot = folder / "Data/Library/Caches/Bookworms/library-snapshot.json"
+        if identifier == TESTFLIGHT_ID and snapshot.exists():
+            return snapshot
+    return None
+
+
+def export(snapshot, out, preview=False):
+    """Writes `snapshot` to `out` as a `LocalSpineStore` folder. A `preview` keeps every book on
+    any shelf with all its fields, for a local preview of the whole library; never bundle one."""
+    since = "" if preview else SINCE
+    stripped = () if preview else STRIPPED
     real_account = snapshot["accountID"]
     read = [b for b in snapshot["books"]
-            if b.get("statusID") == READ_STATUS and (b.get("finished") or "") >= SINCE]
+            if preview or (b.get("statusID") == READ_STATUS and (b.get("finished") or "") >= since)]
     covers = {b["id"]: b["chosenCoverURL"] for b in read if b.get("chosenCoverURL")}
     links = {b["id"]: b["seriesLink"] for b in read if b.get("seriesLink")}
-    kept = [dict((k, v) for k, v in b.items() if k not in STRIPPED + CHOICES) for b in read]
-    # A re-read keeps only its finishes since `SINCE`; `finished`, the newest, is one of them.
+    kept = [dict((k, v) for k, v in b.items() if k not in stripped + CHOICES) for b in read]
+    # A re-read keeps only its finishes since `since`; `finished`, the newest, is one of them.
     trimmed = 0
     for book in kept:
         dates = book.get("finishedDates")
         if dates:
-            recent = [d for d in dates if d >= SINCE]
+            recent = [d for d in dates if d >= since]
             trimmed += len(dates) - len(recent)
             book["finishedDates"] = recent
     by_id = {b["id"]: b for b in kept}
@@ -167,7 +189,10 @@ def main():
     parser.add_argument("--out", type=Path, required=True,
                         help="folder to write, such as ExampleProfile in the repository root")
     args = parser.parse_args()
-    export(json.loads(SOURCE.read_text()), args.out)
+    source = testflight_snapshot()
+    if source is None:
+        sys.exit("No launch cache from the Mac's TestFlight copy; open it once, signed in.")
+    export(json.loads(source.read_text()), args.out)
 
 
 if __name__ == "__main__":

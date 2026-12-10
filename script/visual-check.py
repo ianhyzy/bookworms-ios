@@ -20,9 +20,9 @@ awake, and Screen Recording allowed for the app that runs this script; without t
 brief lists the Mac shots as missing.
 
 Each launch saves a picture, and a launch with motion also saves a set of frames as one image,
-because agents read images, not video. The app shows the owner's real library from the private
-preview data in the workspace's `.local` folder, so the bundle stays in the ignored
-`.local/visual-check/` folder: never commit or publish it.
+because agents read images, not video. The app shows the owner's real library with that day's
+spine designs, from the Mac TestFlight copy's launch cache (`load-preview-data.py`), so the bundle stays
+in the ignored `.local/visual-check/` folder: never commit or publish it.
 
 The bundle's `REVIEW.md` gives a reviewing agent the images and a fixed list of questions.
 After the agent reports `VERDICT: pass`, `--record pass` writes the visual-check marker, the
@@ -34,6 +34,7 @@ Run it with the Bash sandbox off, because xcodebuild and the simulator need it o
 import argparse
 import bisect
 import datetime
+import importlib.util
 import itertools
 import json
 import os
@@ -47,6 +48,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import premerge
+
+# The preview loader, whose name has hyphens, so it loads by path.
+_spec = importlib.util.spec_from_file_location("loader", Path(__file__).with_name("load-preview-data.py"))
+loader = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(loader)
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = Path(__file__).resolve().parent.relative_to(ROOT)
@@ -290,16 +296,6 @@ def build(sha, work, log, platform, simulator=None):
         sys.exit(f"The {PLATFORMS[platform]} build of {sha[:9]} failed; log {log.name}")
     (products / ".built").touch()
     return app
-
-
-def load_preview(caches, workspace, log):
-    """Loads the private preview library and its fonts into an app's `Caches/Bookworms` folder,
-    with this checkout's loader for both commits, and returns the ID of the library's first book."""
-    loaded = subprocess.run([sys.executable, ROOT / "script/load-preview-data.py", "--source", workspace,
-                             "--caches", caches], stdout=log, stderr=log)
-    if loaded.returncode != 0:
-        sys.exit(f"load-preview-data.py failed; log {log.name}")
-    return json.loads((ROOT / ".local/preview/library-v1.json").read_text())["sources"][0]["books"][0]["id"]
 
 
 def motion_strip(clip, strip, scratch):
@@ -551,7 +547,7 @@ def report_gaps(manifest):
         print("Not captured, so check by hand: " + ", ".join(gaps))
 
 
-def capture_on_iphone(commits, wanted, work, workspace, bundle, log):
+def capture_on_iphone(commits, wanted, work, snapshot, bundle, log):
     """Runs the iPhone launches of both commits on one slim simulator, created and deleted here."""
     limit = premerge.simulator_limit()
     if limit:
@@ -572,7 +568,7 @@ def capture_on_iphone(commits, wanted, work, workspace, bundle, log):
             quiet(["xcrun", "simctl", "uninstall", simulator, BUNDLE_ID])
             quiet(["xcrun", "simctl", "install", simulator, app])
             container = quiet(["xcrun", "simctl", "get_app_container", simulator, BUNDLE_ID, "data"]).stdout.strip()
-            book = load_preview(Path(container) / "Library/Caches/Bookworms", workspace, log)
+            book = loader.load(Path(container) / "Library/Caches/Bookworms", snapshot)
             for platform, surface, shot in wanted:
                 if platform == "iphone":
                     print(f"capturing {label} iPhone {surface} {shot.name}", flush=True)
@@ -586,7 +582,7 @@ def capture_on_iphone(commits, wanted, work, workspace, bundle, log):
             quiet(["defaults", "delete", *SIMULATOR_SOUND])
 
 
-def capture_on_mac(commits, wanted, work, workspace, bundle, log):
+def capture_on_mac(commits, wanted, work, snapshot, bundle, log):
     """Runs the Mac launches of both commits in a scratch copy of the app with a scratch home."""
     helper = work / "windows"
     source = work / "windows.swift"
@@ -602,7 +598,7 @@ def capture_on_mac(commits, wanted, work, workspace, bundle, log):
             app = build(sha, work, log, "mac")
             home = work / "mac-home"
             shutil.rmtree(home, ignore_errors=True)
-            book = load_preview(home / "Library/Caches/Bookworms", workspace, log)
+            book = loader.load(home / "Library/Caches/Bookworms", snapshot)
             for platform, surface, shot in wanted:
                 if platform == "mac":
                     print(f"capturing {label} Mac {surface} {shot.name}", flush=True)
@@ -648,9 +644,9 @@ def main():
     if head == git("rev-parse", "HEAD") and git("status", "--porcelain"):
         sys.exit("Commit or remove the uncommitted changes first: the check captures the HEAD commit.")
     platforms = arguments.platforms.split(",")
-    workspace = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).parent.parent / ".local"
-    if not (workspace / "device-library-refined.json").exists():
-        sys.exit(f"No private preview library in {workspace}; see README-AI.md, Preview with a local library.")
+    snapshot = loader.exporter.testflight_snapshot()
+    if not snapshot:
+        sys.exit("No launch cache from the Mac's TestFlight copy; open it once, signed in, and run again.")
 
     work = ROOT / ".local" / "visual-check"
     bundle = work / head[:9]
@@ -666,9 +662,9 @@ def main():
     try:
         with (bundle / "capture.log").open("w") as log:
             if any(platform == "iphone" for platform, _, _ in wanted):
-                capture_on_iphone(commits, wanted, work, workspace, bundle, log)
+                capture_on_iphone(commits, wanted, work, snapshot, bundle, log)
             if any(platform == "mac" for platform, _, _ in wanted):
-                capture_on_mac(commits, wanted, work, workspace, bundle, log)
+                capture_on_mac(commits, wanted, work, snapshot, bundle, log)
     finally:
         shutil.rmtree(work / "mac-home", ignore_errors=True)
         if not arguments.keep_builds:
