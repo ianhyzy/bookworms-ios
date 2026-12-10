@@ -479,9 +479,9 @@ actor SpineWorker {
     /// With `redesigningLibrary`, the reader's **Redesign all spines** or one model's redesign
     /// from **Saved designs**, when the chosen model designs, the run checks every book with a
     /// cover and designs anew each design the request covers: made before it, by the model it
-    /// names if any, and not customized by the reader (`redesignsAll(_:look:bookID:for:)`). Those books claim their designs as on any run, so
-    /// two devices redesigning the library don't both design a book; a design another device made
-    /// after the date counts as done. When another model designs, the redesign never falls back to
+    /// names if any, and not customized by the reader (`redesignsAll(_:look:bookID:for:)`).
+    /// Those books claim their designs as on any run, so two devices redesigning the library
+    /// don't both design a book; a design another device made after the date counts as done. When another model designs, the redesign never falls back to
     /// it: the run designs as any other would and says that the redesign waits
     /// (`redesignsLibrary(at:)`).
     ///
