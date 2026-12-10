@@ -97,7 +97,8 @@ final class SpineColorsTests: XCTestCase {
 
     func testReplacingADesignKeepsTheReadersCoverEdgeChoice() async throws {
         let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString)
+            .appending(path: "bookworms-edges-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = LocalSpineStore(folder: folder)
         try await store.save(edged())
