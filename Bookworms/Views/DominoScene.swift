@@ -649,13 +649,14 @@ final class DominoScene {
     private static let tearTilt: Float = 0.9986
     /// The hand's size in units, how far its plane's edge floats from the first book's cover,
     /// how far it pokes forward at a push and how long that takes, how long it then takes to
-    /// fade, and how far it hovers for each point the details' book drifts.
+    /// fade, and the height in units of the book whose drift it hovers by: it floats as far as a
+    /// book that tall in the details would.
     private static let handSize: Float = 1.25
     private static let handTipGap: Float = 0.3
     private static let pokeReach: Float = 0.35
     private static let pokeTime: TimeInterval = 0.22
     private static let handFade: TimeInterval = 0.35
-    private static let handDriftScale: Float = 0.008
+    private static let handDriftHeight: CGFloat = 3.04
     /// The least width a tap on the hand counts within, about a fingertip, and how far past
     /// the hand a tap that hits no book still pushes, in points.
     private static let handTouch: CGFloat = 44
@@ -2283,10 +2284,9 @@ final class DominoScene {
         var rotation = simd_quatf(simd_float3x3(columns: (finger, up, normal)))
         var opacity: Float = 1
         if let drift = handDrift {
-            let offset = drift.offset(at: .now)
+            let offset = drift.offset(at: .now, height: Self.handDriftHeight)
             position +=
-                up * Float(-offset.translation.height) * Self.handDriftScale
-                + finger * Float(offset.translation.width) * Self.handDriftScale
+                up * Float(-offset.translation.height) + finger * Float(offset.translation.width)
             rotation = rotation * simd_quatf(angle: Float(offset.yaw), axis: [0, 0, 1])
         }
         if var poke {
