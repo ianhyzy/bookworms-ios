@@ -685,7 +685,8 @@ private struct TurningBook: View {
         let unit = BookProjection(
             width: aspect, height: 1, thickness: thicknessRatio, yaw: BookPose.resting.yaw,
             pitch: BookPose.resting.pitch
-        ).bounds
+        )
+        .bounds
         return min(
             size.width / (unit.width + 2 * Drift.horizontalShare),
             size.height / (unit.height + 2 * Drift.verticalShare))
