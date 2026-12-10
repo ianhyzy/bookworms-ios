@@ -215,7 +215,8 @@ enum SpineSurfaceBuilder {
         else { return result }
         var surface = result.surface
         surface.patchy = true
-        return Result(background: result.background, foreground: result.foreground, surface: surface)
+        return Result(
+            background: result.background, foreground: result.foreground, surface: surface)
     }
 
     static let patchyDistance = 0.30
@@ -229,9 +230,8 @@ enum SpineSurfaceBuilder {
         }
         let labs = cells.map(SpineContrast.lab)
         let rows = labs.count / columns
-        let means = (0..<columns).map { column in
-            meanLab((0..<rows).map { labs[$0 * columns + column] })
-        }
+        let means = (0..<columns)
+            .map { meanLab(stride(from: $0, to: rows * columns, by: columns).map { labs[$0] }) }
         var seeds = (0, 0, -1.0)
         for i in means.indices {
             for j in means.indices where means[i].distance(to: means[j]) > seeds.2 {

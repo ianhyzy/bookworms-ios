@@ -29,7 +29,8 @@ final class SpineColorsTests: XCTestCase {
     // MARK: Cover edge
 
     private func edged(
-        provenance: String? = "model:local", generatedAt: Date = Date(timeIntervalSince1970: 1_000_000)
+        provenance: String? = "model:local",
+        generatedAt: Date = Date(timeIntervalSince1970: 1_000_000)
     ) -> SpineDesignV1 {
         var design = design(provenance: provenance, generatedAt: generatedAt)
         design.surface = SpineSurface(
@@ -56,7 +57,8 @@ final class SpineColorsTests: XCTestCase {
         XCTAssertEqual(edge.withCoverEdge(nil).provenance, "model:local")
 
         // The reader's other tokens stay, and the choice outlasts a provenance that must shrink.
-        let long = edged(provenance: "series-reuse:123456789 model:\(String(repeating: "m", count: 60))")
+        let model = "model:" + String(repeating: "m", count: 60)
+        let long = edged(provenance: "series-reuse:123456789 \(model)")
         let fitted = try XCTUnwrap(long.withCoverEdge(false).provenance)
         XCTAssertLessThanOrEqual(fitted.count, 80)
         XCTAssertEqual(long.withCoverEdge(false).coverEdgeChoice, false)
@@ -69,7 +71,8 @@ final class SpineColorsTests: XCTestCase {
         let solidRuled = SpineSurface(style: "solidRuled", headBoard: "#202020")
         XCTAssertEqual(generated.drawnSurface(coverEdges: true), generated.surface)
         XCTAssertEqual(generated.drawnSurface(coverEdges: false), solidRuled)
-        XCTAssertEqual(generated.withCoverEdge(true).drawnSurface(coverEdges: false), generated.surface)
+        XCTAssertEqual(
+            generated.withCoverEdge(true).drawnSurface(coverEdges: false), generated.surface)
         XCTAssertEqual(generated.withCoverEdge(false).drawnSurface(coverEdges: true), solidRuled)
         // A spine without a cover edge draws as stored.
         XCTAssertNil(design().drawnSurface(coverEdges: false))

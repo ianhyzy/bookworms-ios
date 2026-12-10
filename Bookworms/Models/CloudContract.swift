@@ -1113,7 +1113,8 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
     /// does, but unedited, so a later upgrade may still replace it.
     func upgraded(from design: SpineDesignV1, at date: Date) -> SeriesLookV1 {
         var look = SeriesLookV1(
-            design: design.keepingCoverEdgeChoice(of: storedDesign(bookID: sourceBookID, hashesFrom: nil)),
+            design: design.keepingCoverEdgeChoice(
+                of: storedDesign(bookID: sourceBookID, hashesFrom: nil)),
             key: key, createdAt: createdAt)
         look.remadeAt = date
         return look
