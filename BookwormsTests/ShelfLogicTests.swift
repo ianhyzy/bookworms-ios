@@ -1491,12 +1491,13 @@ final class ShelfLogicTests: XCTestCase {
     private func box(_ pose: PullOutPath.Pose) -> [CGPoint] {
         let size = drawnSize(pose, aspect: 2 / 3)
         let (cosine, sine) = (cos(pose.roll), sin(pose.roll))
-        return [(-1.0, -1.0), (1, -1), (-1, 1), (1, 1)].map { x, y in
-            let (dx, dy) = (x * size.width / 2, y * size.height / 2)
-            return CGPoint(
-                x: pose.center.x + dx * cosine - dy * sine,
-                y: pose.center.y + dx * sine + dy * cosine)
-        }
+        return [(-1.0, -1.0), (1, -1), (-1, 1), (1, 1)]
+            .map { x, y in
+                let (dx, dy) = (x * size.width / 2, y * size.height / 2)
+                return CGPoint(
+                    x: pose.center.x + dx * cosine - dy * sine,
+                    y: pose.center.y + dx * sine + dy * cosine)
+            }
     }
 
     /// The size `pose` draws a book at on screen, before its roll: its projected bounds, scaled.
@@ -1649,7 +1650,8 @@ final class ShelfLogicTests: XCTestCase {
             // The float has hardly begun, so the book has hardly moved across, until the slide is
             // four-fifths done. The float grows the book from its spine's length to the stage's
             // height, which shows how far it has got.
-            let clear = (0...1000).map { Double($0) / 1000 }
+            let clear =
+                (0...1000).map { Double($0) / 1000 }
                 .first { PullOutPath.pull(at: $0) >= 0.8 } ?? 1
             let length = path.upright ? path.home.height : path.home.width
             let floated = (path.pose(at: clear).height - length) / (stage.height - length)
