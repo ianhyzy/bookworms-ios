@@ -645,6 +645,10 @@ struct SpineSurface: Codable, Sendable, Hashable {
     var titleLead: Double? = nil
     /// Optional uppercase `#RRGGBB` tint for the exposed top board edge.
     var headBoard: String? = nil
+    /// `true` when a cover edge splits into two distinct color groups, such as a cap of another
+    /// color (`SpineSurfaceBuilder.isPatchy`), so the spine draws plain cloth unless the reader
+    /// turns its edge on (`SpineDesignV1.drawsCoverEdge(coverEdges:)`); `nil` otherwise.
+    var patchy: Bool? = nil
 
     /// Validates the surface geometry, hex formats, and 3.5:1 WCAG contrast against `foreground`
     /// and `background` (when `grid == nil`) or the sampled title and tail grid zones.

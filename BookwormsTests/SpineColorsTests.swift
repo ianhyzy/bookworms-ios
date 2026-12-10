@@ -81,6 +81,17 @@ final class SpineColorsTests: XCTestCase {
         XCTAssertNoThrow(try drawn.validate())
     }
 
+    /// A patchy edge draws as cloth while the setting is on, and the reader's choice still wins.
+    func testPatchyEdgesDrawAsClothUnlessTheReaderChoosesTheEdge() {
+        var patchy = edged()
+        patchy.surface?.patchy = true
+        let solidRuled = SpineSurface(style: "solidRuled", headBoard: "#202020")
+        XCTAssertFalse(patchy.drawsCoverEdge(coverEdges: true))
+        XCTAssertEqual(patchy.drawnSurface(coverEdges: true), solidRuled)
+        XCTAssertTrue(patchy.withCoverEdge(true).drawsCoverEdge(coverEdges: false))
+        XCTAssertEqual(patchy.withCoverEdge(true).drawnSurface(coverEdges: true), patchy.surface)
+    }
+
     func testReplacingADesignKeepsTheReadersCoverEdgeChoice() async throws {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)

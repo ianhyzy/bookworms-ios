@@ -2328,7 +2328,7 @@ private struct SpineDesignCard: View {
     /// device's **Cover edges** setting.
     @ViewBuilder private func coverEdgeRow(_ design: SpineDesignV1) -> some View {
         let isOn = Binding(
-            get: { design.coverEdgeChoice ?? model.coverEdges },
+            get: { design.drawsCoverEdge(coverEdges: model.coverEdges) },
             set: { choice in
                 Task {
                     do {
