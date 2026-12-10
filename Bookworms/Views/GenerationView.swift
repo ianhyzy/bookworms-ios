@@ -35,6 +35,11 @@ struct GenerationView: View {
         @State private var showsSettings = false
     #endif
 
+    /// The **Cover edges** setting (`AppModel.coverEdges`).
+    private var coverEdges: Binding<Bool> {
+        Binding(get: { model.coverEdges }, set: { model.coverEdges = $0 })
+    }
+
     var body: some View {
         @Bindable var generation = generation
         NavigationStack(path: $path) {
@@ -46,6 +51,10 @@ struct GenerationView: View {
                         SavedDesigns().id(SavedDesigns.scrollID)
                     }
                     designModel
+                    Section {
+                        // Each book's **Spine design** card overrides this for that book.
+                        Toggle("Cover edges on spines", isOn: coverEdges)
+                    }
                     Section {
                         Toggle(isOn: $generation.generatesWhileCharging) {
                             HStack(spacing: 6) {

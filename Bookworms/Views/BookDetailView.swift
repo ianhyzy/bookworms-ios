@@ -2278,6 +2278,9 @@ private struct SpineDesignCard: View {
                 .accessibilityValue(family)
                 Divider()
             }
+            if design.hasCoverEdge {
+                coverEdgeRow(design)
+            }
             colors(shown: shown)
             if shown.isReadable, let saveError {
                 note(saveError, systemImage: "exclamationmark.icloud")
@@ -2317,6 +2320,34 @@ private struct SpineDesignCard: View {
                     .font(.footnote)
                     .foregroundStyle(CardNote())
             }
+        }
+    }
+
+    /// **Cover edge**, which turns the design's cover edge on or off for this book on every
+    /// device (`AppModel.setCoverEdge(_:for:)`); without the reader's choice it shows the
+    /// device's **Cover edges** setting.
+    @ViewBuilder private func coverEdgeRow(_ design: SpineDesignV1) -> some View {
+        let isOn = Binding(
+            get: { design.coverEdgeChoice ?? model.coverEdges },
+            set: { choice in
+                Task {
+                    do {
+                        try await model.setCoverEdge(choice, for: book)
+                        saveError = nil
+                    } catch {
+                        saveError = "Couldn't save the cover edge. Try again later."
+                    }
+                }
+            })
+        if paper != nil {
+            CatalogRow("Cover edge") {
+                Toggle("Cover edge", isOn: isOn)
+                    .labelsHidden()
+                    .ruledRow()
+            }
+        } else {
+            Toggle("Cover edge", isOn: isOn)
+            Divider()
         }
     }
 

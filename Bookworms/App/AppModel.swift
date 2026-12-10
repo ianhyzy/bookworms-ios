@@ -270,7 +270,18 @@ final class AppModel {
 
     func look(for book: CloudBook) -> SpineLook {
         let design = design(for: book)
-        return SpineLook(book: book, design: design, face: fonts.face(for: design))
+        return SpineLook(
+            book: book, design: design, face: fonts.face(for: design), coverEdges: coverEdges)
+    }
+
+    /// The `UserDefaults` key of `coverEdges`.
+    nonisolated static let coverEdgesKey = "BookwormsCoverEdges"
+
+    /// Whether spines draw their cover edges on this device, the **Cover edges** setting: on by
+    /// default. Off draws each cover edge as its design's own cloth, except on books the reader
+    /// set to show it (`SpineDesignV1.drawnSurface(coverEdges:)`).
+    var coverEdges = UserDefaults.standard.object(forKey: AppModel.coverEdgesKey) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(coverEdges, forKey: Self.coverEdgesKey) }
     }
 
     /// The design `book` draws with: its series look, or its series source's design when it
@@ -901,6 +912,29 @@ final class AppModel {
             try recolored.validate()
             apply(recolored)
             try await saveEdit(recolored) { try await store.saveRecolored(recolored) }
+        }
+    }
+
+    /// Shows the reader's cover-edge `choice` on the spine `book` draws and saves it to that
+    /// design (`SpineDesignV1.withCoverEdge(_:)`), or to its series look, as `recolor(_:to:)`
+    /// saves colors. Every app draws the choice, and later designs of the book keep it.
+    ///
+    /// Throws `CompanionError.bookNotInLibrary` when the book has no design, and when the choice
+    /// cannot be saved, after which it stays on screen until the next reload.
+    func setCoverEdge(_ choice: Bool, for book: CloudBook) async throws {
+        guard !isExample else { return }
+        try await savingAfterReload {
+            if let look = drawnLook(of: book) {
+                try await saveLookEdit(.coverEdge(choice), of: look)
+                return
+            }
+            guard let design = savedDesign(for: book) else {
+                throw CompanionError.bookNotInLibrary
+            }
+            let edited = design.withCoverEdge(choice)
+            try edited.validate()
+            apply(edited)
+            try await saveEdit(edited) { try await store.saveCoverEdge(edited) }
         }
     }
 
