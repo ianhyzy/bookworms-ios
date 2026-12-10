@@ -2480,7 +2480,8 @@ final class GenerationTests: XCTestCase {
                     of: book, accountID: accountID, workItemHash: workItemHash, cover: cover,
                     model: model)
             })
-        let checkedAll = await worker.reconcile(mode: .foreground, redesigningAllBefore: request)
+        let checkedAll = await worker.reconcile(
+            mode: .foreground, redesigningLibrary: LibraryRedesign(before: request))
         _ = await LocalRun.updates(of: worker)
         XCTAssertTrue(checkedAll, "The run checked the whole library")
         let stored = try run.stored()
@@ -2501,11 +2502,12 @@ final class GenerationTests: XCTestCase {
             tier: .privateCloudCompute, isAvailable: true, unavailableReason: nil,
             coverReader: .designModel)
         let worker = run.worker(status: applesCloud)
-        let checkedAll = await worker.reconcile(mode: .foreground, redesigningAllBefore: Date())
+        let checkedAll = await worker.reconcile(
+            mode: .foreground, redesigningLibrary: LibraryRedesign(before: Date()))
         let status = await LocalRun.updates(of: worker).statuses.last
         XCTAssertFalse(checkedAll, "The request waits for a later run")
         XCTAssertEqual(try run.stored()[7], pcc, "The old design stays")
-        XCTAssertEqual(status?.error, "To redesign all spines, add an API key.")
+        XCTAssertEqual(status?.error, "To redesign spines, add an API key.")
     }
 
     /// In a look group, a library redesign designs anew only the look's source book, which remakes
@@ -2513,25 +2515,51 @@ final class GenerationTests: XCTestCase {
     func testRedesignAllRemakesOnlyAnUneditedLookThroughItsSource() throws {
         let book = LocalRun.book(7)
         let hash = String(repeating: "c", count: 64)
-        let request = Date()
+        let request = LibraryRedesign(before: Date())
         let saved = LocalRun.design(for: book, coverHash: hash)
         XCTAssertEqual(
-            SpineWorker.redesignsAll(saved, look: nil, bookID: 7, before: request), false)
+            SpineWorker.redesignsAll(saved, look: nil, bookID: 7, for: request), false)
         XCTAssertNil(
             SpineWorker.redesignsAll(
-                saved, look: nil, bookID: 7, before: saved.generatedAt),
+                saved, look: nil, bookID: 7, for: LibraryRedesign(before: saved.generatedAt)),
             "A design made at or after the request stays")
         let look = SeriesLookV1(
             design: saved, key: SeriesLookKey(seriesID: 501, group: "a"),
             createdAt: Date(timeIntervalSince1970: 1_000_000))
         XCTAssertEqual(
-            SpineWorker.redesignsAll(saved, look: look, bookID: 7, before: request), true)
+            SpineWorker.redesignsAll(saved, look: look, bookID: 7, for: request), true)
         XCTAssertNil(
-            SpineWorker.redesignsAll(saved, look: look, bookID: 8, before: request),
+            SpineWorker.redesignsAll(saved, look: look, bookID: 8, for: request),
             "Another member copies the remade look")
         var edited = look
-        edited.editedAt = request
-        XCTAssertNil(SpineWorker.redesignsAll(saved, look: edited, bookID: 7, before: request))
+        edited.editedAt = request.before
+        XCTAssertNil(SpineWorker.redesignsAll(saved, look: edited, bookID: 7, for: request))
+    }
+
+    /// A redesign of one model's spines designs anew only that model's designs, and in a look
+    /// group, only through a source book that model designed.
+    func testRedesignByModelOnlyRemakesThatModelsDesigns() throws {
+        let book = LocalRun.book(7)
+        let hash = String(repeating: "c", count: 64)
+        let before = Date()
+        let saved = LocalRun.design(for: book, coverHash: hash)
+        let byItsModel = LibraryRedesign(before: before, madeBy: saved.madeBy)
+        let byAnother = LibraryRedesign(before: before, madeBy: "Another Model (m-1)")
+        XCTAssertEqual(
+            SpineWorker.redesignsAll(saved, look: nil, bookID: 7, for: byItsModel), false)
+        XCTAssertNil(
+            SpineWorker.redesignsAll(saved, look: nil, bookID: 7, for: byAnother),
+            "Another model's design stays")
+        XCTAssertEqual(
+            SpineWorker.redesignsAll(
+                saved, look: nil, bookID: 7, for: LibraryRedesign(before: before)),
+            false, "Without a model, every model's design is redesigned")
+        let look = SeriesLookV1(
+            design: saved, key: SeriesLookKey(seriesID: 501, group: "a"),
+            createdAt: Date(timeIntervalSince1970: 1_000_000))
+        XCTAssertEqual(
+            SpineWorker.redesignsAll(saved, look: look, bookID: 7, for: byItsModel), true)
+        XCTAssertNil(SpineWorker.redesignsAll(saved, look: look, bookID: 7, for: byAnother))
     }
 
     /// A redesign that the backup model's lasting rejection moved to a weaker tier keeps the
