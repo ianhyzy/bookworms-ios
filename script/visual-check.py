@@ -21,7 +21,7 @@ brief lists the Mac shots as missing.
 
 Each launch saves a picture, and a launch with motion also saves a set of frames as one image,
 because agents read images, not video. The app shows the owner's real library with that day's
-spine designs, from the Mac TestFlight copy's launch cache (`load_preview`), so the bundle stays
+spine designs, from the Mac TestFlight copy's launch cache (`load-preview-data.py`), so the bundle stays
 in the ignored `.local/visual-check/` folder: never commit or publish it.
 
 The bundle's `REVIEW.md` gives a reviewing agent the images and a fixed list of questions.
@@ -49,10 +49,10 @@ from pathlib import Path
 
 import premerge
 
-# The example profile's exporter, whose name has hyphens, so it loads by path.
-_spec = importlib.util.spec_from_file_location("exporter", Path(__file__).with_name("export-example-profile.py"))
-exporter = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(exporter)
+# The preview loader, whose name has hyphens, so it loads by path.
+_spec = importlib.util.spec_from_file_location("loader", Path(__file__).with_name("load-preview-data.py"))
+loader = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(loader)
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = Path(__file__).resolve().parent.relative_to(ROOT)
@@ -296,20 +296,6 @@ def build(sha, work, log, platform, simulator=None):
         sys.exit(f"The {PLATFORMS[platform]} build of {sha[:9]} failed; log {log.name}")
     (products / ".built").touch()
     return app
-
-
-def load_preview(caches, snapshot, log):
-    """Loads the owner's library from the Mac TestFlight copy's launch cache `snapshot`, which
-    holds that day's Production designs, into an app's `Caches/Bookworms` folder as a preview
-    folder, with the copy's cached covers and fonts, and returns the ID of the library's first
-    book. The same loader serves both commits."""
-    shutil.rmtree(caches, ignore_errors=True)
-    caches.mkdir(parents=True)
-    for folder in ("covers", "fonts"):
-        if (snapshot.parent / folder).is_dir():
-            shutil.copytree(snapshot.parent / folder, caches / folder)
-    exporter.export(json.loads(snapshot.read_text()), caches / "preview", preview=True)
-    return json.loads((caches / "preview/library-v1.json").read_text())["sources"][0]["books"][0]["id"]
 
 
 def motion_strip(clip, strip, scratch):
@@ -582,7 +568,7 @@ def capture_on_iphone(commits, wanted, work, snapshot, bundle, log):
             quiet(["xcrun", "simctl", "uninstall", simulator, BUNDLE_ID])
             quiet(["xcrun", "simctl", "install", simulator, app])
             container = quiet(["xcrun", "simctl", "get_app_container", simulator, BUNDLE_ID, "data"]).stdout.strip()
-            book = load_preview(Path(container) / "Library/Caches/Bookworms", snapshot, log)
+            book = loader.load(Path(container) / "Library/Caches/Bookworms", snapshot)
             for platform, surface, shot in wanted:
                 if platform == "iphone":
                     print(f"capturing {label} iPhone {surface} {shot.name}", flush=True)
@@ -612,7 +598,7 @@ def capture_on_mac(commits, wanted, work, snapshot, bundle, log):
             app = build(sha, work, log, "mac")
             home = work / "mac-home"
             shutil.rmtree(home, ignore_errors=True)
-            book = load_preview(home / "Library/Caches/Bookworms", snapshot, log)
+            book = loader.load(home / "Library/Caches/Bookworms", snapshot)
             for platform, surface, shot in wanted:
                 if platform == "mac":
                     print(f"capturing {label} Mac {surface} {shot.name}", flush=True)
@@ -658,7 +644,7 @@ def main():
     if head == git("rev-parse", "HEAD") and git("status", "--porcelain"):
         sys.exit("Commit or remove the uncommitted changes first: the check captures the HEAD commit.")
     platforms = arguments.platforms.split(",")
-    snapshot = exporter.testflight_snapshot()
+    snapshot = loader.exporter.testflight_snapshot()
     if not snapshot:
         sys.exit("No launch cache from the Mac's TestFlight copy; open it once, signed in, and run again.")
 
