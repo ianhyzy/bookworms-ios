@@ -1641,7 +1641,10 @@ final class ShelfLogicTests: XCTestCase {
                 .map { zip($0, $1).map { hypot($1.x - $0.x, $1.y - $0.y) }.max() ?? 0 }
             guard let peak = speeds.max(), let top = speeds.firstIndex(of: peak),
                 let going = speeds.firstIndex(where: { $0 > 0.1 * peak })
-            else { return XCTFail(name) }
+            else {
+                XCTFail(name)
+                continue
+            }
             var reached = 0.0
             for (frame, speed) in speeds.enumerated() where frame >= going && frame <= top {
                 reached = max(reached, speed)
