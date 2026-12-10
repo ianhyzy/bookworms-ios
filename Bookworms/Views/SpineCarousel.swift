@@ -945,8 +945,8 @@ private struct EyeLevelOrder: ViewModifier {
 }
 
 /// A stacked book's slide out of its place while it is pulled (`PullOutPath.slide`), drawn in
-/// the stack over the books around it (`EyeLevelOrder`). Once the book is clear of the stack,
-/// the flight draws it and the stack hides it.
+/// the stack over the books around it (`EyeLevelOrder`). Once the book is almost out and starts
+/// to float (`PullOutPath.floatStart`), the flight draws it and the stack hides it.
 ///
 /// SwiftUI animates `progress`, so the slide follows the flight frame by frame.
 private struct StackSlide: ViewModifier, Animatable {
@@ -968,7 +968,7 @@ private struct StackSlide: ViewModifier, Animatable {
         content
             .scaleEffect(slide.scale)
             .offset(slide.offset)
-            .opacity(progress < PullOutPath.pullEnd ? 1 : 0)
+            .opacity(progress < PullOutPath.floatStart ? 1 : 0)
             .transaction { $0.animation = nil }
     }
 }
@@ -991,6 +991,9 @@ struct StackRoom: GeometryEffect {
     static let stagger = 0.03
     static let opening = Spring(duration: 0.5, bounce: 0.5)
     static let snap = Spring(duration: 0.3, bounce: 0.5)
+    /// How long the books take to open, from the tap, long enough for the books a dozen places
+    /// away to settle. It runs past the book's flight, which only the nearest books show beside.
+    static let openingDuration = 1.1
     /// How long the snap shut runs, long enough for the books a dozen places away to settle.
     static let closingDuration = 0.9
 
@@ -1020,7 +1023,7 @@ struct StackRoom: GeometryEffect {
         guard distance < 0, closing < 1 else { return 0 }
         let places = abs(distance)
         let delay = Double(places - 1) * stagger
-        let opened = value(of: opening, at: room * ShelfPullOut.openingDuration - delay)
+        let opened = value(of: opening, at: room * openingDuration - delay)
         // The snap's overshoot shows as a rebound away from the book, not a dip into it.
         let shut = value(of: snap, at: closing * closingDuration - delay)
         return -(far - (far - near) / CGFloat(places)) * CGFloat(opened * abs(1 - shut))
