@@ -972,7 +972,7 @@ Before a change to how the app looks or moves merges, run `python3 script/visual
 | Desk (`desk`) | The drop of 2025's books, their drop by month, and the gather, each with a motion image; the time frame Desk opens on; and a lifted book's details with the **Back** that returns it, with a motion image | The same |
 | Dominoes (`dominoes`) | A run of August 2025's books, pushed three seconds after the chain stands, with a motion image | The same |
 | Share images (`share`) | The Year in Books, Top Five, Desk, and Tall Stack images, each as the app writes it to `share-debug.png` | The Share section with Year in Books |
-| Spines (`spines`) | The Spines tab, and its toolbar with no sign-in, with a rejected login, and with a failed sync | The Spines section |
+| Spines (`spines`) | The Spines tab, its toolbar with no sign-in, with a rejected login, and with a failed sync, and **Saved designs** with Google Gemini chosen | The Spines section, and **Saved designs** with Google Gemini chosen |
 | Account (`account`) | Share, Library's **Shelf**, and Desk, each with a rejected login's bar | Library's **Shelf** with the sidebar's account row: a username, a rejected login's mark, and no sign-in |
 | Settings (`settings`) | The gear's **Settings** | The Settings window's **General** pane |
 | The tabs without a library (`empty`), and unmapped drawing code | None; the script lists them as not captured | None |

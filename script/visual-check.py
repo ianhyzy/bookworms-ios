@@ -153,6 +153,10 @@ MAC_DOMINOES = DOMINOES + [
 SPINES = [Shot("tab", ["-BookwormsTab", "spines"], 20)] + [
     Shot(name, ["-BookwormsTab", "spines", "-BookwormsLibraryStatus", status], 20)
     for name, status in (("connect", "signedOut"), ("reconnect", "reconnect"), ("problem", "failed"))]
+# **Saved designs** while a provider's model is chosen, which gives each other model's row its
+# redesign button. The launch argument sets the choice for this launch only.
+SAVED_DESIGNS = Shot("saved-designs", ["-BookwormsTab", "spines", "-BookwormsSpinesScroll", "YES",
+                                       "-SpineDesignerProvider", "google"], 20)
 # The iPhone's bar that says a rejected sign-in no longer syncs, on each tab that shows it.
 BANNER = [Shot("share", ["-BookwormsTab", "share", "-BookwormsLibraryStatus", "reconnect"], 30),
           Shot("library", ["-BookwormsTab", "library", "-BookwormsShelfMode", "shelf",
@@ -174,7 +178,7 @@ SHOTS = {
         "dominoes": DOMINOES,
         "share": [Shot(template, ["-BookwormsShareTemplate", template], 40, file="share-debug.png")
                   for template in ("yearInBooks", "topFive", "pile", "tower")],
-        "spines": SPINES,
+        "spines": SPINES + [SAVED_DESIGNS],
         "account": BANNER,
         "settings": [Shot("settings", ["-BookwormsShowSpines", "YES", "-BookwormsShowAccount", "YES"], 20)],
     },
@@ -184,7 +188,7 @@ SHOTS = {
         "desk": DESK,
         "dominoes": MAC_DOMINOES,
         "share": [Shot("studio", ["-BookwormsShareTemplate", "yearInBooks"], 40)],
-        "spines": SPINES[:1],
+        "spines": [SPINES[0], SAVED_DESIGNS],
         "account": SIDEBAR,
         "settings": [Shot("general", ["-BookwormsShowSpines", "YES", "-BookwormsShowSettings", "YES",
                                       "-BookwormsSettingsPane", "general"], 20, window="General")],
