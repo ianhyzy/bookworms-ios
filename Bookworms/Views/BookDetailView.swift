@@ -2401,6 +2401,9 @@ private struct SpineDesignCard: View {
             CatalogRow("Cover edge") {
                 Toggle("Cover edge", isOn: isOn)
                     .labelsHidden()
+                    // A switch has no text, so its bottom sits on the label's baseline, as the
+                    // color wells' do.
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.bottom] - 2 }
                     .ruledRow()
             }
         } else {
