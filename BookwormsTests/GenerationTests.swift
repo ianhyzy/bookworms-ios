@@ -1611,10 +1611,11 @@ final class GenerationTests: XCTestCase {
     /// book's series look with it.
     func testAnUpgradeKeepsTheCoverEdgeChoiceAndUpgradesTheLook() async throws {
         let book = LocalRun.book(7, cover: CoverStub.numbered(7), series: 501, position: 1)
-        let chosen = LocalRun.design(
-            for: book, coverHash: String(repeating: "d", count: 64), provenance: "model:local"
-        )
-        .withCoverEdge(false)
+        let chosen =
+            LocalRun.design(
+                for: book, coverHash: String(repeating: "d", count: 64), provenance: "model:local"
+            )
+            .withCoverEdge(false)
         let key = try XCTUnwrap(SeriesDesigns.lookKey(of: book, link: nil))
         let look = SeriesLookV1(
             design: chosen, key: key, createdAt: Date(timeIntervalSince1970: 1_000_000))
