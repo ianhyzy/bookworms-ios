@@ -12,16 +12,16 @@ import SwiftUI
 @MainActor
 @Observable
 final class ShelfPullOut {
-    /// The opening. It runs at an even pace because `PullOutPath` eases each part of the flight
-    /// itself, so the parts keep their share of the time. The book lands, and the details fade
-    /// in, as it ends, about when a book the Pile lifts lands.
-    static let opening = Animation.linear(duration: openingDuration)
-    /// The opening's length in seconds, which maps the flight's progress to time.
-    nonisolated static let openingDuration = 1.1
-    /// The return, which starts as the details finish fading out and retraces the opening. It
-    /// eases out, so the book leaves the stage at once rather than as slowly as it settled there,
-    /// and slows as it slides into its place.
-    static let returning = Animation.easeOut(duration: 1).delay(0.12)
+    /// The opening's length in seconds, which maps the flight's progress to time. The opening
+    /// runs at an even pace because `PullOutPath` eases each part of the flight itself, so the
+    /// parts keep their share of the time.
+    nonisolated static let openingDuration = 0.8
+    /// The progress at which the details start to fade in, as the book settles on the stage, so
+    /// they are readable about as it lands.
+    nonisolated static let textStart = 0.85
+    /// The return, which starts as the details fade out and retraces the opening. It eases out a
+    /// little, so the book leaves the stage at once rather than as slowly as it settled there.
+    static let returning = Animation.timingCurve(0.15, 0.2, 0.55, 1, duration: 0.7).delay(0.05)
 
     /// The book that is out, from the tap until it is back in its place.
     private(set) var book: CloudBook?
@@ -56,8 +56,8 @@ final class ShelfPullOut {
     /// The book whose neighbors in **Stack** make room for it (`StackRoom`). It is set with
     /// `book` and kept after the book is back, while they close in.
     private(set) var roomID: CloudBook.ID?
-    /// How far the neighbors have opened, from 0 to 1 over the opening. They hold the room while
-    /// the book is out.
+    /// How far the neighbors have opened, from 0 to 1 over `StackRoom.openingDuration`, which
+    /// starts with the flight. They hold the room while the book is out.
     private(set) var room = 0.0
     /// How far the neighbors have closed in, from 0 to 1 over `StackRoom.closingDuration`,
     /// which starts once the book is back in its place.
@@ -116,8 +116,8 @@ final class ShelfPullOut {
         }
     }
 
-    /// Flies the book from its place to the stage, then fades the details in. The flying book
-    /// calls this when it first appears, drawn over its spine.
+    /// Flies the book from its place to the stage, and fades the details in as it settles there.
+    /// The flying book calls this when it first appears, drawn over its spine.
     func fly() {
         guard book != nil, !isOut, !isReturning else { return }
         let revision = revision
@@ -132,12 +132,21 @@ final class ShelfPullOut {
                 end = min(1, max(0, hold))
             }
         #endif
-        withAnimation(Self.opening, completionCriteria: .logicallyComplete) {
-            progress = end
-            room = 1
+        withAnimation(.linear(duration: StackRoom.openingDuration)) { room = 1 }
+        // The flight runs in two even stretches at the same pace, split where the details start
+        // to fade in, so the fade overlaps the book's landing.
+        let settling = min(end, Self.textStart)
+        withAnimation(
+            .linear(duration: Self.openingDuration * max(0, settling - progress)),
+            completionCriteria: .logicallyComplete
+        ) {
+            progress = settling
         } completion: { [self] in
-            guard self.revision == revision, progress == 1 else { return }
-            // As the Pile's details fade in.
+            guard self.revision == revision else { return }
+            withAnimation(.linear(duration: Self.openingDuration * (end - settling))) {
+                progress = end
+            }
+            guard end == 1 else { return }
             withAnimation(.easeOut(duration: 0.25)) { showsText = true }
             AccessibilityNotification.ScreenChanged(nil).post()
             #if DEBUG
@@ -227,14 +236,13 @@ final class ShelfPullOut {
 ///    of the book above, while the books above make a little room (`StackRoom`). The
 ///    stack draws this part itself, over the books around it (`Rest.slidesInStack`). The book
 ///    casts a shadow on the shelf, and the faces' shading fades in.
-/// 2. As the slide ends, the book starts to float to the stage, growing or shrinking to the
-///    stage's height, and to turn from the way it lay (`Rest`) to the details' pose, while a book
-///    from **Stack** stands up from lying on its back. On **Shelf**, the float and the turn start
-///    before the slide has quite ended, so the book never stops, but only once it is almost out
-///    of its place. On **Stack**, the float waits for the slide to end, so the book never moves
-///    across its neighbors while it is still between them, and the turn waits until the shelf
-///    starts to dim: the book first comes on toward the reader, lying level, and only then stands
-///    up, so it never tilts across the books it has just left.
+/// 2. Once the book is mostly out of its place, it starts to float to the stage, growing or
+///    shrinking to the stage's height, and to turn from the way it lay (`Rest`) to the details'
+///    pose, while a book from **Stack** stands up from lying on its back. The float gathers speed
+///    as the slide slows, so the book never stops between the two. On **Stack**, the flight
+///    takes over from the stack's own drawing as the float starts, and the turn waits until the
+///    shelf starts to dim: the book first comes on toward the reader, lying level, and only then
+///    stands up, so it never tilts across the books it has just left.
 /// 3. Once the book is on its way, the shelf dims behind it.
 ///
 /// The return retraces the same path. Progress outside 0...1 leaves the book at that end.
@@ -270,12 +278,14 @@ struct PullOutPath {
     }
 
     /// The progress at which the slide out of the shelf ends.
-    static let pullEnd = 0.3
-    /// The progress at which the float to the stage begins.
-    static let floatStart = 0.22
+    static let pullEnd = 0.42
+    /// The progress at which the float to the stage begins, with the book mostly out of its
+    /// place and still sliding, and at which the flight takes over a book that slides out inside
+    /// the stack (`Rest.slidesInStack`).
+    static let floatStart = 0.24
     /// The progress at which a book from **Shelf** starts to turn, with its shading fully faded
     /// in. A book from **Stack** turns from `veilStart`.
-    static let turnStart = 0.24
+    static let turnStart = 0.26
     /// The progress at which the shelf starts to dim.
     static let veilStart = 0.45
     /// How much larger a spine looks once its book has slid out toward the reader.
@@ -304,9 +314,12 @@ struct PullOutPath {
     }
     /// The progress that a peek (`ShelfPullOut.peek(_:)`) slides a book to: halfway out.
     static let peek = 0.15
-    /// The float gathers speed, then settles gently on the stage.
+    /// The slide gathers speed out of the place and slows only once the float has taken over.
+    static let pullCurve = UnitCurve.bezier(
+        startControlPoint: UnitPoint(x: 0.55, y: 0), endControlPoint: UnitPoint(x: 0.45, y: 1))
+    /// The float gathers speed as the slide slows, then settles gently on the stage.
     static let floatCurve = UnitCurve.bezier(
-        startControlPoint: UnitPoint(x: 0.4, y: 0), endControlPoint: UnitPoint(x: 0.2, y: 1))
+        startControlPoint: UnitPoint(x: 0.25, y: 0), endControlPoint: UnitPoint(x: 0.2, y: 1))
 
     /// The spine's frame in its place.
     let home: CGRect
@@ -338,8 +351,8 @@ struct PullOutPath {
         /// details' camera (`BookProjection.standardDistance`).
         var distance: Double? = nil
         /// Whether the stack draws the book's slide out of its place itself (`slide`), among the
-        /// books making room for it and under the stack's fades. The flight takes over once the
-        /// book is clear of the stack.
+        /// books making room for it and under the stack's fades. The flight takes over as the
+        /// float starts (`floatStart`).
         var slidesInStack = false
     }
 
@@ -358,9 +371,8 @@ struct PullOutPath {
     }
 
     func pose(at progress: Double) -> Pose {
-        let floatStart = upright ? Self.floatStart : Self.pullEnd
         let turnStart = upright ? Self.turnStart : Self.veilStart
-        let float = Self.phase(progress, from: floatStart, to: 1, Self.floatCurve)
+        let float = Self.phase(progress, from: Self.floatStart, to: 1, Self.floatCurve)
         let turn = Self.phase(progress, from: turnStart, to: 1, .easeInOut)
         let lift = Self.phase(progress, from: Self.veilStart, to: 1, .easeInOut)
         let length = upright ? home.height : home.width
@@ -385,8 +397,9 @@ struct PullOutPath {
                 .bounds.width / magnification, rest: rest)
         let pulled = slide.scale / magnification
         let height = Self.mix(length, stage.height, float)
-        // A book that slides out inside the stack shades and casts its shadow once it is out.
-        let outStart = rest.slidesInStack ? Self.pullEnd : 0
+        // A book that slides out inside the stack shades and casts its shadow once the flight
+        // takes it over.
+        let outStart = rest.slidesInStack ? Self.floatStart : 0
         return Pose(
             center: CGPoint(
                 x: Self.mix(home.midX + slide.offset.width, stage.midX, float),
@@ -447,7 +460,7 @@ struct PullOutPath {
     /// How far the book has slid out of its place at `progress`, from 0 in its place to 1 once
     /// it is out.
     static func pull(at progress: Double) -> Double {
-        phase(progress, from: 0, to: pullEnd, .easeInOut)
+        phase(progress, from: 0, to: pullEnd, pullCurve)
     }
 
     /// How far `curve` has gone at `progress` through the part of the flight from `start` to
@@ -658,8 +671,8 @@ private struct PullOutFlight: View, Animatable {
         .scaleEffect(pose.scale)
         .rotationEffect(.radians(pose.roll))
         .position(pose.center)
-        // The stack draws a book that slides out inside it until the book is clear.
-        .opacity(path.rest.slidesInStack && progress < PullOutPath.pullEnd ? 0 : 1)
+        // The stack draws a book that slides out inside it until the float starts.
+        .opacity(path.rest.slidesInStack && progress < PullOutPath.floatStart ? 0 : 1)
         .background {
             // Below and behind the book, as the lamp above the shelf would cast it.
             EllipticalGradient(

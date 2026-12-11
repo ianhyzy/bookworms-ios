@@ -28,22 +28,27 @@ final class GenerationController {
     static let continuedTaskPrefix = "gay.ian.Bookworms.iOS.generate."
     private static let chargingKey = "GeneratesWhileCharging"
     private static let lastRunKey = "LastGenerationRun"
-    private static let redesignAllKey = "RedesignAllBefore"
+    private static let libraryRedesignKey = "LibraryRedesign"
 
     /// The current run's progress, or the last run's saved outcome, because the charging task
     /// runs unseen.
     private(set) var status: WorkerSnapshot
     /// Whether a user-started run is in progress.
     private(set) var isGenerating = false
-    /// When the reader asked to design every spine anew with the chosen model (`redesignAll()`),
-    /// until a run checks the whole library. Every run until then continues the request
-    /// (`SpineWorker.reconcile(mode:redesigning:redesigningAllBefore:)`), so a run that pauses
-    /// or stops, in the app or in the background, leaves the rest to the next one, even after a
-    /// relaunch.
-    private(set) var redesignsAllBefore =
-        UserDefaults.standard.object(forKey: redesignAllKey) as? Date
+    /// The reader's request to design every spine, or one model's spines, anew with the chosen
+    /// model (`redesignAll(madeBy:)`), until a run checks the whole library. Every run until
+    /// then continues the request (`SpineWorker.reconcile(mode:redesigning:redesigningLibrary:)`),
+    /// so a run that pauses or stops, in the app or in the background, leaves the rest to the
+    /// next one, even after a relaunch.
+    private(set) var libraryRedesign: LibraryRedesign? =
+        UserDefaults.standard.data(forKey: libraryRedesignKey)
+        .flatMap { try? JSONDecoder().decode(LibraryRedesign.self, from: $0) }
     {
-        didSet { UserDefaults.standard.set(redesignsAllBefore, forKey: Self.redesignAllKey) }
+        didSet {
+            UserDefaults.standard.set(
+                libraryRedesign.flatMap { try? JSONEncoder().encode($0) },
+                forKey: Self.libraryRedesignKey)
+        }
     }
     /// Whether **Stop** has a run to cancel (`stop()`): a user-started run, or on the Mac the
     /// idle run in progress. iOS runs its charging task unseen, so only a user-started run stops.
@@ -162,14 +167,18 @@ final class GenerationController {
     }
 
     /// Starts a user-requested run that designs every spine anew with the chosen provider's
-    /// cloud model, except the spines the reader customized, unless a run is in progress or
-    /// Apple's models are chosen, which never redesign the library. A request that an earlier
-    /// run left unfinished continues with its own date, so the books it already designed stay.
-    func redesignAll() {
+    /// model, or only the spines that the model `madeBy` made (`SpineDesignV1.madeBy`), except
+    /// the spines the reader customized, unless a run is in progress or Apple's models are
+    /// chosen, which never redesign the library. The same request that an earlier run left
+    /// unfinished continues with its own date, so the books it already designed stay; a
+    /// different one replaces it.
+    func redesignAll(madeBy: String? = nil) {
         guard userRun == nil, !AppModel.shared.isExample,
             SpineDesigner.current.provider != .apple
         else { return }
-        if redesignsAllBefore == nil { redesignsAllBefore = .now }
+        if libraryRedesign == nil || libraryRedesign?.madeBy != madeBy {
+            libraryRedesign = LibraryRedesign(before: .now, madeBy: madeBy)
+        }
         generateNow()
     }
 
@@ -179,11 +188,11 @@ final class GenerationController {
     private func reconcile(
         mode: RunMode, redesigning: (bookID: Int, remakesLook: Bool)? = nil
     ) async {
-        if SpineDesigner.current.provider == .apple { redesignsAllBefore = nil }
-        let before = redesignsAllBefore
+        if SpineDesigner.current.provider == .apple { libraryRedesign = nil }
+        let request = libraryRedesign
         let checkedAll = await worker.reconcile(
-            mode: mode, redesigning: redesigning, redesigningAllBefore: before)
-        if checkedAll, before != nil, redesignsAllBefore == before { redesignsAllBefore = nil }
+            mode: mode, redesigning: redesigning, redesigningLibrary: request)
+        if checkedAll, request != nil, libraryRedesign == request { libraryRedesign = nil }
     }
 
     private func startRun(redesigning: (bookID: Int, remakesLook: Bool)?) {

@@ -236,11 +236,7 @@ struct GenerationView: View {
                 ) {
                     Button("Redesign All Spines") { generation.redesignAll() }
                 } message: {
-                    Text(
-                        SpineDesigner.current.provider == .bookworms
-                            ? "Spines you customized stay as they are. Designs run locally on this Mac."
-                            : "Spines you customized stay as they are. Each spine costs about one request."
-                    )
+                    Text(Self.redesignMessage)
                 }
                 .alert(Self.redesignAllAlertTitle, isPresented: $asksForOtherModel) {
                     Button("OK") {}
@@ -258,10 +254,17 @@ struct GenerationView: View {
         }
     }
 
-    /// The model that **Redesign all spines** designs with: the chosen provider's
-    /// (`SpineWorker.reconcile(mode:redesigning:redesigningAllBefore:)`).
-    private static var redesignModelName: String {
+    /// The model that **Redesign all spines** and a **Saved designs** row's redesign design
+    /// with: the chosen provider's (`SpineWorker.reconcile(mode:redesigning:redesigningLibrary:)`).
+    static var redesignModelName: String {
         ModelTier.backup.name(backup: SpineDesigner.current)
+    }
+
+    /// The message of a library redesign's confirmation.
+    static var redesignMessage: String {
+        SpineDesigner.current.provider == .bookworms
+            ? "Spines you customized stay as they are. Designs run locally on this Mac."
+            : "Spines you customized stay as they are. Each spine costs about one request."
     }
 
     /// The run's progress (`WorkerSnapshot.headline`): while it runs, a bar of its books, the
@@ -512,12 +515,20 @@ struct GenerationView: View {
 /// design replaces another's. Each design names its model in `provenance`, which syncs with it,
 /// so every device counts the same models, such as Google Gemini's designs on a device without
 /// that API key. It counts when the library or its designs change (`AppModel.designRevision`).
+///
+/// While a provider's model is chosen, each other model's row has a button that designs only
+/// that model's spines anew with the chosen model (`GenerationController.redesignAll(madeBy:)`),
+/// so the spines the chosen model already made don't cost another request. With Apple's models
+/// chosen, which never redesign the library, the rows have no button.
 private struct SavedDesigns: View {
     /// The section's ID in the tab's form.
     static let scrollID = "saved-designs"
 
     @Environment(AppModel.self) private var model
+    @Environment(GenerationController.self) private var generation
     @State private var sources: [(name: String, count: Int)] = []
+    /// The row whose redesign waits for the reader's confirmation.
+    @State private var confirming: (name: String, count: Int)?
 
     var body: some View {
         Section {
@@ -528,15 +539,54 @@ private struct SavedDesigns: View {
                 alignment: .leading, spacing: 12
             ) {
                 ForEach(sources, id: \.name) { source in
-                    LabeledContent(source.name) { Text(source.count, format: .number) }
+                    LabeledContent(source.name) {
+                        HStack(spacing: 8) {
+                            Text(source.count, format: .number)
+                            if let chosen = chosenModel, source.name != chosen {
+                                let label = "Redesign \(source.name) spines"
+                                Button(label, systemImage: "arrow.triangle.2.circlepath") {
+                                    confirming = source
+                                }
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(.borderless)
+                                .help(label)
+                                .disabled(generation.status.isRunning)
+                            }
+                        }
+                    }
                 }
             }
         } header: {
             Text("Saved designs").bookHeading()
         }
+        .confirmationDialog(
+            confirming.map(Self.title) ?? "",
+            isPresented: Binding(
+                get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+            titleVisibility: .visible, presenting: confirming
+        ) { source in
+            Button("Redesign Spines") { generation.redesignAll(madeBy: source.name) }
+        } message: { _ in
+            Text(GenerationView.redesignMessage)
+        }
         .onChange(of: model.designRevision, initial: true) {
             sources = GenerationView.designSources(model.books.compactMap(model.design(for:)))
         }
+    }
+
+    /// The chosen provider's model as its designs name it (`SpineDesignV1.madeBy`), whose row
+    /// has no button because **Redesign all spines** covers it; `nil` while Apple's models are
+    /// chosen.
+    private var chosenModel: String? {
+        SpineDesigner.current.provenance.map { ModelTier.designerName(modelToken: $0) }
+    }
+
+    /// The confirmation's title, such as "Redesign 12 Apple on-device model spines with Google
+    /// Gemini with your API key?".
+    private static func title(_ source: (name: String, count: Int)) -> String {
+        let spines = source.count == 1 ? "spine" : "spines"
+        return
+            "Redesign \(source.count) \(source.name) \(spines) with \(GenerationView.redesignModelName)?"
     }
 }
 

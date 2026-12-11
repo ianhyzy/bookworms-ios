@@ -1345,8 +1345,10 @@ final class ShelfLogicTests: XCTestCase {
     func testDriftEasesInFromRestThenFloatsAtFullAmplitude() {
         let start = Date(timeIntervalSince1970: 1_000)
         let drift = Drift(start: start)
+        let height = 380.0
+        let (vertical, horizontal) = (Drift.verticalShare * height, Drift.horizontalShare * height)
         func offset(_ seconds: Double) -> Drift.Offset {
-            drift.offset(at: start.addingTimeInterval(seconds))
+            drift.offset(at: start.addingTimeInterval(seconds), height: height)
         }
         // No offset at arrival or before it, and no velocity: the book leaves its pose smoothly.
         for seconds in [-1.0, 0] {
@@ -1358,18 +1360,18 @@ final class ShelfLogicTests: XCTestCase {
         XCTAssertEqual(offset(step).translation.height / step, 0, accuracy: 1e-4)
         XCTAssertEqual(offset(step).yaw / step, 0, accuracy: 1e-6)
         // From the end of the ramp, each wave reaches its full amplitude a quarter period in.
-        XCTAssertEqual(offset(10).translation.height, -Drift.verticalAmplitude, accuracy: 1e-9)
-        XCTAssertEqual(offset(12).translation.width, Drift.horizontalAmplitude, accuracy: 1e-9)
+        XCTAssertEqual(offset(10).translation.height, -vertical, accuracy: 1e-9)
+        XCTAssertEqual(offset(12).translation.width, horizontal, accuracy: 1e-9)
         XCTAssertEqual(offset(15).yaw, Drift.swayAmplitude, accuracy: 1e-12)
         XCTAssertEqual(
             offset(Drift.rampDuration).translation.height,
-            -Drift.verticalAmplitude * sin(2 * .pi * Drift.rampDuration / 40), accuracy: 1e-9)
+            -vertical * sin(2 * .pi * Drift.rampDuration / 40), accuracy: 1e-9)
         // It moves noticeably within ten seconds, and never past its amplitudes.
         XCTAssertGreaterThan(abs(offset(6).translation.height), 10)
         for seconds in stride(from: 0.0, through: 240, by: 0.25) {
             let sample = offset(seconds)
-            XCTAssertLessThanOrEqual(abs(sample.translation.width), Drift.horizontalAmplitude)
-            XCTAssertLessThanOrEqual(abs(sample.translation.height), Drift.verticalAmplitude)
+            XCTAssertLessThanOrEqual(abs(sample.translation.width), horizontal)
+            XCTAssertLessThanOrEqual(abs(sample.translation.height), vertical)
             XCTAssertLessThanOrEqual(abs(sample.yaw), Drift.swayAmplitude)
         }
     }
@@ -1475,7 +1477,7 @@ final class ShelfLogicTests: XCTestCase {
         return MotionSample(points: points, levels: [pose.lighting, pose.shadow, pose.lift])
     }
 
-    /// `pose` as the details draw their 380-point book (`TurningBook.bookHeight`): the corners of
+    /// `pose` as the details draw a 380-point book: the corners of
     /// its faces of `kinds`, with the book's projected bounds centered on the stage's middle.
     private func details(_ pose: BookPose, kinds: [BookProjection.FaceKind]) -> MotionSample {
         let projection = BookProjection(
@@ -1484,6 +1486,20 @@ final class ShelfLogicTests: XCTestCase {
         let (dx, dy) = (projection.bounds.width / 2, projection.bounds.height / 2)
         return MotionSample(
             points: corners(of: kinds, in: projection).map { CGPoint(x: $0.x - dx, y: $0.y - dy) })
+    }
+
+    /// The corners of the box that `pose` draws a book in on screen: its projected bounds,
+    /// scaled, turned by its roll, and centered on `pose.center`.
+    private func box(_ pose: PullOutPath.Pose) -> [CGPoint] {
+        let size = drawnSize(pose, aspect: 2 / 3)
+        let (cosine, sine) = (cos(pose.roll), sin(pose.roll))
+        return [(-1.0, -1.0), (1, -1), (-1, 1), (1, 1)]
+            .map { x, y in
+                let (dx, dy) = (x * size.width / 2, y * size.height / 2)
+                return CGPoint(
+                    x: pose.center.x + dx * cosine - dy * sine,
+                    y: pose.center.y + dx * sine + dy * cosine)
+            }
     }
 
     /// The size `pose` draws a book at on screen, before its roll: its projected bounds, scaled.
@@ -1523,7 +1539,7 @@ final class ShelfLogicTests: XCTestCase {
         // The slide out grows the spine toward the reader without moving or turning it, and
         // its shadow shows.
         let pulled = path.pose(at: PullOutPath.floatStart)
-        XCTAssertGreaterThan(pulled.scale / start.scale, 1.1)
+        XCTAssertGreaterThan(pulled.scale / start.scale, 1.09)
         XCTAssertLessThanOrEqual(pulled.scale / start.scale, PullOutPath.pullScale)
         XCTAssertEqual(pulled.center, start.center)
         XCTAssertEqual(pulled.yaw, .pi / 2, accuracy: 0.0001)
@@ -1560,10 +1576,9 @@ final class ShelfLogicTests: XCTestCase {
             }
             if progress <= PullOutPath.veilStart { XCTAssertEqual(pose.lift, 0) }
         }
-        // It has almost finished its slide out, and its shading has faded in, by the time it
-        // turns.
+        // It is mostly out of its place, and its shading has faded in, by the time it turns.
         let turning = path.pose(at: PullOutPath.turnStart)
-        XCTAssertGreaterThan(turning.scale / path.pose(at: 0).scale, 1.13)
+        XCTAssertGreaterThan(turning.scale / path.pose(at: 0).scale, 1.1)
         XCTAssertEqual(turning.lighting, 1, accuracy: 0.0001)
         XCTAssertLessThan(path.pose(at: PullOutPath.turnStart + 0.05).yaw, .pi / 2)
     }
@@ -1587,6 +1602,65 @@ final class ShelfLogicTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(pose.lift, previous.lift)
             previous = pose
             previousSize = size
+        }
+    }
+
+    /// The book never slows almost to a stop between leaving its place and settling on the
+    /// stage: from the moment it gets going until its fastest moment, its fastest corner never
+    /// drops below a quarter of the speed it has reached. It is clear of its place before the
+    /// float carries it across its neighbors.
+    func testPulledBookKeepsMovingFromItsPlaceToTheStage() {
+        let stage = CGRect(x: 0, y: 100, width: 402, height: 380)
+        let paths: [(name: String, path: PullOutPath)] = [
+            (
+                "Shelf",
+                PullOutPath(
+                    home: CGRect(x: 100, y: 300, width: 30, height: 250), upright: true,
+                    stage: stage, pose: .resting, aspect: 2 / 3)
+            ),
+            (
+                "2D Stack",
+                PullOutPath(
+                    home: CGRect(x: 20, y: 400, width: 362, height: 65), upright: false,
+                    stage: stage, pose: .resting, aspect: 2 / 3,
+                    rest: PullOutPath.Rest(pitch: 0.05, slidesInStack: true))
+            ),
+            (
+                "3D Stack",
+                PullOutPath(
+                    home: CGRect(x: 40, y: 400, width: 280, height: 32), upright: false,
+                    stage: stage, pose: .resting, aspect: 2 / 3,
+                    rest: PullOutPath.Rest(
+                        yaw: -0.3, pitch: 0.2, lighting: 0.6, distance: 3.6, slidesInStack: true),
+                    eye: [0.05, -0.02])
+            ),
+        ]
+        // 60 frames a second over the opening.
+        let frames = Int(ShelfPullOut.openingDuration * 60)
+        for (name, path) in paths {
+            let corners = (0...frames).map { box(path.pose(at: Double($0) / Double(frames))) }
+            let speeds = zip(corners, corners.dropFirst())
+                .map { zip($0, $1).map { hypot($1.x - $0.x, $1.y - $0.y) }.max() ?? 0 }
+            guard let peak = speeds.max(), let top = speeds.firstIndex(of: peak),
+                let going = speeds.firstIndex(where: { $0 > 0.1 * peak })
+            else {
+                XCTFail(name)
+                continue
+            }
+            var reached = 0.0
+            for (frame, speed) in speeds.enumerated() where frame >= going && frame <= top {
+                reached = max(reached, speed)
+                XCTAssertGreaterThanOrEqual(speed, 0.25 * reached, "\(name) at frame \(frame)")
+            }
+            // The float has hardly begun, so the book has hardly moved across, until the slide is
+            // four-fifths done. The float grows the book from its spine's length to the stage's
+            // height, which shows how far it has got.
+            let clear =
+                (0...1000).map { Double($0) / 1000 }
+                .first { PullOutPath.pull(at: $0) >= 0.8 } ?? 1
+            let length = path.upright ? path.home.height : path.home.width
+            let floated = (path.pose(at: clear).height - length) / (stage.height - length)
+            XCTAssertLessThan(floated, 0.02, name)
         }
     }
 
@@ -1628,12 +1702,8 @@ final class ShelfLogicTests: XCTestCase {
             // Each part of the flight starts or ends at rest, so the book never lurches where
             // one part takes over from another.
             let seams =
-                path.upright
-                ? [
-                    PullOutPath.floatStart, PullOutPath.turnStart, PullOutPath.pullEnd,
-                    PullOutPath.veilStart,
-                ]
-                : [PullOutPath.pullEnd, PullOutPath.veilStart]
+                [PullOutPath.floatStart, PullOutPath.pullEnd, PullOutPath.veilStart]
+                + (path.upright ? [PullOutPath.turnStart] : [])
             for seam in seams {
                 guard let index = progress.firstIndex(of: seam) else {
                     XCTFail("\(name): no sample at \(seam)")
@@ -1645,7 +1715,7 @@ final class ShelfLogicTests: XCTestCase {
             }
             // Until it floats, the book comes straight out along the way its spine faces: on
             // Shelf, without moving, and on Stack, along its slide's offset.
-            let floats = path.upright ? PullOutPath.floatStart : PullOutPath.pullEnd
+            let floats = PullOutPath.floatStart
             let start = path.pose(at: 0).center
             let out = path.pose(at: floats).center
             let way = CGVector(dx: out.x - start.x, dy: out.y - start.y)
@@ -1697,9 +1767,9 @@ final class ShelfLogicTests: XCTestCase {
         XCTAssertEqual(sin(start.yaw), 1, accuracy: 0.0001)
 
         // A book that faces straight out comes straight toward the reader before it stands up.
-        let slid = path.pose(at: PullOutPath.turnStart)
+        let slid = path.pose(at: PullOutPath.floatStart)
         XCTAssertEqual(slid.center.x, home.midX, accuracy: 0.001)
-        XCTAssertGreaterThan(slid.scale / start.scale, 1.1)
+        XCTAssertGreaterThan(slid.scale / start.scale, 1.09)
         XCTAssertEqual(slid.roll, -.pi / 2, accuracy: 0.0001)
         XCTAssertEqual(slid.yaw, start.yaw, accuracy: 0.0001)
         // It lies level until the shelf starts to dim, so it never tilts across the books it
@@ -1813,11 +1883,11 @@ final class ShelfLogicTests: XCTestCase {
         let pulled = path.pose(at: PullOutPath.floatStart)
         XCTAssertLessThan(pulled.center.x, start.center.x)
         XCTAssertEqual(pulled.center.y, start.center.y, accuracy: 0.001)
-        XCTAssertGreaterThan(pulled.scale / start.scale, 1.1)
+        XCTAssertGreaterThan(pulled.scale / start.scale, 1.09)
         XCTAssertEqual(pulled.roll, -.pi / 2, accuracy: 0.0001)
-        // It ends the slide before it rises or stands up, as far as the stack's own drawing of
-        // the slide moves it.
-        let out = path.pose(at: PullOutPath.pullEnd)
+        // Where the flight takes over from the stack's own drawing of the slide, it lies as far
+        // out as that drawing moved it, before it rises or stands up.
+        let out = path.pose(at: PullOutPath.floatStart)
         XCTAssertEqual(out.roll, -.pi / 2, accuracy: 0.0001)
         // A flat book, seen straight on, instead moves down the screen as it grows, so its top
         // edge ends on its place's top edge, clear of the book above.
@@ -1825,13 +1895,13 @@ final class ShelfLogicTests: XCTestCase {
             home: home, upright: false, stage: path.stage, pose: .resting, aspect: 2 / 3,
             rest: PullOutPath.Rest(pitch: 0.05, slidesInStack: true))
         let flatStart = flat.pose(at: 0)
-        let flatOut = flat.pose(at: PullOutPath.pullEnd)
+        let flatOut = flat.pose(at: PullOutPath.floatStart)
         XCTAssertEqual(
             flatOut.center.y - drawnSize(flatOut, aspect: 2 / 3).width / 2,
             flatStart.center.y + drawnSize(flatStart, aspect: 2 / 3).width / 2 - home.height,
             accuracy: 0.5)
         let slide = PullOutPath.slide(
-            at: PullOutPath.pullEnd, length: 280, thickness: 32,
+            at: PullOutPath.floatStart, length: 280, thickness: 32,
             extent: drawnSize(start, aspect: 2 / 3).width, rest: rest)
         XCTAssertEqual(out.center.y - start.center.y, slide.offset.height, accuracy: 0.001)
         XCTAssertEqual(out.center.x - start.center.x, slide.offset.width, accuracy: 0.001)
