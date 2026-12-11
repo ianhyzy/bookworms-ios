@@ -179,11 +179,23 @@ enum BindingStyle {
     /// Publishers deckle mostly literary fiction and classics, and even then rarely, so one in
     /// five of the books whose genres name either has a deckle edge, and no other book does.
     init(of book: CloudBook) {
-        let literary = (book.genres ?? []).contains { genre in
-            let name = genre.lowercased()
-            return name.contains("literary") || name.contains("classic")
-        }
-        self = literary && ShareStyle.unit(0, book.id, 77) < 0.2 ? .deckle : .rounded
+        self = Self.isLiterary(book) && ShareStyle.unit(0, book.id, 77) < 0.2 ? .deckle : .rounded
+    }
+
+    /// Genres that mark literary fiction or a classic. A Hardcover genre can join several with
+    /// separators, such as "Fiction; Literary" or "FICTION/Classics", so each part counts alone,
+    /// and genres such as "LitRPG (Literary Role-Playing Game)" or "Literary Criticism" don't.
+    private static let literaryGenres: Set<String> = [
+        "literary", "literary fiction", "classic", "classics", "classic literature",
+        "classical fiction",
+    ]
+
+    static func isLiterary(_ book: CloudBook) -> Bool {
+        let parts = (book.genres ?? [])
+            .flatMap {
+                $0.lowercased().split(whereSeparator: { ";/|:,".contains($0) })
+            }
+        return parts.contains { literaryGenres.contains($0.trimmingCharacters(in: .whitespaces)) }
     }
 }
 
@@ -381,7 +393,8 @@ struct BoundBookModel {
             // or out, up to 0.45 mm behind the trimmed line, with soft steps between them.
             let deckle = hard && style == .deckle
             let strips = deckle ? max(10, Int(2 * half / 1.25)) : hollow > 0 ? 10 : 1
-            let curve: [Double] = (0...strips).map { -half + 2 * half * Double($0) / Double(strips) }
+            let curve: [Double] = (0...strips)
+                .map { -half + 2 * half * Double($0) / Double(strips) }
             var roughness: [Double] = []
             var seed: UInt32 = UInt32(truncatingIfNeeded: book.id) &* 2_654_435_761 | 1
             for index in curve.indices {
