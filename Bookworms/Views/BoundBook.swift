@@ -176,14 +176,14 @@ enum BindingStyle {
     /// A rounded spine with an untrimmed, rough fore edge.
     case deckle
 
-    /// Publishers deckle mostly literary fiction and classics, so about half of the books whose
-    /// genres name either have a deckle edge, and no other book does.
+    /// Publishers deckle mostly literary fiction and classics, and even then rarely, so one in
+    /// five of the books whose genres name either has a deckle edge, and no other book does.
     init(of book: CloudBook) {
         let literary = (book.genres ?? []).contains { genre in
             let name = genre.lowercased()
             return name.contains("literary") || name.contains("classic")
         }
-        self = literary && ShareStyle.unit(0, book.id, 77) < 0.5 ? .deckle : .rounded
+        self = literary && ShareStyle.unit(0, book.id, 77) < 0.2 ? .deckle : .rounded
     }
 }
 
