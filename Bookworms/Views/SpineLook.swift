@@ -216,7 +216,9 @@ struct SpineLook: Equatable, Sendable {
     var isCondensed: Bool
     var surface: SpineSurface? = nil
 
-    init(book: CloudBook, design: SpineDesignV1?, face: FontFace?) {
+    /// `coverEdges` is the device's **Cover edges on spines** setting (`AppModel.coverEdges`),
+    /// which the design's own choice overrides (`SpineDesignV1.drawnSurface(coverEdges:)`).
+    init(book: CloudBook, design: SpineDesignV1?, face: FontFace?, coverEdges: Bool = true) {
         if let design, let background = ColorValue(hex: design.backgroundHex),
             let foreground = ColorValue(hex: design.foregroundHex),
             let accent = ColorValue(hex: design.accentHex)
@@ -230,7 +232,7 @@ struct SpineLook: Equatable, Sendable {
             uppercase = design.uppercase
             isCondensed =
                 design.fontFamily.flatMap(SpineFamily.init(rawValue:))?.style == .condensedSans
-            surface = design.surface
+            surface = design.drawnSurface(coverEdges: coverEdges)
             return
         }
         // The Apple TV's fallback cloths and faces (`SpineStyle.fallback`), keyed by series so a

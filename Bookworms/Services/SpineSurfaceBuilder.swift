@@ -189,19 +189,74 @@ enum SpineSurfaceBuilder {
                 image: image, trim: trim, seams: seams,
                 preferredInk: modelInk, headBoardHex: headBoardHex)
         {
-            return banded
+            return markingPatchy(banded)
         }
 
         // Default for illustrated / gradient / photographic covers -> extendedEdge.
         if let extended = buildExtendedEdge(
             image: image, trim: trim, preferredInk: modelInk, headBoardHex: headBoardHex)
         {
-            return extended
+            return markingPatchy(extended)
         }
 
         return solidResult(
             modelCloth: modelCloth, modelInk: modelInk, headBoardHex: headBoardHex,
             checkChromatic: false)
+    }
+
+    /// Marks `result`'s edge surface `patchy` when its grid columns split into two color groups
+    /// at least `patchyDistance` apart in OKLab, the smaller group covering `patchyShare` of the
+    /// spine, such as a cap of another color at one end. In a review of 451 cover edges, these
+    /// thresholds caught 23 edges that looked worse than cloth, such as The Fortress of
+    /// Solitude's, and 4 that looked better.
+    private static func markingPatchy(_ result: Result) -> Result {
+        guard let grid = result.surface.grid, let columns = result.surface.columns,
+            isPatchy(grid.compactMap(ColorValue.init(hex:)), columns: columns)
+        else { return result }
+        var surface = result.surface
+        surface.patchy = true
+        return Result(
+            background: result.background, foreground: result.foreground, surface: surface)
+    }
+
+    static let patchyDistance = 0.30
+    static let patchyShare = 0.10...0.45
+
+    /// Splits the grid's column means (head to tail) into two groups with 2-means, seeded with
+    /// the two farthest columns, and tests the groups' distance and the smaller group's share.
+    static func isPatchy(_ cells: [ColorValue], columns: Int) -> Bool {
+        guard columns >= 2, !cells.isEmpty, cells.count.isMultiple(of: columns) else {
+            return false
+        }
+        let labs = cells.map(SpineContrast.lab)
+        let rows = labs.count / columns
+        let means = (0..<columns)
+            .map { meanLab(stride(from: $0, to: rows * columns, by: columns).map { labs[$0] }) }
+        var seeds = (0, 0, -1.0)
+        for i in means.indices {
+            for j in means.indices where means[i].distance(to: means[j]) > seeds.2 {
+                seeds = (i, j, means[i].distance(to: means[j]))
+            }
+        }
+        var centers = [means[seeds.0], means[seeds.1]]
+        var inSecond = [Bool](repeating: false, count: columns)
+        for _ in 0..<10 {
+            inSecond = means.map { $0.distance(to: centers[0]) > $0.distance(to: centers[1]) }
+            for group in [false, true] {
+                let members = means.indices.filter { inSecond[$0] == group }.map { means[$0] }
+                if !members.isEmpty { centers[group ? 1 : 0] = meanLab(members) }
+            }
+        }
+        let share = Double(inSecond.filter(\.self).count) / Double(columns)
+        return centers[0].distance(to: centers[1]) >= patchyDistance
+            && patchyShare.contains(min(share, 1 - share))
+    }
+
+    private static func meanLab(_ labs: [SpineContrast.Lab]) -> SpineContrast.Lab {
+        let count = Double(labs.count)
+        return SpineContrast.Lab(
+            l: labs.map(\.l).reduce(0, +) / count, a: labs.map(\.a).reduce(0, +) / count,
+            b: labs.map(\.b).reduce(0, +) / count)
     }
 
     /// Gently caps OKLab chroma so spine textures and accents stay within dyed-cloth saturation.

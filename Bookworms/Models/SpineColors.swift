@@ -127,16 +127,81 @@ extension SpineDesignV1 {
         return fitted(kept + [readerFontToken])
     }
 
+    // MARK: Cover edge
+
+    /// The `provenance` tokens of the reader's cover-edge choice for a design whose `surface` is
+    /// a cover edge (`extendedEdge` or `bandedEdge`): `reader-edge` draws the edge, and
+    /// `reader-solid` draws the design's own cloth (`backgroundHex`) as plain ruled cloth
+    /// (`drawnSurface(coverEdges:)`). The surface itself stays in the record, so turning the edge
+    /// back on restores it, and every app reads the choice from the design without a change to
+    /// the record's fields.
+    static let readerEdgeToken = "reader-edge"
+    static let readerSolidToken = "reader-solid"
+    private static let coverEdgeTokens: Set<String> = [readerEdgeToken, readerSolidToken]
+
+    /// The reader's cover-edge choice: `true` for the edge, `false` for solid cloth, or `nil`
+    /// when the reader hasn't chosen, so `drawsCoverEdge(coverEdges:)` decides.
+    var coverEdgeChoice: Bool? {
+        let tokens = provenance?.split(separator: " ") ?? []
+        if tokens.contains(where: { $0 == Self.readerEdgeToken }) { return true }
+        if tokens.contains(where: { $0 == Self.readerSolidToken }) { return false }
+        return nil
+    }
+
+    /// Whether the design's surface is a cover edge, which the reader can turn off.
+    var hasCoverEdge: Bool {
+        surface.map { $0.style == "extendedEdge" || $0.style == "bandedEdge" } ?? false
+    }
+
+    /// Whether a cover edge draws: the reader's choice, else `coverEdges`, the device's
+    /// setting, which a patchy edge (`SpineSurface.patchy`) doesn't follow.
+    func drawsCoverEdge(coverEdges: Bool) -> Bool {
+        coverEdgeChoice ?? (coverEdges && surface?.patchy != true)
+    }
+
+    /// The surface to draw: the stored one, or, when `drawsCoverEdge(coverEdges:)` turns a cover
+    /// edge off, plain ruled cloth in `backgroundHex` that keeps the edge's top-board tint.
+    /// `backgroundHex` already reads against the lettering, because the builder checks it for
+    /// readers that ignore `surface`.
+    func drawnSurface(coverEdges: Bool) -> SpineSurface? {
+        guard let surface, hasCoverEdge, !drawsCoverEdge(coverEdges: coverEdges) else {
+            return surface
+        }
+        return SpineSurface(style: "solidRuled", headBoard: surface.headBoard)
+    }
+
+    /// Returns this design with the reader's cover-edge `choice`, or with none for `nil`.
+    func withCoverEdge(_ choice: Bool?) -> SpineDesignV1 {
+        var design = self
+        design.provenance = Self.coverEdgeProvenance(provenance, choice)
+        return design
+    }
+
+    /// This design carrying `existing`'s cover-edge choice, for a save that replaces `existing`,
+    /// such as a redesign or a better tier's design, so the reader's choice outlasts it.
+    func keepingCoverEdgeChoice(of existing: SpineDesignV1?) -> SpineDesignV1 {
+        guard let choice = existing?.coverEdgeChoice, coverEdgeChoice == nil else { return self }
+        return withCoverEdge(choice)
+    }
+
+    /// `provenance` with `choice`'s token in place of any cover-edge token.
+    static func coverEdgeProvenance(_ provenance: String?, _ choice: Bool?) -> String? {
+        let kept = (provenance?.split(separator: " ").map(String.init) ?? [])
+            .filter { !coverEdgeTokens.contains($0) }
+        let token = choice.map { $0 ? readerEdgeToken : readerSolidToken }
+        return fitted(kept + [token].compactMap { $0 })
+    }
+
     /// `tokens` as a `provenance` of at most 80 characters, or `nil` without a token. To fit,
-    /// the reader's tokens (`generatedColorsPrefix`, `readerFontToken`) stay, other tokens such
-    /// as `series-reuse` go first, and the model token is shortened last, so the design keeps its
-    /// tier (`tier`): a shortened token still names a backup model.
+    /// the reader's tokens (`generatedColorsPrefix`, `readerFontToken`, the cover-edge tokens)
+    /// stay, other tokens such as `series-reuse` go first, and the model token is shortened last,
+    /// so the design keeps its tier (`tier`): a shortened token still names a backup model.
     private static func fitted(_ tokens: [String]) -> String? {
         var tokens = tokens.filter { !$0.isEmpty }
         func joined() -> String { tokens.joined(separator: " ") }
         func isProtected(_ token: String) -> Bool {
             token.hasPrefix("model:") || token.hasPrefix(generatedColorsPrefix)
-                || token == readerFontToken
+                || token == readerFontToken || coverEdgeTokens.contains(token)
         }
         while joined().count > 80, let other = tokens.firstIndex(where: { !isProtected($0) }) {
             tokens.remove(at: other)

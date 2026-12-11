@@ -728,9 +728,14 @@ actor SpineWorker {
                         let outcome = try finished.outcome.get()
                         // The design iCloud holds for the book after this check.
                         var kept = outcome.design
-                        if case .save(let made, let source, let replacing, let base, let standIn) =
+                        // Whether iCloud holds this run's design for the book.
+                        var won = false
+                        if case .save(let fresh, let source, let replacing, let base, let standIn) =
                             outcome
                         {
+                            // The reader's cover-edge choice on the design the check read stays,
+                            // as the store keeps it, so `kept` equals `made` when `made` wins.
+                            let made = fresh.keepingCoverEdgeChoice(of: base)
                             guard try await store.isStillCurrent(context, book: book) else {
                                 group.cancelAll()
                                 return true
@@ -741,6 +746,7 @@ actor SpineWorker {
                             kept = try await store.save(
                                 made, replacing: redesigned != nil || replacing,
                                 ifUnchangedFrom: base)
+                            won = kept == made
                             continuation.yield(.saved(kept))
                             bookDesigns[book.id] = kept
                             checkedBooks.insert(book.id)
@@ -748,9 +754,7 @@ actor SpineWorker {
                             // because a later run designs the book again and Private Cloud
                             // Compute's looks stay. `standIn` is the stand-in that a redo
                             // replaces.
-                            if source == .new || source == .standIn && remakesLook,
-                                kept == made
-                            {
+                            if source == .new || source == .standIn && remakesLook, won {
                                 await saveLook(
                                     from: made, for: book, replacing: remakesLook,
                                     standIn: standIn)
@@ -766,9 +770,8 @@ actor SpineWorker {
                         // move, such as one the reader edited during the check, so a later check
                         // moves it.
                         var checksSoon = false
-                        if case .save(let made, _, _, _, _) = outcome {
-                            checksSoon =
-                                kept.awaitsFont || kept != made && kept.workItemHash != workHash
+                        if case .save = outcome {
+                            checksSoon = kept.awaitsFont || !won && kept.workItemHash != workHash
                         }
                         // A new design from a lower tier records that tier, which a better tier
                         // replaces. A stand-in for the backup model records the backup as the
@@ -782,8 +785,8 @@ actor SpineWorker {
                         {
                             designed = true
                             if let run = runModel?.tier, made.tier < run { tier = made.tier }
-                            if source == .standIn, kept == made, !remakesLook {
-                                standIn = (made, .backup)
+                            if source == .standIn, won, !remakesLook {
+                                standIn = (kept, .backup)
                             }
                         }
                         // A check that keeps the stand-in, such as a run at Private Cloud

@@ -327,6 +327,43 @@ final class SpineSurfaceTests: XCTestCase {
 
     // MARK: - A1.3 SpineSurfaceBuilder Classifier & Validation
 
+    /// An edge with a cap of another color at each end, like The Fortress of Solitude's, is
+    /// patchy; a smooth gradient and an edge whose cap is under a tenth of the spine are not.
+    func testPatchyRuleCatchesCapsButNotGradients() throws {
+        func grid(_ column: (Int) -> ColorValue) -> [ColorValue] {
+            (0..<3).flatMap { _ in (0..<34).map(column) }
+        }
+        let brick = try XCTUnwrap(ColorValue(hex: "#7A3B2A"))
+        let sky = try XCTUnwrap(ColorValue(hex: "#9FCBE0"))
+        let sand = try XCTUnwrap(ColorValue(hex: "#D8B070"))
+        let capped = grid { $0 < 5 ? brick : $0 >= 29 ? sand : sky }
+        XCTAssertTrue(SpineSurfaceBuilder.isPatchy(capped, columns: 34))
+        let thinCap = grid { $0 < 3 ? brick : sky }
+        XCTAssertFalse(SpineSurfaceBuilder.isPatchy(thinCap, columns: 34))
+        let gradient = grid {
+            ColorValue(red: 20 + 40 * $0 / 33, green: 40 + 50 * $0 / 33, blue: 90 + 60 * $0 / 33)
+        }
+        XCTAssertFalse(SpineSurfaceBuilder.isPatchy(gradient, columns: 34))
+
+        // The builder marks only patchy edges.
+        let cover = try makeImage(width: 200, height: 300) { _, y in
+            let t = Double(y) / 299
+            return (UInt8(20 + 120 * t), UInt8(40 + 130 * t), UInt8(90 + 140 * t))
+        }
+        let ink = try XCTUnwrap(ColorValue(hex: "#F6F4EE"))
+        let cloth = try XCTUnwrap(ColorValue(hex: "#28406E"))
+        let built = try XCTUnwrap(
+            SpineSurfaceBuilder.build(from: cover, modelCloth: cloth, modelInk: ink))
+        XCTAssertNotEqual(built.surface.style, "solidRuled")
+        XCTAssertNil(built.surface.patchy)
+        let cappedCover = try makeImage(width: 200, height: 300) { _, y in
+            y < 60 ? (122, 59, 42) : (159, 203, 224)
+        }
+        let marked = try XCTUnwrap(
+            SpineSurfaceBuilder.build(from: cappedCover, modelCloth: cloth, modelInk: ink))
+        XCTAssertEqual(marked.surface.patchy, true)
+    }
+
     func testFlatCoverProducesSolidRuledAndPreservesChromaticInk() throws {
         let cover = try makeImage(width: 160, height: 240) { _, _ in (244, 239, 228) }
         let cloth = try XCTUnwrap(ColorValue(hex: "#F4EFE4"))

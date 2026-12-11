@@ -28,9 +28,11 @@ protocol SpineStore: Sendable {
     func claimDesign(accountID: String, bookID: Int) async -> Bool
     /// Saves `design` unless the saved design outlasts it (`SpineDesignV1.outlasts(_:replacing:)`),
     /// such as one that another device's run saved first at the same tier, or from a capable
-    /// model, and returns the design the book keeps: `design`, or the saved design. A saved
-    /// design of another contract version throws `CompanionError.unsupportedCloudData`, even
-    /// with `replacing`.
+    /// model, and returns the design the book keeps: `design`, carrying the saved design's
+    /// cover-edge choice (`SpineDesignV1.keepingCoverEdgeChoice(of:)`), or the saved design. The
+    /// generation worker applies the same choice before it saves, so a design that wins comes
+    /// back equal to the one it saved. A saved design of another contract version throws
+    /// `CompanionError.unsupportedCloudData`, even with `replacing`.
     ///
     /// With `base`, the book's saved design as the caller read it, a saved design that is no
     /// longer `base` also stays, such as `base` with colors or a font the reader chose since the
@@ -49,6 +51,10 @@ protocol SpineStore: Sendable {
     /// saved colors and every other field, as `saveRecolored(_:)` does. Throws
     /// `CompanionError.designChanged` when the book has no saved design.
     func saveRefonted(_ design: SpineDesignV1) async throws
+    /// Saves `design`'s cover-edge choice (`SpineDesignV1.coverEdgeChoice`), the reader's, to the
+    /// book's saved design, keeping every other field, as `saveRecolored(_:)` does. Throws
+    /// `CompanionError.designChanged` when the book has no saved design.
+    func saveCoverEdge(_ design: SpineDesignV1) async throws
     /// Saves the reader's cover for a book, replacing an earlier choice.
     func save(_ choice: CoverChoiceV1) async throws
     /// Deletes the reader's cover choice for a book, which restores its default cover.
@@ -276,42 +282,46 @@ actor LocalSpineStore: SpineStore {
                 return saved
             }
         }
-        all[name] = design
+        let kept = design.keepingCoverEdgeChoice(of: all[name])
+        all[name] = kept
         try write(all, "spine-designs-v1.json")
-        return design
+        return kept
     }
 
     func saveRecolored(_ design: SpineDesignV1) async throws {
-        try design.validate()
         guard let colors = design.colors else { throw CompanionError.invalidDesign }
-        let name = CloudContract.designRecordName(
-            accountID: design.accountID, bookID: design.bookID)
-        var all = try designs()
-        guard let saved = all[name] else {
-            throw CompanionError.designChanged
-        }
-        // Keeps the saved font, as `CloudSpineStore` does.
-        let recolored = saved.recolored(colors)
-        try recolored.validate()
-        all[name] = recolored
-        try write(all, "spine-designs-v1.json")
+        try saveReaderEdit(of: design) { $0.recolored(colors) }
     }
 
     func saveRefonted(_ design: SpineDesignV1) async throws {
-        try design.validate()
         guard let family = design.fontFamily else { throw CompanionError.invalidDesign }
+        try saveReaderEdit(of: design) {
+            $0.refonted(
+                family: family, postScriptName: design.fontPostScriptName,
+                instanceWeight: design.instanceWeight, typeface: design.typeface)
+        }
+    }
+
+    func saveCoverEdge(_ design: SpineDesignV1) async throws {
+        let choice = design.coverEdgeChoice
+        try saveReaderEdit(of: design) { $0.withCoverEdge(choice) }
+    }
+
+    /// Saves the reader's edit, which `edit` applies to the saved design, keeping its other
+    /// fields, as `CloudSpineStore` does.
+    private func saveReaderEdit(
+        of design: SpineDesignV1, _ edit: (SpineDesignV1) -> SpineDesignV1
+    ) throws {
+        try design.validate()
         let name = CloudContract.designRecordName(
             accountID: design.accountID, bookID: design.bookID)
         var all = try designs()
         guard let saved = all[name] else {
             throw CompanionError.designChanged
         }
-        // Keeps the saved colors, as `CloudSpineStore` does.
-        let refonted = saved.refonted(
-            family: family, postScriptName: design.fontPostScriptName,
-            instanceWeight: design.instanceWeight, typeface: design.typeface)
-        try refonted.validate()
-        all[name] = refonted
+        let edited = edit(saved)
+        try edited.validate()
+        all[name] = edited
         try write(all, "spine-designs-v1.json")
     }
 

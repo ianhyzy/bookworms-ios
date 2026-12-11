@@ -15,14 +15,120 @@ final class SpineColorsTests: XCTestCase {
         accent: ColorValue(hex: "#C08040")!)
 
     private func design(
-        generator: String = CloudContract.generatorVersion, provenance: String? = nil
+        generator: String = CloudContract.generatorVersion, provenance: String? = nil,
+        generatedAt: Date = Date(timeIntervalSince1970: 1_000_000)
     ) -> SpineDesignV1 {
         SpineDesignV1(
             version: 1, accountID: "42", bookID: 7, workItemHash: work, coverHash: cover,
-            generatorVersion: generator, generatedAt: Date(timeIntervalSince1970: 1_000_000),
+            generatorVersion: generator, generatedAt: generatedAt,
             backgroundHex: "#000000", foregroundHex: "#FFFFFF", accentHex: "#FF0000",
             typeface: "serif", weight: 600, uppercase: false, fontFamily: "EB Garamond",
             provenance: provenance)
+    }
+
+    // MARK: Cover edge
+
+    private func edged(
+        provenance: String? = "model:local",
+        generatedAt: Date = Date(timeIntervalSince1970: 1_000_000)
+    ) -> SpineDesignV1 {
+        var design = design(provenance: provenance, generatedAt: generatedAt)
+        design.surface = SpineSurface(
+            style: "extendedEdge", grid: Array(repeating: "#101010", count: 34), columns: 34,
+            headBoard: "#202020")
+        return design
+    }
+
+    func testCoverEdgeChoiceRoundTripsThroughProvenance() throws {
+        let generated = edged()
+        XCTAssertNil(generated.coverEdgeChoice)
+        XCTAssertTrue(generated.hasCoverEdge)
+
+        let solid = generated.withCoverEdge(false)
+        XCTAssertNoThrow(try solid.validate())
+        XCTAssertEqual(solid.provenance, "model:local reader-solid")
+        XCTAssertEqual(solid.coverEdgeChoice, false)
+        XCTAssertEqual(solid.surface, generated.surface, "The edge stays stored to turn back on")
+        XCTAssertFalse(solid.hasReaderEdits, "A cover-edge choice doesn't hold back upgrades")
+
+        let edge = solid.withCoverEdge(true)
+        XCTAssertEqual(edge.provenance, "model:local reader-edge")
+        XCTAssertEqual(edge.coverEdgeChoice, true)
+        XCTAssertEqual(edge.withCoverEdge(nil).provenance, "model:local")
+
+        // The reader's other tokens stay, and the choice outlasts a provenance that must shrink.
+        let model = "model:" + String(repeating: "m", count: 60)
+        let long = edged(provenance: "series-reuse:123456789 \(model)")
+        let fitted = try XCTUnwrap(long.withCoverEdge(false).provenance)
+        XCTAssertLessThanOrEqual(fitted.count, 80)
+        XCTAssertEqual(long.withCoverEdge(false).coverEdgeChoice, false)
+        XCTAssertTrue(refonted(solid).hasReaderFont)
+        XCTAssertEqual(refonted(solid).coverEdgeChoice, false)
+    }
+
+    func testDrawnSurfaceFollowsTheChoiceThenTheSetting() throws {
+        let generated = edged()
+        let solidRuled = SpineSurface(style: "solidRuled", headBoard: "#202020")
+        XCTAssertEqual(generated.drawnSurface(coverEdges: true), generated.surface)
+        XCTAssertEqual(generated.drawnSurface(coverEdges: false), solidRuled)
+        XCTAssertEqual(
+            generated.withCoverEdge(true).drawnSurface(coverEdges: false), generated.surface)
+        XCTAssertEqual(generated.withCoverEdge(false).drawnSurface(coverEdges: true), solidRuled)
+        // A spine without a cover edge draws as stored.
+        XCTAssertNil(design().drawnSurface(coverEdges: false))
+        let solidDesign = design().withCoverEdge(false)
+        XCTAssertNil(solidDesign.drawnSurface(coverEdges: true))
+        // The solid spine reads with the design's own lettering, as `validate()` requires.
+        var drawn = generated
+        drawn.surface = generated.drawnSurface(coverEdges: false)
+        XCTAssertNoThrow(try drawn.validate())
+    }
+
+    /// A patchy edge draws as cloth while the setting is on, and the reader's choice still wins.
+    func testPatchyEdgesDrawAsClothUnlessTheReaderChoosesTheEdge() {
+        var patchy = edged()
+        patchy.surface?.patchy = true
+        let solidRuled = SpineSurface(style: "solidRuled", headBoard: "#202020")
+        XCTAssertFalse(patchy.drawsCoverEdge(coverEdges: true))
+        XCTAssertEqual(patchy.drawnSurface(coverEdges: true), solidRuled)
+        XCTAssertTrue(patchy.withCoverEdge(true).drawsCoverEdge(coverEdges: false))
+        XCTAssertEqual(patchy.withCoverEdge(true).drawnSurface(coverEdges: true), patchy.surface)
+    }
+
+    func testReplacingADesignKeepsTheReadersCoverEdgeChoice() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appending(path: "bookworms-edges-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = LocalSpineStore(folder: folder)
+        try await store.save(edged())
+        try await store.saveCoverEdge(edged().withCoverEdge(false))
+
+        let redesign = edged(
+            provenance: "model:apple/pcc", generatedAt: Date(timeIntervalSince1970: 2_000_000))
+        let kept = try await store.save(redesign, replacing: true)
+        XCTAssertEqual(kept.coverEdgeChoice, false)
+        XCTAssertEqual(kept.provenance, "model:apple/pcc reader-solid")
+        XCTAssertEqual(redesign.keepingCoverEdgeChoice(of: nil), redesign)
+        XCTAssertEqual(
+            redesign.withCoverEdge(true).keepingCoverEdgeChoice(of: kept).coverEdgeChoice, true,
+            "A design's own choice wins")
+    }
+
+    func testSeriesLooksCarryTheCoverEdgeChoice() throws {
+        let key = SeriesLookKey(seriesID: 5, group: "Author")
+        let made = Date(timeIntervalSince1970: 1_500_000)
+        let look = SeriesLookV1(design: edged().withCoverEdge(false), key: key, createdAt: made)
+        XCTAssertEqual(look.coverEdgeChoice, false)
+        XCTAssertEqual(look.design(bookID: 9).coverEdgeChoice, false)
+        XCTAssertEqual(look.upgraded(from: edged(), at: made).coverEdgeChoice, false)
+
+        let edited = SeriesLookEdit.coverEdge(true).applied(to: look, at: made)
+        XCTAssertEqual(edited.coverEdgeChoice, true)
+        // The choice isn't a reader edit, so a better tier still upgrades the look.
+        XCTAssertNil(edited.editedAt)
+        XCTAssertEqual(edited.isUpgraded(at: .backup), look.isUpgraded(at: .backup))
+        XCTAssertNoThrow(try edited.validate())
     }
 
     func testRecoloringRecordsGeneratedColorsAndResetRemovesThem() throws {

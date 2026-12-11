@@ -529,6 +529,11 @@ struct HeldStore: SpineStore {
         try await local.saveRefonted(design)
     }
 
+    func saveCoverEdge(_ design: SpineDesignV1) async throws {
+        await saves.pass()
+        try await local.saveCoverEdge(design)
+    }
+
     func saveEdited(_ look: SeriesLookV1, replacing base: SeriesLookV1) async throws {
         await saves.pass()
         try await local.saveEdited(look, replacing: base)

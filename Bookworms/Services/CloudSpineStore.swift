@@ -251,7 +251,10 @@ actor CloudSpineStore: SpineStore {
             guard let existing,
                 base.map({ existing != $0 }) == true
                     || existing.outlasts(design, replacing: replacing)
-            else { return design }
+            else {
+                kept = design.keepingCoverEdgeChoice(of: existing)
+                return kept
+            }
             kept = existing
             return nil
         }
@@ -260,30 +263,35 @@ actor CloudSpineStore: SpineStore {
 
     func saveRecolored(_ design: SpineDesignV1) async throws {
         guard let colors = design.colors else { throw CompanionError.invalidDesign }
-        try await inRecolorOrder {
-            try await self.write(design) { existing in
-                guard let existing else {
-                    throw CompanionError.designChanged
-                }
-                // Only the colors change in the stored record.
-                let recolored = existing.recolored(colors)
-                return recolored == existing ? nil : recolored
-            }
-        }
+        try await saveReaderEdit(of: design) { $0.recolored(colors) }
     }
 
     func saveRefonted(_ design: SpineDesignV1) async throws {
         guard let family = design.fontFamily else { throw CompanionError.invalidDesign }
+        try await saveReaderEdit(of: design) {
+            $0.refonted(
+                family: family, postScriptName: design.fontPostScriptName,
+                instanceWeight: design.instanceWeight, typeface: design.typeface)
+        }
+    }
+
+    func saveCoverEdge(_ design: SpineDesignV1) async throws {
+        let choice = design.coverEdgeChoice
+        try await saveReaderEdit(of: design) { $0.withCoverEdge(choice) }
+    }
+
+    /// Saves the reader's edit, which `edit` applies to the stored record, so only the edited
+    /// field changes there, in the order of the reader's edits (`inRecolorOrder(_:)`).
+    private func saveReaderEdit(
+        of design: SpineDesignV1, _ edit: @escaping @Sendable (SpineDesignV1) -> SpineDesignV1
+    ) async throws {
         try await inRecolorOrder {
             try await self.write(design) { existing in
                 guard let existing else {
                     throw CompanionError.designChanged
                 }
-                // Only the font changes in the stored record.
-                let refonted = existing.refonted(
-                    family: family, postScriptName: design.fontPostScriptName,
-                    instanceWeight: design.instanceWeight, typeface: design.typeface)
-                return refonted == existing ? nil : refonted
+                let edited = edit(existing)
+                return edited == existing ? nil : edited
             }
         }
     }
