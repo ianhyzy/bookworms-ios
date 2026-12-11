@@ -35,7 +35,7 @@ struct GenerationView: View {
         @State private var showsSettings = false
     #endif
 
-    /// The **Cover edges** setting (`AppModel.coverEdges`).
+    /// The **Cover edges on spines** setting (`AppModel.coverEdges`).
     private var coverEdges: Binding<Bool> {
         Binding(get: { model.coverEdges }, set: { model.coverEdges = $0 })
     }

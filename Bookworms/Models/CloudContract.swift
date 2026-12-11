@@ -1061,11 +1061,11 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
         storedDesign(bookID: sourceBookID, hashesFrom: nil).coverEdgeChoice
     }
 
-    /// Returns the look with the reader's cover-edge `choice`, edited at `date`.
-    func withCoverEdge(_ choice: Bool?, at date: Date) -> SeriesLookV1 {
+    /// Returns the look with the reader's cover-edge `choice`. The choice isn't a reader edit:
+    /// `editedAt` stays, so better tiers still upgrade the look and keep the choice.
+    func withCoverEdge(_ choice: Bool?) -> SeriesLookV1 {
         var look = self
         look.provenance = SpineDesignV1.coverEdgeProvenance(provenance, choice)
-        look.editedAt = date
         return look
     }
 
@@ -1137,10 +1137,10 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
     }
 }
 
-/// The reader's edit of a series look: new colors, a new font, or a cover-edge choice. A save applies only the edit to
-/// the look as iCloud holds it (`SpineStore.saveReaderEdit(_:at:to:)`), so another device's
-/// edit of the other field stays, as with a design's edits (`SpineStore.saveRecolored(_:)`,
-/// `SpineStore.saveRefonted(_:)`).
+/// The reader's edit of a series look: new colors, a new font, or a cover-edge choice. A save
+/// applies only the edit to the look as iCloud holds it (`SpineStore.saveReaderEdit(_:at:to:)`),
+/// so another device's edit of the other fields stays, as with a design's edits
+/// (`SpineStore.saveRecolored(_:)`, `SpineStore.saveRefonted(_:)`).
 enum SeriesLookEdit: Hashable, Sendable {
     case colors(SpineColors)
     /// The family's instance `postScriptName`, which weighs `instanceWeight`, with `typeface` as
@@ -1159,7 +1159,7 @@ enum SeriesLookEdit: Hashable, Sendable {
                 family: family, postScriptName: postScriptName, instanceWeight: instanceWeight,
                 typeface: typeface, at: date)
         case .coverEdge(let choice):
-            look.withCoverEdge(choice, at: date)
+            look.withCoverEdge(choice)
         }
     }
 }
@@ -1168,9 +1168,9 @@ extension SeriesLookV1 {
     /// A look for the group `key`, made from `design`'s colors and type, with `design`'s tier
     /// tokens (`SpineDesignV1.tierTokens`) and cover-edge choice as its `provenance`. The design's
     /// other tokens describe that book's design alone: a look copies no `series-reuse`,
-    /// `generated-colors`, or `reader-font` token. A design the reader recolored or set in another font
-    /// (`SpineDesignV1.hasReaderEdits`) gives the look the reader's colors and font, so the look
-    /// counts as edited at `createdAt` and no upgrade replaces them
+    /// `generated-colors`, or `reader-font` token. A design the reader recolored or set in another
+    /// font (`SpineDesignV1.hasReaderEdits`) gives the look the reader's colors and font, so the
+    /// look counts as edited at `createdAt` and no upgrade replaces them
     /// (`isUpgraded(at:awaitingFont:)`).
     init(design: SpineDesignV1, key: SeriesLookKey, createdAt: Date) {
         self.init(

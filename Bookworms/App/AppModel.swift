@@ -277,9 +277,9 @@ final class AppModel {
     /// The `UserDefaults` key of `coverEdges`.
     nonisolated static let coverEdgesKey = "BookwormsCoverEdges"
 
-    /// Whether spines draw their cover edges on this device, the **Cover edges** setting: on by
-    /// default. Off draws each cover edge as its design's own cloth, except on books the reader
-    /// set to show it (`SpineDesignV1.drawnSurface(coverEdges:)`).
+    /// Whether spines draw their cover edges on this device, the **Cover edges on spines**
+    /// setting: on by default. Off draws each cover edge as its design's own cloth, except on
+    /// books the reader set to show it (`SpineDesignV1.drawnSurface(coverEdges:)`).
     var coverEdges = UserDefaults.standard.object(forKey: AppModel.coverEdgesKey) as? Bool ?? true {
         didSet { UserDefaults.standard.set(coverEdges, forKey: Self.coverEdgesKey) }
     }

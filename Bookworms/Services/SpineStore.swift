@@ -29,9 +29,10 @@ protocol SpineStore: Sendable {
     /// Saves `design` unless the saved design outlasts it (`SpineDesignV1.outlasts(_:replacing:)`),
     /// such as one that another device's run saved first at the same tier, or from a capable
     /// model, and returns the design the book keeps: `design`, carrying the saved design's
-    /// cover-edge choice (`SpineDesignV1.keepingCoverEdgeChoice(of:)`), or the saved design. A saved
-    /// design of another contract version throws `CompanionError.unsupportedCloudData`, even
-    /// with `replacing`.
+    /// cover-edge choice (`SpineDesignV1.keepingCoverEdgeChoice(of:)`), or the saved design. The
+    /// generation worker applies the same choice before it saves, so a design that wins comes
+    /// back equal to the one it saved. A saved design of another contract version throws
+    /// `CompanionError.unsupportedCloudData`, even with `replacing`.
     ///
     /// With `base`, the book's saved design as the caller read it, a saved design that is no
     /// longer `base` also stays, such as `base` with colors or a font the reader chose since the

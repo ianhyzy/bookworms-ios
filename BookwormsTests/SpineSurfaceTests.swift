@@ -356,6 +356,12 @@ final class SpineSurfaceTests: XCTestCase {
             SpineSurfaceBuilder.build(from: cover, modelCloth: cloth, modelInk: ink))
         XCTAssertNotEqual(built.surface.style, "solidRuled")
         XCTAssertNil(built.surface.patchy)
+        let cappedCover = try makeImage(width: 200, height: 300) { _, y in
+            y < 60 ? (122, 59, 42) : (159, 203, 224)
+        }
+        let marked = try XCTUnwrap(
+            SpineSurfaceBuilder.build(from: cappedCover, modelCloth: cloth, modelInk: ink))
+        XCTAssertEqual(marked.surface.patchy, true)
     }
 
     func testFlatCoverProducesSolidRuledAndPreservesChromaticInk() throws {

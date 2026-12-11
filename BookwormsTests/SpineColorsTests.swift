@@ -125,7 +125,9 @@ final class SpineColorsTests: XCTestCase {
 
         let edited = SeriesLookEdit.coverEdge(true).applied(to: look, at: made)
         XCTAssertEqual(edited.coverEdgeChoice, true)
-        XCTAssertEqual(edited.editedAt, made)
+        // The choice isn't a reader edit, so a better tier still upgrades the look.
+        XCTAssertNil(edited.editedAt)
+        XCTAssertEqual(edited.isUpgraded(at: .backup), look.isUpgraded(at: .backup))
         XCTAssertNoThrow(try edited.validate())
     }
 

@@ -2383,7 +2383,7 @@ private struct SpineDesignCard: View {
 
     /// **Cover edge**, which turns the design's cover edge on or off for this book on every
     /// device (`AppModel.setCoverEdge(_:for:)`); without the reader's choice it shows the
-    /// device's **Cover edges** setting.
+    /// device's **Cover edges on spines** setting.
     @ViewBuilder private func coverEdgeRow(_ design: SpineDesignV1) -> some View {
         let isOn = Binding(
             get: { design.drawsCoverEdge(coverEdges: model.coverEdges) },

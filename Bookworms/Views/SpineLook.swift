@@ -216,8 +216,8 @@ struct SpineLook: Equatable, Sendable {
     var isCondensed: Bool
     var surface: SpineSurface? = nil
 
-    /// `coverEdges` is the device's **Cover edges** setting (`AppModel.coverEdges`), which the
-    /// design's own choice overrides (`SpineDesignV1.drawnSurface(coverEdges:)`).
+    /// `coverEdges` is the device's **Cover edges on spines** setting (`AppModel.coverEdges`),
+    /// which the design's own choice overrides (`SpineDesignV1.drawnSurface(coverEdges:)`).
     init(book: CloudBook, design: SpineDesignV1?, face: FontFace?, coverEdges: Bool = true) {
         if let design, let background = ColorValue(hex: design.backgroundHex),
             let foreground = ColorValue(hex: design.foregroundHex),

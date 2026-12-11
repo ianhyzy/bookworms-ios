@@ -194,9 +194,8 @@ extension SpineDesignV1 {
 
     /// `tokens` as a `provenance` of at most 80 characters, or `nil` without a token. To fit,
     /// the reader's tokens (`generatedColorsPrefix`, `readerFontToken`, the cover-edge tokens)
-    /// stay, other tokens such
-    /// as `series-reuse` go first, and the model token is shortened last, so the design keeps its
-    /// tier (`tier`): a shortened token still names a backup model.
+    /// stay, other tokens such as `series-reuse` go first, and the model token is shortened last,
+    /// so the design keeps its tier (`tier`): a shortened token still names a backup model.
     private static func fitted(_ tokens: [String]) -> String? {
         var tokens = tokens.filter { !$0.isEmpty }
         func joined() -> String { tokens.joined(separator: " ") }
