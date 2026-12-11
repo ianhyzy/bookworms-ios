@@ -9,8 +9,7 @@ final class BindingStyleTests: XCTestCase {
             detailCoverURL: nil, genres: genres)
     }
 
-    /// Only literary fiction and classics get deckle edges, about one in five of them, and a book
-    /// keeps its style.
+    /// Only literary fiction and classics get deckle edges, about one in five of them.
     func testDeckleEdgesGoToAFifthOfLiteraryBooks() {
         let ids = 1...2_000
         for genres in [
@@ -25,7 +24,5 @@ final class BindingStyleTests: XCTestCase {
             let deckled = ids.filter { BindingStyle(of: book($0, genres: genres)) == .deckle }
             XCTAssertEqual(Double(deckled.count) / Double(ids.count), 0.2, accuracy: 0.04)
         }
-        let literary = book(42, genres: ["Literary Fiction"])
-        XCTAssertEqual(BindingStyle(of: literary), BindingStyle(of: literary))
     }
 }

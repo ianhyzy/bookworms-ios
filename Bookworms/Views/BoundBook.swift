@@ -168,8 +168,8 @@ struct BoundBook: View {
     }
 }
 
-/// How a hardcover's page block is finished, which the book's ID picks (`init(of:)`), so a book
-/// keeps its look everywhere.
+/// How a hardcover's page block is finished, which the book's genres and ID pick (`init(of:)`),
+/// so a book keeps its look everywhere.
 enum BindingStyle {
     /// A rounded spine and a fore edge that curves in to match.
     case rounded
@@ -190,7 +190,7 @@ enum BindingStyle {
         "classical fiction",
     ]
 
-    static func isLiterary(_ book: CloudBook) -> Bool {
+    private static func isLiterary(_ book: CloudBook) -> Bool {
         let parts = (book.genres ?? [])
             .flatMap {
                 $0.lowercased().split(whereSeparator: { ";/|:,".contains($0) })
@@ -410,38 +410,47 @@ struct BoundBookModel {
                 let share = position - Double(index)
                 return curveX(z) - roughness[index] * (1 - share) - roughness[index + 1] * share
             }
-            func pages(
-                _ normal: SIMD3<Double>, _ corners: [SIMD3<Double>], leaves: Bool = true
+            // Contact shadow along the boards, where the leaves meet them, on the page face
+            // with `corners`; `x`, when given, lays each band on a curved fore edge.
+            func contactShadows(
+                _ corners: [SIMD3<Double>], x: ((Double) -> Double)? = nil
             ) {
-                let center = corners.reduce(.zero, +) / Double(corners.count)
-                guard camera.sees(center, facing: normal) else { return }
-                marks.append(
-                    Mark(
-                        path: camera.path(corners),
-                        paint: .color(PageEdges.fresh.shaded(camera.shade(normal)))))
-                if leaves { marks += Self.leaves(in: corners, half: half, camera: camera) }
-                // Contact shadow along the boards, where the leaves meet them.
                 for side: Double in [1, -1] {
                     let edge = corners.filter { abs($0.z - side * half) < 0.01 }
                     guard edge.count == 2 else { continue }
                     let reach = min(half * 0.5, 2.5 * mm + square * 0.5)
                     let inward = SIMD3<Double>(0, 0, -side * reach)
                     let band = [edge[0], edge[1], edge[1] + inward, edge[0] + inward]
-                    let mid = (edge[0] + edge[1]) / 2
+                        .map { point in x.map { SIMD3($0(point.z), point.y, point.z) } ?? point }
+                    let mid = (band[0] + band[1]) / 2
                     marks.append(
                         Mark(
                             path: camera.path(band),
                             paint: .gradient(
                                 Gradient(colors: [
                                     .black.opacity((square > 0 ? 0.3 : 0.2) * lighting), .clear,
-                                ]), camera.point(mid), camera.point(mid + inward))))
+                                ]), camera.point(mid), camera.point((band[2] + band[3]) / 2))))
                 }
             }
+            // Paints a page face that the camera sees, and returns whether it does.
+            @discardableResult
+            func pages(_ normal: SIMD3<Double>, _ corners: [SIMD3<Double>]) -> Bool {
+                let center = corners.reduce(.zero, +) / Double(corners.count)
+                guard camera.sees(center, facing: normal) else { return false }
+                marks.append(
+                    Mark(
+                        path: camera.path(corners),
+                        paint: .color(PageEdges.fresh.shaded(camera.shade(normal)))))
+                return true
+            }
             for (y, normal) in [(head, SIMD3<Double>(0, -1, 0)), (tail, SIMD3<Double>(0, 1, 0))] {
-                pages(
-                    normal,
+                let face =
                     curve.reversed().map { SIMD3(foreX($0), y, $0) }
-                        + [[-bigX, y, -half], [-bigX, y, half]])
+                    + [[-bigX, y, -half], [-bigX, y, half]]
+                if pages(normal, face) {
+                    marks += Self.leaves(in: face, half: half, camera: camera)
+                    contactShadows(face)
+                }
                 if square > 0 {
                     marks += Self.headband(
                         from: [-bigX, half], to: [-bigX, -half],
@@ -449,8 +458,8 @@ struct BoundBookModel {
                         look: look, camera: camera)
                 }
             }
-            // The fore edge, strip by strip across the curve, then its leaves in one pass, so
-            // their pattern runs on unbroken across the strips.
+            // The fore edge, strip by strip across the curve, then its leaves and contact shadows
+            // in one pass, so they run on unbroken across the strips.
             var seesFore = false
             for index in 0..<strips {
                 let (z0, z1) = (curve[index], curve[index + 1])
@@ -458,21 +467,19 @@ struct BoundBookModel {
                 // softly in tone.
                 let slope = (foreX(z1) - foreX(z0)) / (z1 - z0) * (deckle ? 0.33 : 1)
                 let normal = simd_normalize(SIMD3<Double>(1, 0, -slope))
-                let center = SIMD3<Double>(foreX((z0 + z1) / 2), 0, (z0 + z1) / 2)
-                if camera.sees(center, facing: normal) { seesFore = true }
-                pages(
-                    normal,
-                    [
-                        [foreX(z1), head, z1], [foreX(z1), tail, z1], [foreX(z0), tail, z0],
-                        [foreX(z0), head, z0],
-                    ], leaves: false)
+                let strip: [SIMD3<Double>] = [
+                    [foreX(z1), head, z1], [foreX(z1), tail, z1], [foreX(z0), tail, z0],
+                    [foreX(z0), head, z0],
+                ]
+                if pages(normal, strip) { seesFore = true }
             }
-            if seesFore, !deckle {
-                marks += Self.leaves(
-                    in: [
-                        [fore, head, half], [fore, tail, half], [fore, tail, -half],
-                        [fore, head, -half],
-                    ], half: half, camera: camera, x: foreX)
+            if seesFore {
+                let face: [SIMD3<Double>] = [
+                    [fore, head, half], [fore, tail, half], [fore, tail, -half],
+                    [fore, head, -half],
+                ]
+                if !deckle { marks += Self.leaves(in: face, half: half, camera: camera, x: foreX) }
+                contactShadows(face, x: foreX)
             }
             return marks.isEmpty ? [] : [.marks(marks)]
         }
