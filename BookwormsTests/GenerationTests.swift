@@ -1606,6 +1606,34 @@ final class GenerationTests: XCTestCase {
         }
     }
 
+    /// A run that upgrades a book whose design carries the reader's cover-edge choice keeps the
+    /// choice on its new design, counts that design as the one iCloud kept, and upgrades the
+    /// book's series look with it.
+    func testAnUpgradeKeepsTheCoverEdgeChoiceAndUpgradesTheLook() async throws {
+        let book = LocalRun.book(7, cover: CoverStub.numbered(7), series: 501, position: 1)
+        let chosen = LocalRun.design(
+            for: book, coverHash: String(repeating: "d", count: 64), provenance: "model:local"
+        )
+        .withCoverEdge(false)
+        let key = try XCTUnwrap(SeriesDesigns.lookKey(of: book, link: nil))
+        let look = SeriesLookV1(
+            design: chosen, key: key, createdAt: Date(timeIntervalSince1970: 1_000_000))
+        let run = try LocalRun(books: [book], designs: [chosen], looks: [look])
+        defer { run.remove() }
+        let (statuses, _) = await run.run(status: .backupStub, stub: DesignStub(delay: .zero))
+
+        let status = try XCTUnwrap(statuses.last)
+        XCTAssertEqual(status.failed, 0)
+        XCTAssertEqual(status.designed, 1)
+        let stored = try XCTUnwrap(try run.stored()[7])
+        XCTAssertEqual(stored.coverEdgeChoice, false)
+        XCTAssertTrue(stored.provenance?.hasPrefix("model:custom/stub") == true)
+        let upgraded =
+            try await LocalSpineStore(folder: run.folder)
+            .seriesLooks(accountID: LocalRun.accountID, keys: [key])[key]
+        XCTAssertTrue(upgraded?.provenance?.hasPrefix("model:custom/stub") == true)
+    }
+
     /// A local-defaults run while fonts can't download goes on past a book whose series look's
     /// font it can't check: the book gets a design of its own in its system typeface, which
     /// awaits its font, so a later run designs it again.
