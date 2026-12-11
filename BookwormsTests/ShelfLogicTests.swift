@@ -1605,11 +1605,12 @@ final class ShelfLogicTests: XCTestCase {
         }
     }
 
-    /// The book never slows almost to a stop between leaving its place and settling on the
-    /// stage: from the moment it gets going until its fastest moment, its fastest corner never
-    /// drops below a quarter of the speed it has reached. It is clear of its place before the
-    /// float carries it across its neighbors.
-    func testPulledBookKeepsMovingFromItsPlaceToTheStage() {
+    /// The book's speed on screen ramps up, peaks in the middle third of the flight, and slows
+    /// gently into the landing, on the opening and on the return. From the moment it gets going
+    /// until its fastest moment, its fastest corner never drops below a quarter of the speed it
+    /// has reached, and once past its fastest moment it never speeds up again. It is clear of its
+    /// place before the float carries it across its neighbors.
+    func testPulledBookRampsUpPeaksAndSlowsIntoTheLanding() {
         let stage = CGRect(x: 0, y: 100, width: 402, height: 380)
         let paths: [(name: String, path: PullOutPath)] = [
             (
@@ -1635,23 +1636,43 @@ final class ShelfLogicTests: XCTestCase {
                     eye: [0.05, -0.02])
             ),
         ]
-        // 60 frames a second over the opening.
-        let frames = Int(ShelfPullOut.openingDuration * 60)
+        let flights: [(way: String, curve: UnitCurve, duration: Double, returns: Bool)] = [
+            ("opening", PullOutTiming.opening, PullOutTiming.openingDuration, false),
+            ("return", PullOutTiming.returning, PullOutTiming.returnDuration, true),
+        ]
         for (name, path) in paths {
-            let corners = (0...frames).map { box(path.pose(at: Double($0) / Double(frames))) }
-            let speeds = zip(corners, corners.dropFirst())
-                .map { zip($0, $1).map { hypot($1.x - $0.x, $1.y - $0.y) }.max() ?? 0 }
-            guard let peak = speeds.max(), let top = speeds.firstIndex(of: peak),
-                let going = speeds.firstIndex(where: { $0 > 0.1 * peak })
-            else {
-                XCTFail(name)
-                continue
+            for (way, curve, duration, returns) in flights {
+                let what = "\(name) \(way)"
+                // 60 frames a second over the flight.
+                let frames = Int(duration * 60)
+                let corners = (0...frames)
+                    .map { frame in
+                        let run = curve.value(at: Double(frame) / Double(frames))
+                        return box(path.pose(at: returns ? 1 - run : run))
+                    }
+                let speeds = zip(corners, corners.dropFirst())
+                    .map { zip($0, $1).map { hypot($1.x - $0.x, $1.y - $0.y) }.max() ?? 0 }
+                guard let peak = speeds.max(), let top = speeds.firstIndex(of: peak),
+                    let going = speeds.firstIndex(where: { $0 > 0.1 * peak })
+                else {
+                    XCTFail(what)
+                    continue
+                }
+                XCTAssertTrue(
+                    (1.0 / 3...2.0 / 3).contains(Double(top) / Double(speeds.count)),
+                    "\(what): fastest at frame \(top) of \(speeds.count)")
+                var reached = 0.0
+                for (frame, speed) in speeds.enumerated() where frame >= going && frame <= top {
+                    reached = max(reached, speed)
+                    XCTAssertGreaterThanOrEqual(speed, 0.25 * reached, "\(what) at \(frame)")
+                }
+                for frame in (top + 1)..<speeds.count {
+                    XCTAssertLessThanOrEqual(
+                        speeds[frame], speeds[frame - 1] + 0.01 * peak, "\(what) at \(frame)")
+                }
             }
-            var reached = 0.0
-            for (frame, speed) in speeds.enumerated() where frame >= going && frame <= top {
-                reached = max(reached, speed)
-                XCTAssertGreaterThanOrEqual(speed, 0.25 * reached, "\(name) at frame \(frame)")
-            }
+        }
+        for (name, path) in paths {
             // The float has hardly begun, so the book has hardly moved across, until the slide is
             // four-fifths done. The float grows the book from its spine's length to the stage's
             // height, which shows how far it has got.
@@ -1710,7 +1731,7 @@ final class ShelfLogicTests: XCTestCase {
                     continue
                 }
                 assertSeam(
-                    trace, at: index, step: 1e-4 * ShelfPullOut.openingDuration,
+                    trace, at: index, step: 1e-4 * PullOutTiming.openingDuration,
                     "\(name) at \(seam)")
             }
             // Until it floats, the book comes straight out along the way its spine faces: on
