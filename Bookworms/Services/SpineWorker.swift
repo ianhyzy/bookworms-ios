@@ -730,12 +730,9 @@ actor SpineWorker {
                         var kept = outcome.design
                         // Whether iCloud holds this run's design for the book.
                         var won = false
-                        if case .save(let fresh, let source, let replacing, let base, let standIn) =
+                        if case .save(let made, let source, let replacing, let base, let standIn) =
                             outcome
                         {
-                            // The reader's cover-edge choice on the design the check read stays,
-                            // as the store keeps it, so `kept` equals `made` when `made` wins.
-                            let made = fresh.keepingCoverEdgeChoice(of: base)
                             guard try await store.isStillCurrent(context, book: book) else {
                                 group.cancelAll()
                                 return true
@@ -746,7 +743,9 @@ actor SpineWorker {
                             kept = try await store.save(
                                 made, replacing: redesigned != nil || replacing,
                                 ifUnchangedFrom: base)
-                            won = kept == made
+                            // The store keeps the saved design's cover-edge choice, so `made`
+                            // won when it matches `kept` with that choice applied.
+                            won = kept == made.withCoverEdge(kept.coverEdgeChoice)
                             continuation.yield(.saved(kept))
                             bookDesigns[book.id] = kept
                             checkedBooks.insert(book.id)
@@ -755,6 +754,7 @@ actor SpineWorker {
                             // Compute's looks stay. `standIn` is the stand-in that a redo
                             // replaces.
                             if source == .new || source == .standIn && remakesLook, won {
+                                // `made` carries no choice, so the look keeps its own.
                                 await saveLook(
                                     from: made, for: book, replacing: remakesLook,
                                     standIn: standIn)
