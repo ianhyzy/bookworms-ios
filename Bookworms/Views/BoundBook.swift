@@ -168,6 +168,37 @@ struct BoundBook: View {
     }
 }
 
+/// How a hardcover's page block is finished, which the book's genres and ID pick (`init(of:)`),
+/// so a book keeps its look everywhere.
+enum BindingStyle {
+    /// A rounded spine and a fore edge that curves in to match.
+    case rounded
+    /// A rounded spine with an untrimmed, rough fore edge.
+    case deckle
+
+    /// Publishers deckle mostly literary fiction and classics, and even then rarely, so one in
+    /// five of the books whose genres name either has a deckle edge, and no other book does.
+    init(of book: CloudBook) {
+        self = Self.isLiterary(book) && ShareStyle.unit(0, book.id, 77) < 0.2 ? .deckle : .rounded
+    }
+
+    /// Genres that mark literary fiction or a classic. A Hardcover genre can join several with
+    /// separators, such as "Fiction; Literary" or "FICTION/Classics", so each part counts alone,
+    /// and genres such as "LitRPG (Literary Role-Playing Game)" or "Literary Criticism" don't.
+    private static let literaryGenres: Set<String> = [
+        "literary", "literary fiction", "classic", "classics", "classic literature",
+        "classical fiction",
+    ]
+
+    private static func isLiterary(_ book: CloudBook) -> Bool {
+        let parts = (book.genres ?? [])
+            .flatMap {
+                $0.lowercased().split(whereSeparator: { ";/|:,".contains($0) })
+            }
+        return parts.contains { literaryGenres.contains($0.trimmingCharacters(in: .whitespaces)) }
+    }
+}
+
 /// The faces of `BoundBook`'s book, in drawing order, projected as `BookProjection` projects
 /// its box: the same bounds, camera, and light.
 ///
@@ -257,6 +288,7 @@ struct BoundBookModel {
         let headBoard = look.surface?.headBoard.flatMap(ColorValue.init(hex:)) ?? cloth
         spineReach = Self.spineFold * thickness
         coverReach = 3 * mm
+        let style = BindingStyle(of: book)
 
         // MARK: Boards
 
@@ -353,35 +385,72 @@ struct BoundBookModel {
             var marks: [Mark] = []
             let half = bigZ - board
             let (head, tail, fore) = (-bigY + square, bigY - square, bigX - square)
-            func pages(_ normal: SIMD3<Double>, _ corners: [SIMD3<Double>]) {
-                let center = corners.reduce(.zero, +) / Double(corners.count)
-                guard camera.sees(center, facing: normal) else { return }
-                marks.append(
-                    Mark(
-                        path: camera.path(corners),
-                        paint: .color(PageEdges.fresh.shaded(camera.shade(normal)))))
-                marks += Self.leaves(in: corners, half: half, camera: camera)
-                // Contact shadow along the boards, where the leaves meet them.
+            // A rounded hardcover's fore edge curves in as its spine rounds out: a parabola
+            // that meets the boards at `fore` and sits `hollow` deep at the middle.
+            let hollow = hard ? min(2.5 * mm, half * 0.3) : 0
+            func curveX(_ z: Double) -> Double { fore - hollow * (1 - (z / half) * (z / half)) }
+            // A deckle edge: each bundle of leaves, about 1.25 points thick, stands a little in
+            // or out, up to 0.45 mm behind the trimmed line, with soft steps between them.
+            let deckle = hard && style == .deckle
+            let strips = deckle ? max(10, Int(2 * half / 1.25)) : hollow > 0 ? 10 : 1
+            let curve: [Double] = (0...strips)
+                .map { -half + 2 * half * Double($0) / Double(strips) }
+            var roughness: [Double] = []
+            var seed: UInt32 = UInt32(truncatingIfNeeded: book.id) &* 2_654_435_761 | 1
+            for index in curve.indices {
+                seed = seed &* 1_664_525 &+ 1_013_904_223
+                let ends = index == 0 || index == curve.count - 1
+                roughness.append(deckle && !ends ? Double(seed >> 24) / 255 * 0.45 * mm : 0)
+            }
+            // The fore edge's depth at `z`: the curve, roughened between the profile's points.
+            func foreX(_ z: Double) -> Double {
+                guard deckle else { return curveX(z) }
+                let position = (z + half) / (2 * half) * Double(strips)
+                let index = min(strips - 1, max(0, Int(position)))
+                let share = position - Double(index)
+                return curveX(z) - roughness[index] * (1 - share) - roughness[index + 1] * share
+            }
+            // Contact shadow along the boards, where the leaves meet them, on the page face
+            // with `corners`; `x`, when given, lays each band on a curved fore edge.
+            func contactShadows(
+                _ corners: [SIMD3<Double>], x: ((Double) -> Double)? = nil
+            ) {
                 for side: Double in [1, -1] {
                     let edge = corners.filter { abs($0.z - side * half) < 0.01 }
                     guard edge.count == 2 else { continue }
                     let reach = min(half * 0.5, 2.5 * mm + square * 0.5)
                     let inward = SIMD3<Double>(0, 0, -side * reach)
                     let band = [edge[0], edge[1], edge[1] + inward, edge[0] + inward]
-                    let mid = (edge[0] + edge[1]) / 2
+                        .map { point in x.map { SIMD3($0(point.z), point.y, point.z) } ?? point }
+                    let mid = (band[0] + band[1]) / 2
                     marks.append(
                         Mark(
                             path: camera.path(band),
                             paint: .gradient(
                                 Gradient(colors: [
                                     .black.opacity((square > 0 ? 0.3 : 0.2) * lighting), .clear,
-                                ]), camera.point(mid), camera.point(mid + inward))))
+                                ]), camera.point(mid), camera.point((band[2] + band[3]) / 2))))
                 }
             }
+            // Paints a page face that the camera sees, and returns whether it does.
+            @discardableResult
+            func pages(_ normal: SIMD3<Double>, _ corners: [SIMD3<Double>]) -> Bool {
+                let center = corners.reduce(.zero, +) / Double(corners.count)
+                guard camera.sees(center, facing: normal) else { return false }
+                marks.append(
+                    Mark(
+                        path: camera.path(corners),
+                        paint: .color(PageEdges.fresh.shaded(camera.shade(normal)))))
+                return true
+            }
             for (y, normal) in [(head, SIMD3<Double>(0, -1, 0)), (tail, SIMD3<Double>(0, 1, 0))] {
-                pages(
-                    normal,
-                    [[fore, y, half], [fore, y, -half], [-bigX, y, -half], [-bigX, y, half]])
+                let face =
+                    curve.reversed().map { SIMD3(foreX($0), y, $0) }
+                    + [[-bigX, y, -half], [-bigX, y, half]]
+                if pages(normal, face) {
+                    marks += Self.leaves(in: face, half: half, camera: camera)
+                    contactShadows(face)
+                }
                 if square > 0 {
                     marks += Self.headband(
                         from: [-bigX, half], to: [-bigX, -half],
@@ -389,12 +458,29 @@ struct BoundBookModel {
                         look: look, camera: camera)
                 }
             }
-            pages(
-                [1, 0, 0],
-                [
+            // The fore edge, strip by strip across the curve, then its leaves and contact shadows
+            // in one pass, so they run on unbroken across the strips.
+            var seesFore = false
+            for index in 0..<strips {
+                let (z0, z1) = (curve[index], curve[index + 1])
+                // A deckle's steps shade at a third of their true slope, so its leaves differ
+                // softly in tone.
+                let slope = (foreX(z1) - foreX(z0)) / (z1 - z0) * (deckle ? 0.33 : 1)
+                let normal = simd_normalize(SIMD3<Double>(1, 0, -slope))
+                let strip: [SIMD3<Double>] = [
+                    [foreX(z1), head, z1], [foreX(z1), tail, z1], [foreX(z0), tail, z0],
+                    [foreX(z0), head, z0],
+                ]
+                if pages(normal, strip) { seesFore = true }
+            }
+            if seesFore {
+                let face: [SIMD3<Double>] = [
                     [fore, head, half], [fore, tail, half], [fore, tail, -half],
                     [fore, head, -half],
-                ])
+                ]
+                if !deckle { marks += Self.leaves(in: face, half: half, camera: camera, x: foreX) }
+                contactShadows(face, x: foreX)
+            }
             return marks.isEmpty ? [] : [.marks(marks)]
         }
 
@@ -511,7 +597,12 @@ struct BoundBookModel {
 
     /// The leaves of a page face: lines where planes parallel to the covers cut it, every 1.25
     /// points across the block, as `Book3DView`'s page edges draw them.
-    static func leaves(in corners: [SIMD3<Double>], half: Double, camera: BookCamera) -> [Mark] {
+    /// `x`, when given, moves each line to that depth for its distance from the covers, for
+    /// a curved fore edge.
+    static func leaves(
+        in corners: [SIMD3<Double>], half: Double, camera: BookCamera,
+        x: ((Double) -> Double)? = nil
+    ) -> [Mark] {
         var marks: [Mark] = []
         var seed: UInt32 = 0x9E37_79B9
         var z = -half + 0.6
@@ -525,6 +616,7 @@ struct BoundBookModel {
                 guard (a.z - z) * (b.z - z) < 0 else { continue }
                 cuts.append(a + (b - a) * ((z - a.z) / (b.z - a.z)))
             }
+            if let x { cuts = cuts.map { SIMD3(x($0.z), $0.y, $0.z) } }
             if cuts.count >= 2 {
                 marks.append(
                     Mark(
