@@ -1345,8 +1345,10 @@ final class ShelfLogicTests: XCTestCase {
     func testDriftEasesInFromRestThenFloatsAtFullAmplitude() {
         let start = Date(timeIntervalSince1970: 1_000)
         let drift = Drift(start: start)
+        let height = 380.0
+        let (vertical, horizontal) = (Drift.verticalShare * height, Drift.horizontalShare * height)
         func offset(_ seconds: Double) -> Drift.Offset {
-            drift.offset(at: start.addingTimeInterval(seconds))
+            drift.offset(at: start.addingTimeInterval(seconds), height: height)
         }
         // No offset at arrival or before it, and no velocity: the book leaves its pose smoothly.
         for seconds in [-1.0, 0] {
@@ -1358,18 +1360,18 @@ final class ShelfLogicTests: XCTestCase {
         XCTAssertEqual(offset(step).translation.height / step, 0, accuracy: 1e-4)
         XCTAssertEqual(offset(step).yaw / step, 0, accuracy: 1e-6)
         // From the end of the ramp, each wave reaches its full amplitude a quarter period in.
-        XCTAssertEqual(offset(10).translation.height, -Drift.verticalAmplitude, accuracy: 1e-9)
-        XCTAssertEqual(offset(12).translation.width, Drift.horizontalAmplitude, accuracy: 1e-9)
+        XCTAssertEqual(offset(10).translation.height, -vertical, accuracy: 1e-9)
+        XCTAssertEqual(offset(12).translation.width, horizontal, accuracy: 1e-9)
         XCTAssertEqual(offset(15).yaw, Drift.swayAmplitude, accuracy: 1e-12)
         XCTAssertEqual(
             offset(Drift.rampDuration).translation.height,
-            -Drift.verticalAmplitude * sin(2 * .pi * Drift.rampDuration / 40), accuracy: 1e-9)
+            -vertical * sin(2 * .pi * Drift.rampDuration / 40), accuracy: 1e-9)
         // It moves noticeably within ten seconds, and never past its amplitudes.
         XCTAssertGreaterThan(abs(offset(6).translation.height), 10)
         for seconds in stride(from: 0.0, through: 240, by: 0.25) {
             let sample = offset(seconds)
-            XCTAssertLessThanOrEqual(abs(sample.translation.width), Drift.horizontalAmplitude)
-            XCTAssertLessThanOrEqual(abs(sample.translation.height), Drift.verticalAmplitude)
+            XCTAssertLessThanOrEqual(abs(sample.translation.width), horizontal)
+            XCTAssertLessThanOrEqual(abs(sample.translation.height), vertical)
             XCTAssertLessThanOrEqual(abs(sample.yaw), Drift.swayAmplitude)
         }
     }
@@ -1475,7 +1477,7 @@ final class ShelfLogicTests: XCTestCase {
         return MotionSample(points: points, levels: [pose.lighting, pose.shadow, pose.lift])
     }
 
-    /// `pose` as the details draw their 380-point book (`TurningBook.bookHeight`): the corners of
+    /// `pose` as the details draw a 380-point book: the corners of
     /// its faces of `kinds`, with the book's projected bounds centered on the stage's middle.
     private func details(_ pose: BookPose, kinds: [BookProjection.FaceKind]) -> MotionSample {
         let projection = BookProjection(

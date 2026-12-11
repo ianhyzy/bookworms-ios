@@ -167,16 +167,14 @@ struct BookDetailView: View {
                 if isWide {
                     TurningBook(
                         book: book, look: look, cover: cover, thicknessRatio: thicknessRatio,
-                        host: hostedBook, showSpine: showSpine
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        host: hostedBook, inColumn: true, showSpine: showSpine)
                 }
                 scroll {
                     if !isWide {
                         TurningBook(
                             book: book, look: look, cover: cover,
                             thicknessRatio: thicknessRatio, host: hostedBook,
-                            showSpine: showSpine)
+                            inColumn: false, showSpine: showSpine)
                     }
                     content(book: book, source: source, look: look, design: design)
                 }
@@ -625,8 +623,8 @@ struct BookTurn: Equatable {
 
 /// Where a host behind `BookDetailView` draws the details' book, and how it turns.
 struct HostedBook {
-    /// Receives the frame of the book's height, `TurningBook.bookHeight` points tall and
-    /// centered where the details center their book, in global coordinates, whenever the
+    /// Receives the frame of the book's height, as tall as the details draw their book and
+    /// centered where they center it, in global coordinates, whenever the
     /// details' layout moves it.
     let place: (CGRect) -> Void
     /// Receives how far the drift moves the book from that frame and turns it from the pose that
@@ -641,7 +639,13 @@ struct HostedBook {
     let hasLanded: Bool
 }
 
-/// A `Book3DView` to turn with a drag. Yaw is unbounded and pitch stays within a gentle tilt.
+/// A `Book3DView` to turn with a drag, as large as its space allows (`height(fitting:aspect:thicknessRatio:)`).
+/// In its own column beside the text, the book's stage fills the column, and the book fills
+/// most of the column's width or height, whichever binds first. Above the text, the stage spans
+/// the details' width and grows with the book, which fills most of that width, and stops short
+/// of the scroll view's height so the text below shows. Either way, the book is never shorter
+/// than `minimumHeight`.
+/// Yaw is unbounded and pitch stays within a gentle tilt.
 /// On release the book coasts with the swipe's momentum and its tilt eases back to rest, unless
 /// Reduce Motion is on, when it stays where the finger left it. Once the book arrives, it floats
 /// gently (see `Drift`), unless Reduce Motion is on. With a `host`, the book is a transparent
@@ -661,9 +665,32 @@ struct HostedBook {
 /// offers neither. A host's book is found where the details' own book would be drawn in the
 /// same pose, which matches the host's drawing closely but not exactly.
 private struct TurningBook: View {
-    nonisolated static let bookHeight: CGFloat = 380
-    /// The height of the book's stage, which leaves room for its drift and turns.
-    nonisolated static let stageHeight: CGFloat = 460
+    /// The shortest the book draws, in a short column or on a narrow screen.
+    nonisolated static let minimumHeight: CGFloat = 380
+    /// The share of its space's width that the book may take at rest, with its drift.
+    nonisolated static let widthShare: CGFloat = 0.8
+    /// The share of its column's height that the book may take at rest, with its drift.
+    nonisolated static let columnHeightShare: CGFloat = 0.78
+    /// The share of the scroll view's height that the book may take above the text.
+    nonisolated static let scrollHeightShare: CGFloat = 0.55
+    /// The book's height as a share of its stage's above the text, which leaves room for its
+    /// drift and turns.
+    nonisolated static let stageShare: CGFloat = 380 / 460
+
+    /// The tallest book whose projected bounds at rest, widened by the drift's reach, fit
+    /// `size`. The projection scales with the book, so one of unit height measures it.
+    nonisolated static func height(
+        fitting size: CGSize, aspect: CGFloat, thicknessRatio: CGFloat
+    ) -> CGFloat {
+        let unit = BookProjection(
+            width: aspect, height: 1, thickness: thicknessRatio, yaw: BookPose.resting.yaw,
+            pitch: BookPose.resting.pitch
+        )
+        .bounds
+        return min(
+            size.width / (unit.width + 2 * Drift.horizontalShare),
+            size.height / (unit.height + 2 * Drift.verticalShare))
+    }
 
     let book: CloudBook
     let look: SpineLook
@@ -671,6 +698,8 @@ private struct TurningBook: View {
     /// The book's thickness as a share of its height, or `nil` for its own proportion.
     let thicknessRatio: CGFloat?
     let host: HostedBook?
+    /// Whether the book stands in its own column beside the text, rather than above it.
+    let inColumn: Bool
     let showSpine: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -685,28 +714,30 @@ private struct TurningBook: View {
     @State private var isOnScreen = true
     /// When the stage last scrolled out of view, while it stays out.
     @State private var hiddenSince: Date?
-    /// The stage's width, at whose center the book stands.
-    @State private var stageWidth: CGFloat = 0
+    /// The space the book fits: the stage's width, and the column's height or, above the
+    /// text, the scroll view's. Zero until measured, which draws the book at `minimumHeight`.
+    @State private var space = CGSize.zero
     /// The current drag. SwiftUI resets it when a drag ends or is cancelled, so the next drag
     /// starts from the current pose.
     @GestureState private var turn: BookTurn?
 
     var body: some View {
         let drifts = drift != nil && isOnScreen
-        let width = Self.bookHeight * Book3DView.aspect(of: cover)
+        let height = bookHeight
+        let (width, thickness) = dimensions(height)
         // Without a coast, the pose holds, so the drift's frames share one projection.
         let resting =
             host == nil && coast == nil
             ? BookProjection(
-                width: width, height: Self.bookHeight, thickness: thickness, yaw: pose.yaw,
+                width: width, height: height, thickness: thickness, yaw: pose.yaw,
                 pitch: pose.pitch)
             : nil
         TimelineView(.animation(paused: coast == nil && !drifts)) { context in
             let turned = coast?.pose(at: context.date) ?? pose
-            let float = drift?.offset(at: context.date) ?? .zero
+            let float = drift?.offset(at: context.date, height: height) ?? .zero
             if let host {
                 Color.clear
-                    .frame(height: Self.bookHeight)
+                    .frame(height: height)
                     .onGeometryChange(for: CGRect.self) {
                         $0.frame(in: .global)
                     } action: {
@@ -720,14 +751,14 @@ private struct TurningBook: View {
                 let projection =
                     resting
                     ?? BookProjection(
-                        width: width, height: Self.bookHeight, thickness: thickness,
+                        width: width, height: height, thickness: thickness,
                         yaw: turned.yaw, pitch: turned.pitch)
                 let sway = projection.turn(by: float.yaw)
                 // Between turns, the book's inputs and size stay the same, so only the visual
                 // effect updates. Layout would round the drift to whole pixels, and a sway drawn
                 // into the book would change its size, which layout centers to whole pixels too.
                 Book3DView(
-                    book: book, look: look, cover: cover, height: Self.bookHeight,
+                    book: book, look: look, cover: cover, height: height,
                     yaw: turned.yaw, pitch: turned.pitch, thicknessRatio: thicknessRatio
                 )
                 .visualEffect { content, _ in
@@ -735,25 +766,29 @@ private struct TurningBook: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: Self.stageHeight)
+        .frame(maxWidth: .infinity, maxHeight: inColumn ? .infinity : nil)
+        .frame(height: inColumn ? nil : stageHeight(height))
         .background {
-            // Larger than the stage so the glow's falloff never meets an edge. A host's book
-            // lies behind the details, where the glow would veil it.
+            // About 1.7 times the book's height, wider than its turned and drifting reach, so the
+            // glow's falloff never meets an edge. A host's book lies behind the details, where
+            // the glow would veil it.
             if host == nil {
                 RadialGradient(
                     colors: [ShelfPalette.lamp.opacity(0.22), .clear], center: .center,
-                    startRadius: 0, endRadius: 280
+                    startRadius: 0, endRadius: 0.74 * height
                 )
-                .frame(width: 640, height: 640)
+                .frame(width: 1.7 * height, height: 1.7 * height)
                 .accessibilityHidden(true)
             }
         }
         .contentShape(.rect)
-        .onGeometryChange(for: CGFloat.self) {
-            $0.size.width
+        .onGeometryChange(for: CGSize.self) { [inColumn] proxy in
+            CGSize(
+                width: proxy.size.width,
+                height: inColumn
+                    ? proxy.size.height : proxy.bounds(of: .scrollView)?.height ?? 0)
         } action: {
-            stageWidth = $0
+            space = $0
         }
         .onTapGesture { if let showSpine, showsSpine(at: $0) { showSpine() } }
         .gesture(spin)
@@ -825,9 +860,28 @@ private struct TurningBook: View {
             }
     }
 
-    /// The drawn book's thickness in points.
-    private var thickness: CGFloat {
-        Self.bookHeight * (thicknessRatio ?? Book3DView.thicknessRatio(of: book, cover: cover))
+    /// The book's thickness as a share of its height.
+    private var ratio: CGFloat {
+        thicknessRatio ?? Book3DView.thicknessRatio(of: book, cover: cover)
+    }
+
+    /// The drawn book's height in points, as large as `space` allows.
+    private var bookHeight: CGFloat {
+        let share = inColumn ? Self.columnHeightShare : Self.scrollHeightShare
+        let fit = Self.height(
+            fitting: CGSize(width: space.width * Self.widthShare, height: space.height * share),
+            aspect: Book3DView.aspect(of: cover), thicknessRatio: ratio)
+        return max(Self.minimumHeight, fit)
+    }
+
+    /// The book's width and thickness at `height`.
+    private func dimensions(_ height: CGFloat) -> (width: CGFloat, thickness: CGFloat) {
+        (height * Book3DView.aspect(of: cover), height * ratio)
+    }
+
+    /// The stage's height above the text for a book `height` tall.
+    private func stageHeight(_ height: CGFloat) -> CGFloat {
+        height / Self.stageShare
     }
 
     /// Whether `point`, in the stage's coordinates, lies on the book's spine as it is drawn now,
@@ -835,14 +889,17 @@ private struct TurningBook: View {
     private func showsSpine(at point: CGPoint) -> Bool {
         let now = Date.now
         let turned = coast?.pose(at: now) ?? pose
-        let float = drift?.offset(at: now) ?? .zero
+        let height = bookHeight
+        let float = drift?.offset(at: now, height: height) ?? .zero
+        let (width, thickness) = dimensions(height)
         let projection = BookProjection(
-            width: Self.bookHeight * Book3DView.aspect(of: cover), height: Self.bookHeight,
-            thickness: thickness, yaw: turned.yaw + float.yaw, pitch: turned.pitch)
+            width: width, height: height, thickness: thickness, yaw: turned.yaw + float.yaw,
+            pitch: turned.pitch)
         // The book stands centered on the stage, moved by the drift.
+        let stage = inColumn ? space.height : stageHeight(height)
         let origin = CGPoint(
-            x: (stageWidth - projection.bounds.width) / 2 + float.translation.width,
-            y: (Self.stageHeight - projection.bounds.height) / 2 + float.translation.height)
+            x: (space.width - projection.bounds.width) / 2 + float.translation.width,
+            y: (stage - projection.bounds.height) / 2 + float.translation.height)
         return projection.face(
             .spine, contains: CGPoint(x: point.x - origin.x, y: point.y - origin.y), within: 10)
     }
@@ -904,12 +961,13 @@ struct Coast: Equatable {
 /// both start at zero and the book leaves the pose it arrived in without a jump.
 ///
 /// The Book Wall drifts its detail book, roughly 600 points tall on the TV's 1080-point screen,
-/// 24 points vertically and 6 horizontally: about 4 and 1 percent of its height. The phone keeps
-/// those shares of its own book's height, about 15 and 4 points, so the book floats as far for
-/// its size.
+/// 24 points vertically and 6 horizontally: about 4 and 1 percent of its height. The iPhone and
+/// Mac keep those shares of their own book's height, so the book floats as far for its size.
 struct Drift: Equatable {
-    static let verticalAmplitude = 0.04 * TurningBook.bookHeight
-    static let horizontalAmplitude = 0.01 * TurningBook.bookHeight
+    /// The vertical amplitude as a share of the book's height.
+    static let verticalShare = 0.04
+    /// The horizontal amplitude as a share of the book's height.
+    static let horizontalShare = 0.01
     static let swayAmplitude = Double.pi / 90
     static let rampDuration = 4.0
 
@@ -926,8 +984,8 @@ struct Drift: Equatable {
     /// When the book arrived in its details.
     let start: Date
 
-    /// The book's displacement at `date`.
-    func offset(at date: Date) -> Offset {
+    /// The displacement at `date` of a book `height` points tall.
+    func offset(at date: Date, height: CGFloat) -> Offset {
         let time = max(0, date.timeIntervalSince(start))
         let ramp = min(1, time / Self.rampDuration)
         let eased = ramp * ramp * ramp * (ramp * (ramp * 6 - 15) + 10)
@@ -936,8 +994,8 @@ struct Drift: Equatable {
         }
         return Offset(
             translation: CGSize(
-                width: wave(Self.horizontalAmplitude, period: 48),
-                height: -wave(Self.verticalAmplitude, period: 40)),
+                width: wave(Self.horizontalShare * height, period: 48),
+                height: -wave(Self.verticalShare * height, period: 40)),
             yaw: wave(Self.swayAmplitude, period: 60))
     }
 }
