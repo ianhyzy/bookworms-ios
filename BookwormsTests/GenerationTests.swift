@@ -1608,7 +1608,7 @@ final class GenerationTests: XCTestCase {
 
     /// A run that upgrades a book whose design carries the reader's cover-edge choice keeps the
     /// choice on its new design, counts that design as the one iCloud kept, and upgrades the
-    /// book's series look with it.
+    /// book's series look, which keeps its own, different choice.
     func testAnUpgradeKeepsTheCoverEdgeChoiceAndUpgradesTheLook() async throws {
         let book = LocalRun.book(7, cover: CoverStub.numbered(7), series: 501, position: 1)
         let chosen =
@@ -1618,7 +1618,9 @@ final class GenerationTests: XCTestCase {
             .withCoverEdge(false)
         let key = try XCTUnwrap(SeriesDesigns.lookKey(of: book, link: nil))
         let look = SeriesLookV1(
-            design: chosen, key: key, createdAt: Date(timeIntervalSince1970: 1_000_000))
+            design: chosen, key: key, createdAt: Date(timeIntervalSince1970: 1_000_000)
+        )
+        .withCoverEdge(true)
         let run = try LocalRun(books: [book], designs: [chosen], looks: [look])
         defer { run.remove() }
         let (statuses, _) = await run.run(status: .backupStub, stub: DesignStub(delay: .zero))
@@ -1633,6 +1635,7 @@ final class GenerationTests: XCTestCase {
             try await LocalSpineStore(folder: run.folder)
             .seriesLooks(accountID: LocalRun.accountID, keys: [key])[key]
         XCTAssertTrue(upgraded?.provenance?.hasPrefix("model:custom/stub") == true)
+        XCTAssertEqual(upgraded?.design(bookID: 7).coverEdgeChoice, true)
     }
 
     /// A local-defaults run while fonts can't download goes on past a book whose series look's

@@ -743,9 +743,9 @@ actor SpineWorker {
                             kept = try await store.save(
                                 made, replacing: redesigned != nil || replacing,
                                 ifUnchangedFrom: base)
-                            // The store keeps the reader's cover-edge choice on the saved
-                            // design, so `made` won when `kept` matches it apart from that choice.
-                            won = kept.withCoverEdge(nil) == made.withCoverEdge(nil)
+                            // The store keeps the saved design's cover-edge choice, so `made`
+                            // won when it matches `kept` with that choice applied.
+                            won = kept == made.withCoverEdge(kept.coverEdgeChoice)
                             continuation.yield(.saved(kept))
                             bookDesigns[book.id] = kept
                             checkedBooks.insert(book.id)
@@ -754,8 +754,9 @@ actor SpineWorker {
                             // Compute's looks stay. `standIn` is the stand-in that a redo
                             // replaces.
                             if source == .new || source == .standIn && remakesLook, won {
+                                // `made` carries no choice, so the look keeps its own.
                                 await saveLook(
-                                    from: kept, for: book, replacing: remakesLook,
+                                    from: made, for: book, replacing: remakesLook,
                                     standIn: standIn)
                             }
                             generationLog.info(
