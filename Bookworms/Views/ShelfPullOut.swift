@@ -12,16 +12,9 @@ import SwiftUI
 @MainActor
 @Observable
 final class ShelfPullOut {
-    /// The opening's length in seconds, which maps the flight's progress to time. The opening
-    /// runs at an even pace because `PullOutPath` eases each part of the flight itself, so the
-    /// parts keep their share of the time.
-    nonisolated static let openingDuration = 0.8
-    /// The progress at which the details start to fade in, as the book settles on the stage, so
-    /// they are readable about as it lands.
+    /// The share of the opening's time after which the details start to fade in, as the book
+    /// settles on the stage, so they are readable about as it lands.
     nonisolated static let textStart = 0.85
-    /// The return, which starts as the details fade out and retraces the opening. It eases out a
-    /// little, so the book leaves the stage at once rather than as slowly as it settled there.
-    static let returning = Animation.timingCurve(0.15, 0.2, 0.55, 1, duration: 0.7).delay(0.05)
 
     /// The book that is out, from the tap until it is back in its place.
     private(set) var book: CloudBook?
@@ -133,17 +126,18 @@ final class ShelfPullOut {
             }
         #endif
         withAnimation(.linear(duration: StackRoom.openingDuration)) { room = 1 }
-        // The flight runs in two even stretches at the same pace, split where the details start
-        // to fade in, so the fade overlaps the book's landing.
-        let settling = min(end, Self.textStart)
+        // The flight runs along one curve in two stretches, split where the details start to
+        // fade in, so the fade overlaps the book's landing.
+        let settling =
+            progress + (end - progress) * PullOutTiming.opening.value(at: Self.textStart)
         withAnimation(
-            .linear(duration: Self.openingDuration * max(0, settling - progress)),
+            PullOutTiming.openingStretch(from: 0, to: Self.textStart),
             completionCriteria: .logicallyComplete
         ) {
             progress = settling
         } completion: { [self] in
             guard self.revision == revision else { return }
-            withAnimation(.linear(duration: Self.openingDuration * (end - settling))) {
+            withAnimation(PullOutTiming.openingStretch(from: Self.textStart, to: 1)) {
                 progress = end
             }
             guard end == 1 else { return }
@@ -175,7 +169,7 @@ final class ShelfPullOut {
         float.translation = .zero
         isReturning = true
         withAnimation(.easeIn(duration: 0.2)) { showsText = false }
-        withAnimation(Self.returning, completionCriteria: .logicallyComplete) {
+        withAnimation(PullOutTiming.returnAnimation, completionCriteria: .logicallyComplete) {
             progress = start(of: book?.id)
         } completion: { [self] in
             guard self.revision == revision else { return }
@@ -225,6 +219,53 @@ final class ShelfPullOut {
     }
 }
 
+/// How a pulled book's flight runs over time: the curve that takes its progress from 0 to 1 on
+/// the opening, and from 1 back to 0 on the return, and how long each takes. Both curves ramp up
+/// briefly and slow over about the second half, so that, with the pace of the path itself
+/// (`PullOutPath`), the book moves fastest partway through its flight and then slows into the
+/// landing.
+enum PullOutTiming {
+    static let opening = UnitCurve.bezier(
+        startControlPoint: UnitPoint(x: 0.35, y: 0), endControlPoint: UnitPoint(x: 0.25, y: 1))
+    static let openingDuration = 0.8
+    static let returning = UnitCurve.bezier(
+        startControlPoint: UnitPoint(x: 0.55, y: 0), endControlPoint: UnitPoint(x: 0.3, y: 1))
+    static let returnDuration = 0.7
+    /// How long the return waits for the details to start fading out.
+    static let returnDelay = 0.05
+
+    /// The part of the opening from `start` to `end`, as shares of its time, so an opening split
+    /// in two keeps the curve's pace across the split.
+    static func openingStretch(from start: Double, to end: Double) -> Animation {
+        Animation(
+            CurveStretch(
+                curve: opening, start: start, end: end,
+                duration: openingDuration * (end - start)))
+    }
+
+    static var returnAnimation: Animation {
+        .timingCurve(returning, duration: returnDuration).delay(Self.returnDelay)
+    }
+
+    /// Animates along the part of `curve` from `start` to `end`, rescaled to run from the
+    /// animation's first value to its last over `duration`.
+    private struct CurveStretch: CustomAnimation {
+        let curve: UnitCurve
+        let start: Double
+        let end: Double
+        let duration: TimeInterval
+
+        func animate<V: VectorArithmetic>(
+            value: V, time: TimeInterval, context: inout AnimationContext<V>
+        ) -> V? {
+            guard time < duration else { return nil }
+            let (from, to) = (curve.value(at: start), curve.value(at: end))
+            let now = curve.value(at: start + (end - start) * time / duration)
+            return value.scaled(by: (now - from) / (to - from))
+        }
+    }
+}
+
 /// A pulled book's flight from its place on the shelf to the details' book stage, as a function
 /// of the flight's progress, in one coordinate space.
 ///
@@ -245,7 +286,9 @@ final class ShelfPullOut {
 ///    stands up, so it never tilts across the books it has just left.
 /// 3. Once the book is on its way, the shelf dims behind it.
 ///
-/// The return retraces the same path. Progress outside 0...1 leaves the book at that end.
+/// The return retraces the same path. Progress outside 0...1 leaves the book at that end. The
+/// parts ease only where they hand over to each other; `PullOutTiming` sets the flight's overall
+/// pace, with its ramp up and its long slowdown into the landing.
 ///
 /// Until the float starts, `Book3DView` lays the spine out at the carousel spine's own size, so
 /// its lettering matches the spine it replaces, and a uniform scale sizes it on screen. The float
@@ -282,10 +325,10 @@ struct PullOutPath {
     /// The progress at which the float to the stage begins, with the book mostly out of its
     /// place and still sliding, and at which the flight takes over a book that slides out inside
     /// the stack (`Rest.slidesInStack`).
-    static let floatStart = 0.24
+    static let floatStart = 0.28
     /// The progress at which a book from **Shelf** starts to turn, with its shading fully faded
     /// in. A book from **Stack** turns from `veilStart`.
-    static let turnStart = 0.26
+    static let turnStart = 0.3
     /// The progress at which the shelf starts to dim.
     static let veilStart = 0.45
     /// How much larger a spine looks once its book has slid out toward the reader.
@@ -314,12 +357,19 @@ struct PullOutPath {
     }
     /// The progress that a peek (`ShelfPullOut.peek(_:)`) slides a book to: halfway out.
     static let peek = 0.15
-    /// The slide gathers speed out of the place and slows only once the float has taken over.
+    /// The slide gathers speed out of the place over most of its share and slows only at its
+    /// end, once the float carries the book, so the book's speed rises without a dip on the way
+    /// out and falls without a bump on the way back.
     static let pullCurve = UnitCurve.bezier(
-        startControlPoint: UnitPoint(x: 0.55, y: 0), endControlPoint: UnitPoint(x: 0.45, y: 1))
-    /// The float gathers speed as the slide slows, then settles gently on the stage.
+        startControlPoint: UnitPoint(x: 0.2, y: 0), endControlPoint: UnitPoint(x: 0.85, y: 1))
+    /// The float gathers speed quickly as the slide slows, then keeps its pace to the stage:
+    /// `PullOutTiming` slows the whole flight as it lands, and an ease here would slow the
+    /// landing twice.
     static let floatCurve = UnitCurve.bezier(
-        startControlPoint: UnitPoint(x: 0.25, y: 0), endControlPoint: UnitPoint(x: 0.2, y: 1))
+        startControlPoint: UnitPoint(x: 0.2, y: 0), endControlPoint: UnitPoint(x: 0.6, y: 0.6))
+    /// The turn eases in and, like the float, keeps its pace to the stage.
+    static let turnCurve = UnitCurve.bezier(
+        startControlPoint: UnitPoint(x: 0.4, y: 0), endControlPoint: UnitPoint(x: 0.6, y: 0.6))
 
     /// The spine's frame in its place.
     let home: CGRect
@@ -373,7 +423,7 @@ struct PullOutPath {
     func pose(at progress: Double) -> Pose {
         let turnStart = upright ? Self.turnStart : Self.veilStart
         let float = Self.phase(progress, from: Self.floatStart, to: 1, Self.floatCurve)
-        let turn = Self.phase(progress, from: turnStart, to: 1, .easeInOut)
+        let turn = Self.phase(progress, from: turnStart, to: 1, Self.turnCurve)
         let lift = Self.phase(progress, from: Self.veilStart, to: 1, .easeInOut)
         let length = upright ? home.height : home.width
         let spineRatio = (upright ? home.width : home.height) / max(1, length)
