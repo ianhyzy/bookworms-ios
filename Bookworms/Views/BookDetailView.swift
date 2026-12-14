@@ -2423,10 +2423,7 @@ private struct SpineDesignCard: View {
             RedesignButton(
                 book: book, series: series != nil, design: design, requestedAt: $redesignedAt)
         }
-        Button(
-            series != nil ? "Change series cover" : "Change cover",
-            systemImage: "photo.on.rectangle", action: changeCover
-        )
+        Button("Change cover", systemImage: "photo.on.rectangle", action: changeCover)
         .detailsButtonStyle(book: book.id, salt: 81)
     }
 

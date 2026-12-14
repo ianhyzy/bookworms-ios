@@ -509,7 +509,7 @@ private struct SpineButton<Label: View>: View {
 #if os(macOS)
     /// What the Mac offers for a book, in its context menu and in the **Library** menu for the
     /// centered book: **Open**, **Open in New Window** (`BookWindow`), **Make Share Image**,
-    /// **Change Cover…** and **Redesign Spine**, which name the series for a series that shares a
+    /// **Change Cover…**, **Redesign Spine**, which names the series for a series that shares a
     /// design, and **Copy Title**. In the menu bar, **Open** shows
     /// its key equivalent, and **Open in New Window** is in the **File** menu instead
     /// (`LibraryCommands`).
@@ -537,12 +537,11 @@ private struct SpineButton<Label: View>: View {
                 }
                 Divider()
                 Button("Make Share Image") { if let book { model.share(book) } }
-                // A series that shares a design takes one cover for all its books, as the
-                // details say.
+                // A series that shares a design redesigns all its books.
                 let series = book.map { model.sharesSeriesDesign($0) } ?? false
                 // The example profile is read-only.
                 if !model.isExample {
-                    Button(series ? "Change Series Cover…" : "Change Cover…") {
+                    Button("Change Cover…") {
                         if let book { changeCover(book) }
                     }
                     // A run already redesigns what it finds; **Redesign** waits for it to end.
