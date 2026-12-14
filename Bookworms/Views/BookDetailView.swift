@@ -2353,10 +2353,11 @@ private struct SpineDesignCard: View {
         if let design {
             if !onPaper { Divider() }
             if let series {
+                // The note shows only with **Whole series**, while the series shares this design.
                 CardNoteText(
                     series.id == book.id
-                        ? "Other books in this series share this design."
-                        : "Books in this series share the design of \(series.spineTitle).")
+                        ? "With Whole series, every book in this series gets a spine based on this book's cover."
+                        : "With Whole series, every book in this series gets a spine based on the cover of \(series.spineTitle). Change cover picks that book's cover.")
             }
             // A redesigned series look dates from its redesign.
             let created =
@@ -2424,7 +2425,7 @@ private struct SpineDesignCard: View {
                 book: book, series: series != nil, design: design, requestedAt: $redesignedAt)
         }
         Button("Change cover", systemImage: "photo.on.rectangle", action: changeCover)
-        .detailsButtonStyle(book: book.id, salt: 81)
+            .detailsButtonStyle(book: book.id, salt: 81)
     }
 
     /// The design's colors, or only `role`'s, which open the color picker: on glass, swatches on
