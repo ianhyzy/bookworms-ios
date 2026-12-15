@@ -215,6 +215,9 @@ struct SpineLook: Equatable, Sendable {
     var uppercase: Bool
     var isCondensed: Bool
     var surface: SpineSurface? = nil
+    /// Whether the spine draws its separator dot (`SeparatorDot`), where its lettering leaves
+    /// room.
+    var separatorDot = false
 
     /// `coverEdges` is the device's **Solid cover spines** setting, inverted (`AppModel.coverEdges`),
     /// which the design's own choice overrides (`SpineDesignV1.drawnSurface(coverEdges:)`).
@@ -233,6 +236,9 @@ struct SpineLook: Equatable, Sendable {
             isCondensed =
                 design.fontFamily.flatMap(SpineFamily.init(rawValue:))?.style == .condensedSans
             surface = design.drawnSurface(coverEdges: coverEdges)
+            separatorDot =
+                SeparatorDot.isOffered(surface: surface, pages: book.pages)
+                && SeparatorDot.isOn(in: design)
             return
         }
         // The Apple TV's fallback cloths and faces (`SpineStyle.fallback`), keyed by series so a
@@ -249,12 +255,13 @@ struct SpineLook: Equatable, Sendable {
         surface = nil
     }
 
-    /// A preview copy with `colors` applied, clearing any cover-matched `surface` once the colors
-    /// differ from this look's so the reader sees flat cloth while picking colors.
+    /// A preview copy with `colors` applied, keeping only the surface a recolor keeps
+    /// (`SpineSurface.keptThroughRecolor`) once the colors differ from this look's, so the
+    /// reader sees the spine the colors make.
     func previewing(_ colors: SpineColors) -> SpineLook {
         var copy = self
         if colors != SpineColors(background: background, foreground: foreground, accent: accent) {
-            copy.surface = nil
+            copy.surface = surface?.keptThroughRecolor
         }
         copy.background = colors.background
         copy.foreground = colors.foreground

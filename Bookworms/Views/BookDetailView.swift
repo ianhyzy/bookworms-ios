@@ -2339,6 +2339,11 @@ private struct SpineDesignCard: View {
             if design.hasCoverEdge {
                 coverEdgeRow(design)
             }
+            if SeparatorDot.isOffered(
+                surface: design.drawnSurface(coverEdges: model.coverEdges), pages: book.pages)
+            {
+                separatorDotRow(design)
+            }
             colors(shown: shown)
             if shown.isReadable, let saveError {
                 note(saveError, systemImage: "exclamationmark.icloud")
@@ -2384,25 +2389,43 @@ private struct SpineDesignCard: View {
     }
 
     /// **Solid cover spine**, which draws this book's spine in its design's own cloth instead of
-    /// the cover edge on every device (`AppModel.setCoverEdge(_:for:)`); without the reader's
-    /// choice it shows the device's **Solid cover spines** setting. The toggle is the inverse of
-    /// the stored cover-edge choice.
-    @ViewBuilder private func coverEdgeRow(_ design: SpineDesignV1) -> some View {
-        let isOn = Binding(
-            get: { !design.drawsCoverEdge(coverEdges: model.coverEdges) },
-            set: { solid in
+    /// the cover edge on every device; without the reader's choice it shows the device's
+    /// **Solid cover spines** setting. The toggle is the inverse of the stored cover-edge choice.
+    private func coverEdgeRow(_ design: SpineDesignV1) -> some View {
+        choiceRow(
+            "Solid cover spine", toggle: .coverEdge,
+            isOn: !design.drawsCoverEdge(coverEdges: model.coverEdges), inverted: true)
+    }
+
+    /// **Separator dot**, which turns the dot between the title and the author on or off for
+    /// this book on every device; without the reader's choice it shows the default pick
+    /// (`SeparatorDot`). Shown only where the spine offers the dot.
+    private func separatorDotRow(_ design: SpineDesignV1) -> some View {
+        choiceRow(
+            "Separator dot", toggle: .separatorDot, isOn: SeparatorDot.isOn(in: design),
+            inverted: false)
+    }
+
+    /// A switch named `title` that shows `isOn` and saves the reader's choice for `toggle`
+    /// (`AppModel.setChoice(_:_:for:)`), the inverse of the switch where `inverted`.
+    @ViewBuilder private func choiceRow(
+        _ title: String, toggle: SpineToggle, isOn: Bool, inverted: Bool
+    ) -> some View {
+        let binding = Binding(
+            get: { isOn },
+            set: { on in
                 Task {
                     do {
-                        try await model.setCoverEdge(!solid, for: book)
+                        try await model.setChoice(toggle, on != inverted, for: book)
                         saveError = nil
                     } catch {
-                        saveError = "Couldn't save the solid cover spine. Try again later."
+                        saveError = "Couldn't save the \(title.lowercased()). Try again later."
                     }
                 }
             })
         if paper != nil {
-            CatalogRow("Solid cover spine") {
-                Toggle("Solid cover spine", isOn: isOn)
+            CatalogRow(title) {
+                Toggle(title, isOn: binding)
                     .labelsHidden()
                     // A switch has no text, so its bottom sits on the label's baseline, as the
                     // color wells' do.
@@ -2410,7 +2433,7 @@ private struct SpineDesignCard: View {
                     .ruledRow()
             }
         } else {
-            Toggle("Solid cover spine", isOn: isOn)
+            Toggle(title, isOn: binding)
             Divider()
         }
     }
