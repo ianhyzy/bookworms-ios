@@ -203,12 +203,6 @@ struct GenerationView: View {
         return Section {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 runProgress(status).frame(maxWidth: .infinity, alignment: .leading)
-                if !status.isRunning, let lastRun = status.lastRunAt {
-                    // An absolute time stays true while the tab stays open.
-                    Text(LibrarySync.time(of: lastRun))
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("Last run \(LibrarySync.time(of: lastRun))")
-                }
                 GenerationInfo()
             }
             if model.library != nil { DesignGauge() }
@@ -280,12 +274,19 @@ struct GenerationView: View {
 
     /// The run's progress (`WorkerSnapshot.headline`): while it runs, a bar of its books, or of
     /// the books a library redesign covers (`WorkerSnapshot.batch`), the book being designed and
-    /// the model designing it, and the redesign's count and the time left; then its tally.
-    /// VoiceOver reads it as one element.
+    /// the model designing it, and the redesign's count and the time left; then the outcome
+    /// with the last run's time, and its tally. VoiceOver reads it as one element.
     private func runProgress(_ status: WorkerSnapshot) -> some View {
         let left = status.batchProgressText ?? status.timeLeftText
         let tally = status.tally
         let model = Self.modelName(status.model)
+        // An absolute time stays true while the tab stays open.
+        let lastRun = status.isRunning ? nil : status.lastRunAt.map { LibrarySync.time(of: $0) }
+        let book = status.designingBook.map { "\($0.title), \(model)" }
+        let accessibilityValue =
+            ([book, left] + tally.map(Optional.some) + [lastRun.map { "Last run \($0)" }])
+            .compactMap { $0 }
+            .joined(separator: ", ")
         return VStack(alignment: .leading, spacing: 6) {
             if status.isRunning {
                 ProgressView(value: status.batch?.fraction ?? status.fraction) {
@@ -310,6 +311,19 @@ struct GenerationView: View {
                 if let parts = status.batchProgress ?? left.map({ [$0] }) {
                     DottedLine(parts: parts).font(.subheadline)
                 }
+            } else if let lastRun {
+                // The time at the trailing edge when it fits beside the outcome, else under it.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(status.headline).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(lastRun).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(status.headline)
+                        Text(lastRun).foregroundStyle(.secondary)
+                    }
+                }
             } else {
                 Text(status.headline)
             }
@@ -321,10 +335,7 @@ struct GenerationView: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(status.headline)
-        .accessibilityValue(
-            ([status.designingBook.map { "\($0.title), \(model)" }, left] + tally)
-                .compactMap { $0 }
-                .joined(separator: ", "))
+        .accessibilityValue(accessibilityValue)
     }
 
     /// The model's name as the **Model** row shows it. Until the first status arrives, the best
