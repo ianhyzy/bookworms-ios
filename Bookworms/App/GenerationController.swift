@@ -174,11 +174,12 @@ final class GenerationController {
     }
 
     /// Starts a user-requested run that designs every spine anew with the chosen provider's
-    /// model, or only the spines that the model `madeBy` made (`SpineDesignV1.madeBy`), except
-    /// the spines the reader customized unless **Redesign hand-edited books** is on
-    /// (`redesignsReaderEditsKey`), unless a run is in progress or Apple's models are
-    /// chosen, which never redesign the library. The same request that an earlier run left
-    /// unfinished continues with its own date, so the books it already designed stay; a
+    /// model, or only the spines that the model `madeBy` made (`SpineDesignV1.madeBy`).
+    ///
+    /// The run skips the spines the reader customized, unless **Redesign hand-edited books** is
+    /// on (`redesignsReaderEditsKey`). Nothing starts while a run is in progress or while Apple's
+    /// models are chosen, which never redesign the library. The same request that an earlier run
+    /// left unfinished continues with its own date, so the books it already designed stay; a
     /// different one replaces it.
     func redesignAll(madeBy: String? = nil) {
         guard userRun == nil, !AppModel.shared.isExample,

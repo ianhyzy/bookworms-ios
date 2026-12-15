@@ -177,11 +177,10 @@ extension WorkerSnapshot {
     }
 
     /// The run's tally so far, without zero entries: new designs, series copies, designs that
-    /// stay, failures, and once the run stops, the books left. A library redesign's tally counts
-    /// the spines it covers instead, redesigned or unchanged, then the library's other new
-    /// designs, and while it runs, the books the pass checks, so a bar that waits while the
-    /// pass checks other books shows why. The Generation footer counts the books without a
-    /// cover, which no run designs.
+    /// stay, failures, and once the run stops, the books left.
+    ///
+    /// A library redesign's tally counts its own books instead (`RedesignBatch`). While it runs,
+    /// it also names the book the pass checks, so a bar that waits on other books shows why.
     var tally: [String] {
         guard startedAt != nil else { return [] }
         let done = completed + failed
@@ -190,14 +189,13 @@ extension WorkerSnapshot {
             !isRunning && queue > 0 ? "\(queue) left" : nil,
         ]
         if let batch {
-            let others = designed + fromSeries - batch.redesigned
             let checking = isRunning && queue > 0
             return
                 ([
                     checking ? "Checking \(done + 1) of \(done + queue) books" : nil,
                     batch.redesigned > 0 ? "\(batch.redesigned) redesigned" : nil,
                     batch.unchanged > 0 ? "\(batch.unchanged) unchanged" : nil,
-                    others > 0 ? Self.count(others, "new design") : nil,
+                    batch.others > 0 ? Self.count(batch.others, "new design") : nil,
                 ] + ending)
                 .compactMap { $0 }
         }
@@ -316,8 +314,11 @@ struct RedesignBatch: Sendable, Codable, Equatable {
     var total: Int
     /// The covered books the run checked.
     var checked = 0
-    /// The checked books that the run designed anew or copied from a remade series look.
+    /// The checked books that the run designed anew or copied from a remade series look, or
+    /// that an earlier run of the same request did.
     var redesigned = 0
+    /// The library's other books that the run gave a new design or series copy.
+    var others = 0
 
     /// The checked books that kept their design, such as one the reader customized.
     var unchanged: Int { checked - redesigned }
@@ -446,12 +447,14 @@ actor SpineWorker {
     /// The books in flight that the library redesign designs anew, and whether each one's look
     /// group's look follows, until the run tries them.
     private var libraryRedesigns: [Int: Bool] = [:]
-    /// The books the library redesign covers (`LibraryRedesign.books`) that the run checked, and
-    /// the books it gave a new design or series copy, including copies of a remade look
-    /// (`refreshCopies(of:besides:)`), by book, so a book that a later pass checks again counts
-    /// once (`countForBatch(_:redesigned:)`).
+    /// The books the library redesign covers (`LibraryRedesign.books`) that the run checked, the
+    /// ones among them that hold the redesign's design or series copy, including copies of a
+    /// remade look (`refreshCopies(of:besides:)`), and the other books the run gave a new design
+    /// or copy, by book, so a book that a later pass checks again counts once
+    /// (`countForBatch(_:changed:holding:)`).
     private var batchChecked = Set<Int>()
     private var batchRedesigned = Set<Int>()
+    private var batchOthers = Set<Int>()
     /// The model this run designs with: the best tier when the run first loaded the library, or
     /// the best one without the backup model after the backup's lasting rejection, including the
     /// same refusal of several books in a row (`newDesign`). `nil` between runs.
@@ -626,6 +629,7 @@ actor SpineWorker {
         libraryRedesigns = [:]
         batchChecked = []
         batchRedesigned = []
+        batchOthers = []
         runModel = nil
         refusals = RefusalStreak()
         unreachableBooks = 0
@@ -688,20 +692,36 @@ actor SpineWorker {
         redesign?.bookID == id ? redesign?.remakesLook : libraryRedesigns[id]
     }
 
-    /// Counts the book `id` toward the library redesign's progress (`WorkerSnapshot.batch`) once
-    /// the run checked it, when the redesign covers it, and as redesigned when the run saved a
-    /// new design or series copy for it.
-    private func countForBatch(_ id: Int, redesigned: Bool) {
-        guard snapshot.batch != nil, libraryRedesign?.books.contains(id) == true else { return }
-        batchChecked.insert(id)
-        if redesigned { batchRedesigned.insert(id) }
+    /// Counts the checked book `id` toward the library redesign's progress
+    /// (`WorkerSnapshot.batch`): `changed` when this run saved a new design or series copy for
+    /// it, and `holding` the design iCloud holds for it after the check. A covered book counts as
+    /// redesigned when the run changed it or an earlier run of the request did, as when a run
+    /// paused at a quota and this one continues.
+    private func countForBatch(_ id: Int, changed: Bool, holding: SpineDesignV1? = nil) {
+        guard snapshot.batch != nil, let request = libraryRedesign else { return }
+        if request.books.contains(id) {
+            batchChecked.insert(id)
+            if changed || holding.map({ $0.generatedAt >= request.before }) == true {
+                batchRedesigned.insert(id)
+            }
+        } else if changed {
+            batchOthers.insert(id)
+        }
         tallyBatch()
+    }
+
+    /// Whether the save of `made` won, given the design `kept` that the store holds after it.
+    /// The store keeps the saved design's cover-edge choice, so `made` won when it matches
+    /// `kept` with that choice applied.
+    private static func saveWon(_ made: SpineDesignV1, kept: SpineDesignV1) -> Bool {
+        kept == made.withCoverEdge(kept.coverEdgeChoice)
     }
 
     /// Sets the library redesign's counts from the books the run checked.
     private func tallyBatch() {
         snapshot.batch?.checked = batchChecked.count
         snapshot.batch?.redesigned = batchRedesigned.intersection(batchChecked).count
+        snapshot.batch?.others = batchOthers.count
     }
 
     /// Ends the reader's request to design the book `id` anew, once the run tried it or kept a
@@ -713,14 +733,12 @@ actor SpineWorker {
 
     /// Whether the library redesign `request` designs the book `bookID` anew over its `saved`
     /// design, and if so, whether its group's `look` follows (`SeriesLookV1.remade(from:at:)`);
-    /// `nil` leaves the book to the tier rule. It designs anew a design made before the request,
-    /// by the model the request names if any (`SpineDesignV1.madeBy`), without the reader's edits
-    /// unless the request includes them (`LibraryRedesign.covers(_:)`), that is no series copy.
-    /// In a look group, only the look's source book is designed anew, while the look predates the
-    /// request and holds a model's colors and font, including a look an earlier redesign remade
-    /// (`SeriesLookV1.hasReaderEdits`), or the reader's when the request includes their edits;
-    /// the group's other books then copy the remade look. A series copy the reader edited keeps
-    /// its edits, as a copy (`BookAnalyzer.refreshedCopy(of:from:book:workItemHash:)`).
+    /// `nil` leaves the book to the tier rule.
+    ///
+    /// The request must cover the design and, in a look group, the look
+    /// (`LibraryRedesign.covers(_:)`). A series copy is never designed anew. In a look group only
+    /// the look's source book is, and the group's other books then copy the remade look; a copy
+    /// the reader edited keeps its edits (`BookAnalyzer.refreshedCopy(of:from:book:workItemHash:)`).
     static func redesignsAll(
         _ saved: SpineDesignV1, look: SeriesLookV1?, bookID: Int, for request: LibraryRedesign
     ) -> Bool? {
@@ -843,7 +861,7 @@ actor SpineWorker {
                             // Counted as checked, so the run's total holds.
                             snapshot.completed += 1
                             snapshot.queue -= 1
-                            countForBatch(book.id, redesigned: false)
+                            countForBatch(book.id, changed: false)
                             timeBook()
                             continue
                         }
@@ -874,8 +892,10 @@ actor SpineWorker {
                     // `design` drops a redesign that would replace a better tier's design.
                     let redesigned = redesignRemakesLook(book.id)
                     let remakesLook = redesigned == true
-                    // Whether iCloud now holds this run's new design or series copy of the book.
+                    // Whether iCloud now holds this run's new design or series copy of the book,
+                    // and the design it holds after the check.
                     var changed = false
+                    var held: SpineDesignV1?
                     do {
                         let outcome = try finished.outcome.get()
                         // The design iCloud holds for the book after this check.
@@ -895,9 +915,7 @@ actor SpineWorker {
                             kept = try await store.save(
                                 made, replacing: redesigned != nil || replacing,
                                 ifUnchangedFrom: base)
-                            // The store keeps the saved design's cover-edge choice, so `made`
-                            // won when it matches `kept` with that choice applied.
-                            won = kept == made.withCoverEdge(kept.coverEdgeChoice)
+                            won = Self.saveWon(made, kept: kept)
                             continuation.yield(.saved(kept))
                             bookDesigns[book.id] = kept
                             checkedBooks.insert(book.id)
@@ -964,6 +982,7 @@ actor SpineWorker {
                             copied = true
                         }
                         changed = won && (designed || copied)
+                        held = kept
                     } catch is TierChanged {
                         let place = places[book.id] ?? 0
                         let later = pending.firstIndex { (places[$0.id] ?? 0) > place }
@@ -1003,7 +1022,7 @@ actor SpineWorker {
                         }
                     }
                     dropRedesign(of: book.id)
-                    countForBatch(book.id, redesigned: changed)
+                    countForBatch(book.id, changed: changed, holding: held)
                     snapshot.queue -= 1
                     if stopForModel(await readModel(), mode: mode) {
                         group.cancelAll()
@@ -1725,7 +1744,7 @@ actor SpineWorker {
                 bookDesigns[mate.id] = kept
                 continuation.yield(.saved(kept))
                 // The mate's own check, later in the pass, counts it for a library redesign.
-                if kept == copy.withCoverEdge(kept.coverEdgeChoice) {
+                if Self.saveWon(copy, kept: kept) {
                     batchRedesigned.insert(mate.id)
                 }
             } catch {

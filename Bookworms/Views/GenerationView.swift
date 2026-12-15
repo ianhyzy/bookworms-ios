@@ -828,8 +828,11 @@ private struct DesignGauge: View {
                     if withoutCover > 0 {
                         GeometryReader { proxy in
                             noCoverTarget.frame(
-                                width: proxy.size.width * CGFloat(withoutCover)
-                                    / CGFloat(max(total, 1))
+                                width:
+                                    GaugeSlivers.greyRect(
+                                        in: proxy.size, withoutCover: withoutCover, total: total
+                                    )
+                                    .width
                             )
                             .frame(maxWidth: .infinity, alignment: .trailing)
                         }
@@ -888,10 +891,17 @@ private struct GaugeSlivers: View, Equatable {
                     x: CGFloat(index) * width, y: 0, width: width + 0.5, height: size.height)
                 context.fill(Path(rect), with: .color(color.color))
             }
-            let grey = CGRect(
-                x: CGFloat(total - withoutCover) * width, y: 0,
-                width: CGFloat(withoutCover) * width, height: size.height)
+            let grey = Self.greyRect(in: size, withoutCover: withoutCover, total: total)
             context.fill(Path(grey), with: .color(.gray))
         }
+    }
+
+    /// The grey slots of the books without a cover, at the right of a gauge of `size`, which
+    /// `DesignGauge` also makes the hit area that explains them.
+    static func greyRect(in size: CGSize, withoutCover: Int, total: Int) -> CGRect {
+        let width = size.width / CGFloat(max(total, 1))
+        return CGRect(
+            x: CGFloat(total - withoutCover) * width, y: 0,
+            width: CGFloat(withoutCover) * width, height: size.height)
     }
 }
