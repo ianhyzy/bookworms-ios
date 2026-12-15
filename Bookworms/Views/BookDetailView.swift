@@ -2232,7 +2232,11 @@ private struct SpineDesignCard: View {
 
     @ViewBuilder private func card(shown: SpineColors) -> some View {
         if paper != nil {
-            CatalogCard("Spine design", headingFocus: headingFocus) { rows(shown: shown) }
+            // The widest names, Solid cover spine and Separator dot, need a wider column than
+            // other cards to stay on one line on iPhone.
+            CatalogCard("Spine design", headingFocus: headingFocus, labelColumn: 120) {
+                rows(shown: shown)
+            }
         } else {
             Card {
                 Text("Spine design")
