@@ -669,7 +669,8 @@ final class SpineSurfaceTests: XCTestCase {
         let solid = SpineSurface(style: "solidRuled", headBoard: "#182C4E")
         XCTAssertNil(
             SpineEdgePaint(
-                surface: solid, source: SpineEdgeSource(bookID: 9, title: ""), choice: nil, cloth: "#182C4E",
+                surface: solid, source: SpineEdgeSource(bookID: 9, title: ""), choice: nil,
+                cloth: "#182C4E",
                 ink: "#F6F4EE", titleEnd: 0.4))
     }
 

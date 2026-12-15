@@ -225,8 +225,10 @@ extension SpineDesignV1 {
 
     /// `tokens` as a `provenance` of at most 80 characters, or `nil` without a token. To fit,
     /// the reader's tokens (`generatedColorsPrefix`, `readerFontToken`, the surface choices)
-    /// stay, other tokens such as `series-reuse` go first, and the model token is shortened last,
-    /// so the design keeps its tier (`tier`): a shortened token still names a backup model.
+    /// stay, other tokens such as `series-reuse` go first, then an edge style on solid cloth,
+    /// which paints nothing, and the model token is shortened last, so the design keeps its tier
+    /// (`tier`): a shortened token still names a backup model. With every reader token, the model
+    /// token keeps at least 11 characters, enough for `model:local`.
     fileprivate static func fitted(_ tokens: [String]) -> String? {
         var tokens = tokens.filter { !$0.isEmpty }
         func joined() -> String { tokens.joined(separator: " ") }
@@ -236,6 +238,9 @@ extension SpineDesignV1 {
         }
         while joined().count > 80, let other = tokens.firstIndex(where: { !isProtected($0) }) {
             tokens.remove(at: other)
+        }
+        if joined().count > 80, tokens.contains(readerSolidToken) {
+            tokens.removeAll(where: isEdgeStyleToken)
         }
         if joined().count > 80, let model = tokens.firstIndex(where: { $0.hasPrefix("model:") }) {
             tokens[model] = String(tokens[model].dropLast(joined().count - 80))
@@ -477,7 +482,9 @@ enum ReaderSurfaceChoice: Hashable, Sendable {
         case .coverEdge(let choice):
             SpineDesignV1.replacingToken(
                 in: provenance, where: SpineDesignV1.isCoverEdgeToken,
-                with: choice.map { $0 ? SpineDesignV1.readerEdgeToken : SpineDesignV1.readerSolidToken })
+                with: choice.map {
+                    $0 ? SpineDesignV1.readerEdgeToken : SpineDesignV1.readerSolidToken
+                })
         case .edgeStyle(let style):
             SpineDesignV1.replacingToken(
                 in: provenance, where: SpineDesignV1.isEdgeStyleToken, with: style?.token)

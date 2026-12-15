@@ -107,8 +107,8 @@ struct SpineView: View {
                 - lettering.authorWidth - lettering.gapWidth) / length
         return SpineEdgePaint(
             surface: surface,
-            source: look.edgeSource, choice: look.edgeStyle, cloth: look.background.hex, ink: look.foreground.hex,
-            titleEnd: titleEnd)
+            source: look.edgeSource, choice: look.edgeStyle, cloth: look.background.hex,
+            ink: look.foreground.hex, titleEnd: titleEnd)
     }
 
     /// Blind-stamped bands near the head and tail of a thick book, or subtle hairline rules on a

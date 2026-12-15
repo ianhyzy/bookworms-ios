@@ -2199,7 +2199,8 @@ private struct SpineDesignCard: View {
 
         /// The sheet of a list picker, which shows while `sheet` is `.font` or `.edgeStyle`.
         private var listSheet: Binding<CardSheet?> {
-            Binding(get: { sheet == .font || sheet == .edgeStyle ? sheet : nil }, set: { sheet = $0 })
+            Binding(
+                get: { sheet == .font || sheet == .edgeStyle ? sheet : nil }, set: { sheet = $0 })
         }
     #endif
 
@@ -2213,8 +2214,8 @@ private struct SpineDesignCard: View {
             }
         }
         .preferredColorScheme(.dark)
-            .presentationSizing(.form)
-            .presentationDetents([.medium, .large], selection: $fontDetent)
+        .presentationSizing(.form)
+        .presentationDetents([.medium, .large], selection: $fontDetent)
     }
 
     /// Shows `color` for `role` on the card's spine; it saves after a pause.
@@ -2644,7 +2645,8 @@ private struct SpineDesignCard: View {
         private func openDebugPicker() async {
             let defaults = UserDefaults.standard
             let edgeStyle = defaults.string(forKey: "BookwormsEdgeStylePicker")
-            let font = defaults.string(forKey: "BookwormsFontPicker") ?? edgeStyle
+            let font = defaults.string(forKey: "BookwormsFontPicker")
+            let large = (font ?? edgeStyle) == "large"
             #if os(iOS)
                 let name = defaults.string(forKey: "BookwormsColorPicker")?.lowercased()
                 let color = ColorRole.allCases.first { $0.name.lowercased() == name }
@@ -2653,7 +2655,7 @@ private struct SpineDesignCard: View {
             #endif
             guard !Self.openedDebugPicker, design != nil,
                 defaults.string(forKey: "BookwormsOpenBook").flatMap(Int.init) == book.id,
-                color != nil || font == "large" || defaults.bool(forKey: "BookwormsFontPicker")
+                color != nil || large || defaults.bool(forKey: "BookwormsFontPicker")
                     || defaults.bool(forKey: "BookwormsEdgeStylePicker")
             else { return }
             Self.openedDebugPicker = true
@@ -2661,7 +2663,7 @@ private struct SpineDesignCard: View {
             if let color {
                 sheet = .color(color)
             } else {
-                if font == "large" { fontDetent = .large }
+                if large { fontDetent = .large }
                 sheet = edgeStyle != nil ? .edgeStyle : .font
             }
         }

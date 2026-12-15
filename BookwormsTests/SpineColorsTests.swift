@@ -66,6 +66,24 @@ final class SpineColorsTests: XCTestCase {
         XCTAssertEqual(refonted(solid).coverEdgeChoice, false)
     }
 
+    /// With every reader token at once, the provenance still fits and keeps its tier.
+    func testEveryReaderTokenFitsBesideTheModel() throws {
+        let colors = "generated-colors:AABBCC,DDEEFF,112233"
+        let all = edged(provenance: "model:local \(colors) reader-font series-reuse:123456789")
+        let edged = all.withCoverEdge(true).withEdgeStyle(.watercolor)
+        XCTAssertNoThrow(try edged.validate())
+        XCTAssertEqual(edged.tier, .local)
+        XCTAssertEqual(edged.edgeStyleChoice, .watercolor)
+        XCTAssertEqual(edged.coverEdgeChoice, true)
+
+        // Solid cloth paints no edge style, so its pick goes before the model token shrinks.
+        let solid = edged.withCoverEdge(false)
+        XCTAssertNoThrow(try solid.validate())
+        XCTAssertEqual(solid.tier, .local)
+        XCTAssertEqual(solid.coverEdgeChoice, false)
+        XCTAssertTrue(solid.hasReaderFont)
+    }
+
     func testDrawnSurfaceFollowsTheChoiceThenTheSetting() throws {
         let generated = edged()
         let solidRuled = SpineSurface(style: "solidRuled", headBoard: "#202020")
@@ -1103,7 +1121,8 @@ final class SpineColorsTests: XCTestCase {
         XCTAssertNil(SpineEdgeStyle.choice(in: look?.provenance))
         // A look made from a design with a pick doesn't pass the pick to the series.
         let made = SeriesLookV1(
-            design: saved[0].withEdgeStyle(.spilled), key: key, createdAt: Date(timeIntervalSince1970: 0))
+            design: saved[0].withEdgeStyle(.spilled), key: key,
+            createdAt: Date(timeIntervalSince1970: 0))
         XCTAssertNil(SpineEdgeStyle.choice(in: made.provenance))
 
         try await model.setEdgeStyle(nil, for: first)

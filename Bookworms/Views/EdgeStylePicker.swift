@@ -2,12 +2,14 @@ import SwiftUI
 
 /// The edge-style picker that the **Edge style** row of a book's **Spine design** card opens.
 ///
-/// It lists **Automatic**, the style the book gets by default (`SpineEdgeStyle.automatic(bookID:title:)`),
-/// then every offered style (`SpineEdgeStyle.offered`), each row showing the book's spine painted in it. A check marks the reader's
-/// pick, and a pick saves at once (`AppModel.setEdgeStyle(_:for:)`) and leaves the picker open,
-/// as the font picker does. A series' volumes share their automatic style, so for a book that
-/// shares its series' design, Automatic reads "Matches series", and the styles' footer says a
-/// pick applies to this book only, in the words of the card's **Changes apply to** choice.
+/// It lists **Automatic**, the style the book's spine paints by default
+/// (`SpineEdgeStyle.automatic(bookID:title:)`, after `SpineEdgePaint.resolved`), then every
+/// offered style (`SpineEdgeStyle.offered`), each row showing the book's spine painted in it. A
+/// check marks the reader's pick, and a pick saves at once (`AppModel.setEdgeStyle(_:for:)`)
+/// and leaves the picker open, as the font picker does. A series' volumes share their automatic
+/// style, so for a book that shares its series' design, Automatic reads "Matches series", and
+/// the styles' footer says a pick applies to this book only, in the words of the card's
+/// **Changes apply to** choice.
 struct EdgeStylePicker: View {
     /// The book as its details showed it. The picker shows the library's current copy, so a saved
     /// pick appears at once.
@@ -28,8 +30,16 @@ struct EdgeStylePicker: View {
     var body: some View {
         let book = book
         let look = model.look(for: book)
-        let automatic = SpineEdgeStyle.automatic(
-            bookID: look.edgeSource.bookID, title: look.edgeSource.title)
+        // The style Automatic paints, which falls back to Soft where the drawn one can't paint.
+        let automatic =
+            look.surface.flatMap {
+                SpineEdgePaint(
+                    surface: $0, source: look.edgeSource, choice: nil,
+                    cloth: look.background.hex, ink: look.foreground.hex, titleEnd: 0)?
+                    .style
+            }
+            ?? SpineEdgeStyle.automatic(
+                bookID: look.edgeSource.bookID, title: look.edgeSource.title)
         let inSeries = model.sharesSeriesDesign(book)
         NavigationStack {
             List {

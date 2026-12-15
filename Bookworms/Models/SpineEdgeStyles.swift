@@ -10,10 +10,10 @@ import Foundation
 /// Each book gets a style from a stable hash of its edge source's ID (`automatic(bookID:title:)`,
 /// `SpineEdgeSource`), so the iPhone, Mac, and Apple TV agree and a series' volumes match, unless
 /// the reader picked one for the book, which the book's own design's `provenance` carries as a
-/// `reader-style-` token (`choice(in:)`). Series looks carry no pick. Subtle styles come up often
+/// `edge:` token (`choice(in:)`). Series looks carry no pick. Subtle styles come up often
 /// and busy ones rarely, and a long title nudges the pick toward simpler styles. A
 /// `"bandedEdge"` surface always paints `soft`, so its seams stay sharp.
-enum SpineEdgeStyle: String, CaseIterable, Codable, Sendable, Hashable {
+enum SpineEdgeStyle: String, CaseIterable, Sendable, Hashable {
     case soft, fade, crisper, dragged, halftone, watercolor, spilled
 
     /// The style's name in the style picker.
@@ -71,16 +71,30 @@ enum SpineEdgeStyle: String, CaseIterable, Codable, Sendable, Hashable {
         unitHash("bookworms-edge-strength:\(bookID)")
     }
 
-    /// The `provenance` token prefix of the reader's pick, such as `reader-style-halftone`.
-    static let tokenPrefix = "reader-style-"
-    var token: String { Self.tokenPrefix + rawValue }
+    /// The `provenance` token of the reader's pick, such as `edge:h` for Halftone. It's short
+    /// because `provenance` holds at most 80 characters beside the reader's other tokens.
+    static let tokenPrefix = "edge:"
+    var token: String { Self.tokenPrefix + code }
+
+    /// The one-letter code `token` stores.
+    private var code: String {
+        switch self {
+        case .soft: "s"
+        case .fade: "f"
+        case .crisper: "c"
+        case .dragged: "d"
+        case .halftone: "h"
+        case .watercolor: "w"
+        case .spilled: "p"
+        }
+    }
 
     /// The reader's pick in a design or look's `provenance`, or `nil` for Automatic, which a
     /// pick of a style outside `offered` also draws.
     static func choice(in provenance: String?) -> SpineEdgeStyle? {
         for token in provenance?.split(separator: " ") ?? [] where token.hasPrefix(tokenPrefix) {
-            return SpineEdgeStyle(rawValue: String(token.dropFirst(tokenPrefix.count)))
-                .flatMap { offered.contains($0) ? $0 : nil }
+            let code = token.dropFirst(tokenPrefix.count)
+            return allCases.first { $0.code == code && offered.contains($0) }
         }
         return nil
     }
@@ -356,7 +370,10 @@ enum SpineEdgeRenderer {
         }
 
         // Keep the lettering's contrast, then dither and pack.
+        // Every pixel from the title's start to the tail lies under or between letters: the
+        // title's ink up to where its letters end, the tail's ink after.
         let titleStart = Float(paint.titleLead ?? 0)
+        let titleEnd = Float(paint.titleEnd) + 0.02
         var bytes = [UInt8](repeating: 255, count: width * height * 4)
         var state = paint.seed | 1
         for y in 0..<height {
@@ -365,8 +382,7 @@ enum SpineEdgeRenderer {
                 let i = y * width + x
                 let u = (Float(x) + 0.5) / w
                 var color = field[i]
-                let ink: RGB? =
-                    u >= titleStart && u < 0.65 ? titleInk : (u >= 0.72 ? tailInk : nil)
+                let ink: RGB? = u < titleStart ? nil : (u < titleEnd ? titleInk : tailInk)
                 if let ink, contrast(color, ink) < minimumContrast {
                     // Never ask more than the smooth color or its grid cell gives, so a spine
                     // whose record has light patches away from its letters keeps them.

@@ -73,7 +73,7 @@ final class SpineEdgeStyleTests: XCTestCase {
         }
         XCTAssertNil(SpineEdgeStyle.choice(in: "model:local reader-edge"))
         XCTAssertNil(SpineEdgeStyle.choice(in: nil))
-        XCTAssertNil(SpineEdgeStyle.choice(in: "reader-style-unknown"))
+        XCTAssertNil(SpineEdgeStyle.choice(in: "edge:x"))
     }
 
     func testStylesFallBackToSoftWhereTheyCannotPaint() throws {
@@ -104,13 +104,13 @@ final class SpineEdgeStyleTests: XCTestCase {
         XCTAssertEqual(try paint(banded, .spilled).style, .soft)
     }
 
-    /// Every style keeps the lettering's contrast where the ink sits, on a grid of colors that
-    /// only just pass it.
+    /// Every style keeps the lettering's contrast along the whole spine, wherever the letters
+    /// end, on the builder's fine grid of colors that only just pass it.
     func testEveryStyleKeepsTheLetteringContrast() throws {
         // Mid grays just dark enough for white ink, with a lighter band that effects can push
         // over the line.
-        let grid = (0..<(64 * 4)).map { $0 % 64 < 32 ? "#757575" : "#5A5A5A" }
-        let surface = SpineSurface(style: "extendedEdge", grid: grid, columns: 64)
+        let grid = (0..<(128 * 8)).map { $0 % 128 < 64 ? "#757575" : "#5A5A5A" }
+        let surface = SpineSurface(style: "extendedEdge", grid: grid, columns: 128)
         let ink = try XCTUnwrap(SpineEdgeRenderer.rgb("#FFFFFF"))
         for style in SpineEdgeStyle.allCases {
             var paint = try XCTUnwrap(
@@ -124,8 +124,6 @@ final class SpineEdgeStyleTests: XCTestCase {
             var worst: Float = .infinity
             for y in 0..<48 {
                 for x in 0..<400 {
-                    let u = (Float(x) + 0.5) / 400
-                    guard u < 0.65 || u >= 0.72 else { continue }
                     let i = (y * 400 + x) * 4
                     let color =
                         SIMD3(Float(bytes[i]), Float(bytes[i + 1]), Float(bytes[i + 2])) / 255

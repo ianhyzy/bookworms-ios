@@ -1267,7 +1267,8 @@ final class AppModel {
         var edges: [Int: SpineEdgeSource] = [:]
         if let library {
             let titles = Dictionary(
-                library.books.map { ($0.id, $0.spineTitle) }, uniquingKeysWith: { first, _ in first })
+                library.books.map { ($0.id, $0.spineTitle) },
+                uniquingKeysWith: { first, _ in first })
             func edgeSource(_ id: Int) -> SpineEdgeSource {
                 SpineEdgeSource(bookID: id, title: titles[id] ?? "")
             }
