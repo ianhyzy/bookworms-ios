@@ -307,12 +307,14 @@ struct GenerationView: View {
                         }
                     }
                 }
-                if let left { Text(left).font(.subheadline) }
+                if let parts = status.batchProgress ?? left.map({ [$0] }) {
+                    DottedLine(parts: parts).font(.subheadline)
+                }
             } else {
                 Text(status.headline)
             }
             if !tally.isEmpty {
-                Text(tally.joined(separator: " · "))
+                DottedLine(parts: tally)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -903,5 +905,20 @@ private struct GaugeSlivers: View, Equatable {
         return CGRect(
             x: CGFloat(total - withoutCover) * width, y: 0,
             width: CGFloat(withoutCover) * width, height: size.height)
+    }
+}
+
+/// A line of parts, such as "222 redesigned · 1 unchanged": joined by middle dots on one line
+/// when they fit, else one part per line, so that no wrapped line ends on a dot.
+private struct DottedLine: View {
+    let parts: [String]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(parts.joined(separator: " · ")).lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(parts.indices, id: \.self) { Text(parts[$0]) }
+            }
+        }
     }
 }

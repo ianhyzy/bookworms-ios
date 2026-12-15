@@ -209,13 +209,16 @@ extension WorkerSnapshot {
             .compactMap { $0 }
     }
 
-    /// While a library redesign runs, its count and the time left, such as "12 of 224 spines ·
-    /// About 3 minutes left"; `nil` for a run without one.
-    var batchProgressText: String? {
+    /// While a library redesign runs, its count and the time left, such as ["12 of 224 spines",
+    /// "About 3 minutes left"]; `nil` for a run without one.
+    var batchProgress: [String]? {
         guard isRunning, let batch else { return nil }
         return ["\(batch.checked) of \(Self.count(batch.total, "spine"))", timeLeftText]
-            .compactMap { $0 }.joined(separator: " · ")
+            .compactMap { $0 }
     }
+
+    /// `batchProgress` on one line, such as "12 of 224 spines · About 3 minutes left".
+    var batchProgressText: String? { batchProgress?.joined(separator: " · ") }
 
     /// The time left while a book is designed, such as "About 3 minutes left"; `nil` before the
     /// run has an estimate, or while it checks the library or waits for a retry date.
