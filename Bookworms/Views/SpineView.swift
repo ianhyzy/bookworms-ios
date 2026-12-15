@@ -9,6 +9,7 @@ struct SpineView: View {
     let book: CloudBook
     let look: SpineLook
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.paintsEdgesInBackground) private var paintsEdgesInBackground
 
     var body: some View {
         GeometryReader { proxy in
@@ -81,14 +82,13 @@ struct SpineView: View {
     ) -> some View {
         let (width, height) = SpineEdgeRenderer.pixelSize(
             length: length, thickness: thickness, scale: displayScale)
-        if let paint = edgePaint(length: length, thickness: thickness, lettering: lettering),
-            let image = SpineEdgeRenderer.image(paint, width: width, height: height)
-        {
-            Image(decorative: image, scale: 1)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: length, height: thickness)
-                .clipShape(RoundedRectangle(cornerRadius: corner))
+        if let paint = edgePaint(length: length, thickness: thickness, lettering: lettering) {
+            SpineEdgeImage(
+                paint: paint, width: width, height: height, cloth: look.background.color,
+                inBackground: paintsEdgesInBackground
+            )
+            .frame(width: length, height: thickness)
+            .clipShape(RoundedRectangle(cornerRadius: corner))
         } else {
             // Flat, because `SpineContrast` checks the lettering against this color alone.
             RoundedRectangle(cornerRadius: corner)
@@ -302,4 +302,59 @@ extension CloudBook {
         let pages = CGFloat(min(1400, max(60, self.pages ?? 320)))
         return min(0.2, max(0.05, 0.035 + pages / 1000 * 0.13))
     }
+}
+
+/// A spine's painted cover edge. In the app's windows (`paintsEdgesInBackground`), a bitmap not
+/// yet painted paints in a background task while the spine shows its plain cloth, and swaps in
+/// once, so a shelf of new spines doesn't hold up the main thread. Elsewhere, such as in
+/// `ImageRenderer`, which renders in one pass, it paints at once.
+private struct SpineEdgeImage: View {
+    let paint: SpineEdgePaint
+    let width: Int
+    let height: Int
+    let cloth: Color
+    let inBackground: Bool
+
+    private struct Request: Hashable {
+        let paint: SpineEdgePaint
+        let width: Int
+        let height: Int
+    }
+
+    @State private var painted: (request: Request, image: CGImage?)?
+
+    var body: some View {
+        let request = Request(paint: paint, width: width, height: height)
+        let image =
+            inBackground
+            ? SpineEdgeRenderer.cached(paint, width: width, height: height)
+                ?? (painted?.request == request ? painted?.image : nil)
+            : SpineEdgeRenderer.image(paint, width: width, height: height)
+        Group {
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .interpolation(.high)
+            } else {
+                Rectangle().fill(cloth)
+            }
+        }
+        .task(id: request) {
+            guard inBackground, image == nil else { return }
+            let image =
+                await Task.detached(priority: .userInitiated) {
+                    SpineEdgeRenderer.image(
+                        request.paint, width: request.width, height: request.height)
+                }
+                .value
+            guard !Task.isCancelled else { return }
+            painted = (request, image)
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Whether spines paint their cover edges in a background task (`SpineEdgeImage`). The app's
+    /// windows set it; `ImageRenderer` content, which doesn't inherit it, paints at once.
+    @Entry var paintsEdgesInBackground = false
 }
