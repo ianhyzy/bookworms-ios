@@ -16,6 +16,8 @@ struct GenerationView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var showsAccount = false
     @State private var confirmsRedesignAll = false
+    @AppStorage(GenerationController.redesignsReaderEditsKey) private var redesignsReaderEdits =
+        false
     /// Whether **Redesign all spines** asks the reader to choose another model first, because
     /// Apple's models are chosen.
     @State private var asksForOtherModel = false
@@ -243,6 +245,8 @@ struct GenerationView: View {
                 } message: {
                     Text(Self.redesignAllAlertMessage)
                 }
+                Toggle("Redesign hand-edited books", isOn: $redesignsReaderEdits)
+                    .disabled(status.isRunning)
             }
         } header: {
             // The shelf heads the section, because the Mac's grouped form draws a card behind
@@ -260,23 +264,31 @@ struct GenerationView: View {
         ModelTier.backup.name(backup: SpineDesigner.current)
     }
 
-    /// The message of a library redesign's confirmation.
+    /// The message of a library redesign's confirmation, which says whether the spines the
+    /// reader customized stay (**Redesign hand-edited books**,
+    /// `GenerationController.redesignsReaderEditsKey`).
     static var redesignMessage: String {
-        SpineDesigner.current.provider == .bookworms
-            ? "Spines you customized stay as they are. Designs run locally on this Mac."
-            : "Spines you customized stay as they are. Each spine costs about one request."
+        let edits =
+            UserDefaults.standard.bool(forKey: GenerationController.redesignsReaderEditsKey)
+            ? "Spines you customized are redesigned too."
+            : "Spines you customized stay as they are."
+        let cost =
+            SpineDesigner.current.provider == .bookworms
+            ? "Designs run locally on this Mac." : "Each spine costs about one request."
+        return "\(edits) \(cost)"
     }
 
-    /// The run's progress (`WorkerSnapshot.headline`): while it runs, a bar of its books, the
-    /// book being designed and the model designing it, and the time left; then its tally.
+    /// The run's progress (`WorkerSnapshot.headline`): while it runs, a bar of its books, or of
+    /// the books a library redesign covers (`WorkerSnapshot.batch`), the book being designed and
+    /// the model designing it, and the redesign's count and the time left; then its tally.
     /// VoiceOver reads it as one element.
     private func runProgress(_ status: WorkerSnapshot) -> some View {
-        let left = status.timeLeftText
+        let left = status.batchProgressText ?? status.timeLeftText
         let tally = status.tally
         let model = Self.modelName(status.model)
         return VStack(alignment: .leading, spacing: 6) {
             if status.isRunning {
-                ProgressView(value: status.fraction) {
+                ProgressView(value: status.batch?.fraction ?? status.fraction) {
                     Text(status.headline)
                 } currentValueLabel: {
                     if let book = status.designingBook {
@@ -792,20 +804,37 @@ private struct BinderyHeader: View, Equatable {
 }
 
 /// How much of the library has a design: the count, and a gauge of one sliver per book, the
-/// designed books' in their spines' colors from the left, as a row of the Generation section.
-/// It gathers the colors when the books' designs change (`AppModel.designRevision`), and the
-/// canvas draws again only when they change.
+/// designed books' in their spines' colors from the left, and the books without a cover, which
+/// no run designs (`AppModel.defaultStyledBookCount()`), in solid grey at the right, as a row of
+/// the Generation section. The grey slivers count toward the total, as those books stay in the
+/// library, and say "No cover found" on hover on the Mac and on a tap on iPhone. It gathers the
+/// colors when the books' designs change (`AppModel.designRevision`), and the canvas draws again
+/// only when they change.
 private struct DesignGauge: View {
     @Environment(AppModel.self) private var model
     /// The designed books' spine colors, in the library's order.
     @State private var colors: [ColorValue] = []
+    /// How many books have no cover and draw no design.
+    @State private var withoutCover = 0
+    @State private var explainsGrey = false
 
     var body: some View {
         let total = model.books.count
         VStack(alignment: .leading, spacing: 8) {
             Text("\(colors.count) of \(total) books designed")
-            GaugeSlivers(colors: colors, total: total)
+            GaugeSlivers(colors: colors, withoutCover: withoutCover, total: total)
                 .frame(height: 12)
+                .overlay(alignment: .trailing) {
+                    if withoutCover > 0 {
+                        GeometryReader { proxy in
+                            noCoverTarget.frame(
+                                width: proxy.size.width * CGFloat(withoutCover)
+                                    / CGFloat(max(total, 1))
+                            )
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                    }
+                }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityRepresentation {
@@ -816,13 +845,34 @@ private struct DesignGauge: View {
             colors = model.books.compactMap {
                 model.design(for: $0).flatMap { ColorValue(hex: $0.backgroundHex) }
             }
+            withoutCover = model.defaultStyledBookCount()
         }
     }
+
+    /// The grey slivers' hit area, which explains them.
+    @ViewBuilder private var noCoverTarget: some View {
+        let target = Color.clear.contentShape(Rectangle())
+        #if os(macOS)
+            target.help(Self.noCover)
+        #else
+            target
+                .onTapGesture { explainsGrey = true }
+                .popover(isPresented: $explainsGrey) {
+                    Text(Self.noCover)
+                        .padding()
+                        .presentationCompactAdaptation(.popover)
+                }
+        #endif
+    }
+
+    private static let noCover = "No cover found"
 }
 
-/// The gauge's slivers: `colors` from the left, then empty slots up to `total`, in a capsule.
+/// The gauge's slivers: `colors` from the left, then empty slots, then `withoutCover` solid grey
+/// slots up to `total`, in a capsule.
 private struct GaugeSlivers: View, Equatable {
     let colors: [ColorValue]
+    let withoutCover: Int
     let total: Int
 
     var body: some View {
@@ -838,6 +888,10 @@ private struct GaugeSlivers: View, Equatable {
                     x: CGFloat(index) * width, y: 0, width: width + 0.5, height: size.height)
                 context.fill(Path(rect), with: .color(color.color))
             }
+            let grey = CGRect(
+                x: CGFloat(total - withoutCover) * width, y: 0,
+                width: CGFloat(withoutCover) * width, height: size.height)
+            context.fill(Path(grey), with: .color(.gray))
         }
     }
 }

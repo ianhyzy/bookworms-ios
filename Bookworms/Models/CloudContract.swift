@@ -950,6 +950,9 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
     let sourceBookID: Int
     let origin: String
     let createdAt: Date
+    /// When the reader last edited the look's colors or font, or last asked for it to be made
+    /// again: a remake (`remade(from:at:)`) sets it to its `remadeAt`, which tells it apart from
+    /// the reader's own edits (`hasReaderEdits`).
     var editedAt: Date? = nil
     var backgroundHex: String
     var foregroundHex: String
@@ -975,6 +978,15 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
     var hasReaderFont: Bool {
         provenance?.split(separator: " ").contains { $0 == SpineDesignV1.readerFontToken }
             == true
+    }
+
+    /// Whether the look holds the reader's own colors or font: a font they chose, or an edit
+    /// (`editedAt`) since the last remake, whose date `remadeAt` shares. A remake replaces the
+    /// reader's earlier edits with a model's design, so a library redesign may remake it again
+    /// (`SpineWorker.redesignsAll(_:look:bookID:for:)`), while upgrades still leave it alone
+    /// (`isUpgraded(at:awaitingFont:)`).
+    var hasReaderEdits: Bool {
+        hasReaderFont || (editedAt != nil && editedAt != remadeAt)
     }
 
     /// The model tier that made the look (`SpineDesignV1.tier`): the tier its `provenance` names,

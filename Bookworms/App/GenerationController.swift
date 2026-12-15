@@ -29,6 +29,9 @@ final class GenerationController {
     private static let chargingKey = "GeneratesWhileCharging"
     private static let lastRunKey = "LastGenerationRun"
     private static let libraryRedesignKey = "LibraryRedesign"
+    /// The `UserDefaults` key of **Redesign hand-edited books**, a setting of this device: off,
+    /// a library redesign skips the designs and series looks the reader edited.
+    static let redesignsReaderEditsKey = "RedesignsHandEditedBooks"
 
     /// The current run's progress, or the last run's saved outcome, because the charging task
     /// runs unseen.
@@ -120,6 +123,10 @@ final class GenerationController {
             || defaults.bool(forKey: Self.chargingKey)
         var lastRun = Self.savedLastRun ?? WorkerSnapshot()
         lastRun.dropExpiredStop()
+        #if DEBUG
+            // Visual checks show a library redesign's progress without running one.
+            if let sample = WorkerSnapshot.launchArgumentSample { lastRun = sample }
+        #endif
         worker = SpineWorker(store: AppModel.shared.store, lastRun: lastRun)
         status = lastRun
         // One consumer applies updates in the order the worker made them.
@@ -168,7 +175,8 @@ final class GenerationController {
 
     /// Starts a user-requested run that designs every spine anew with the chosen provider's
     /// model, or only the spines that the model `madeBy` made (`SpineDesignV1.madeBy`), except
-    /// the spines the reader customized, unless a run is in progress or Apple's models are
+    /// the spines the reader customized unless **Redesign hand-edited books** is on
+    /// (`redesignsReaderEditsKey`), unless a run is in progress or Apple's models are
     /// chosen, which never redesign the library. The same request that an earlier run left
     /// unfinished continues with its own date, so the books it already designed stay; a
     /// different one replaces it.
@@ -176,8 +184,22 @@ final class GenerationController {
         guard userRun == nil, !AppModel.shared.isExample,
             SpineDesigner.current.provider != .apple
         else { return }
-        if libraryRedesign == nil || libraryRedesign?.madeBy != madeBy {
-            libraryRedesign = LibraryRedesign(before: .now, madeBy: madeBy)
+        let includesReaderEdits = UserDefaults.standard.bool(forKey: Self.redesignsReaderEditsKey)
+        if libraryRedesign == nil || libraryRedesign?.madeBy != madeBy
+            || libraryRedesign?.includesReaderEdits != includesReaderEdits
+        {
+            var request = LibraryRedesign(
+                before: .now, madeBy: madeBy, includesReaderEdits: includesReaderEdits)
+            let model = AppModel.shared
+            // The books the run checks, whose drawn design the request covers.
+            request.books = Set(
+                model.books
+                    .filter { book in
+                        !book.coverCandidates.isEmpty
+                            && model.design(for: book).map(request.covers) == true
+                    }
+                    .map(\.id))
+            libraryRedesign = request
         }
         generateNow()
     }
@@ -763,7 +785,8 @@ final class GenerationController {
             task.progress.completedUnitCount = taskProgress.units(for: snapshot, now: .now)
             task.updateTitle(
                 "Designing spines",
-                subtitle: [snapshot.headline, snapshot.timeLeftText].compactMap { $0 }
+                subtitle: [snapshot.headline, snapshot.batchProgressText ?? snapshot.timeLeftText]
+                    .compactMap { $0 }
                     .joined(separator: " · "))
         }
     #endif

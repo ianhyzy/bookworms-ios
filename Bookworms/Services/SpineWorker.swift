@@ -52,11 +52,14 @@ struct WorkerSnapshot: Sendable, Codable {
     var timeLeft: TimeInterval?
     /// The bar's `fraction` and the books done when the current pass began.
     var passStart = (fraction: 0.0, done: 0)
+    /// The library redesign this run continues, counted over the books it covers; `nil` for a
+    /// run without one, or one whose redesign waits for its model.
+    var batch: RedesignBatch?
 
     // The model status is read fresh, and a saved snapshot describes a finished run.
     private enum CodingKeys: String, CodingKey {
         case phase, queue, completed, failed, designed, fromSeries, error, retryAfter, startedAt,
-            lastRunAt, waitsForPower
+            lastRunAt, waitsForPower, batch
     }
 
     /// Clears a stop reason whose retry date has passed, such as a quota that has since reset,
@@ -86,6 +89,7 @@ extension WorkerSnapshot {
         startedAt = try saved.decodeIfPresent(Date.self, forKey: .startedAt)
         lastRunAt = try saved.decodeIfPresent(Date.self, forKey: .lastRunAt)
         waitsForPower = try saved.decodeIfPresent(Bool.self, forKey: .waitsForPower) ?? false
+        batch = try saved.decodeIfPresent(RedesignBatch.self, forKey: .batch)
     }
 
     /// The phases that `designingBook` and `headline` read, which the worker sets.
@@ -136,12 +140,14 @@ extension WorkerSnapshot {
         return (1 - passStart.fraction) / Double(done + queue)
     }
 
-    /// The run's progress in a line: "Designing 12 of 48" while a book is designed, the phase
-    /// while the run checks the library, and once it ends, its outcome, such as "Designed 48
-    /// spines in 6 minutes" or "Paused until 3:15 PM", until the next run.
+    /// The run's progress in a line: "Designing 12 of 48" while a book is designed, what a library
+    /// redesign redesigns while it runs, such as "Redesigning Google Gemini (gemini-3.8-flash)
+    /// spines", the phase while the run checks the library, and once it ends, its outcome, such
+    /// as "Designed 48 spines in 6 minutes" or "Paused until 3:15 PM", until the next run.
     var headline: String {
         let done = completed + failed
         if isRunning {
+            if let batch { return batch.title }
             guard designingBook != nil else { return phase }
             return "Designing \(done + 1) of \(done + queue)"
         }
@@ -150,6 +156,9 @@ extension WorkerSnapshot {
         case Self.finishedPhase, Self.upToDatePhase:
             guard let startedAt, let lastRunAt, done > 0 else { return phase }
             let took = Self.durationText(lastRunAt.timeIntervalSince(startedAt))
+            if let redesigned = batch?.redesigned, redesigned > 0 {
+                return "Redesigned \(Self.count(redesigned, "spine")) in \(took)"
+            }
             let saved = designed + fromSeries
             return saved > 0
                 ? "Designed \(Self.count(saved, "spine")) in \(took)"
@@ -168,19 +177,46 @@ extension WorkerSnapshot {
     }
 
     /// The run's tally so far, without zero entries: new designs, series copies, designs that
-    /// stay, failures, and once the run stops, the books left. The Generation footer counts the
-    /// books without a cover, which no run designs.
+    /// stay, failures, and once the run stops, the books left. A library redesign's tally counts
+    /// the spines it covers instead, redesigned or unchanged, then the library's other new
+    /// designs, and while it runs, the books the pass checks, so a bar that waits while the
+    /// pass checks other books shows why. The Generation footer counts the books without a
+    /// cover, which no run designs.
     var tally: [String] {
         guard startedAt != nil else { return [] }
-        let upToDate = completed - designed - fromSeries
-        return [
-            designed > 0 ? Self.count(designed, "new design") : nil,
-            fromSeries > 0 ? "\(fromSeries) from a series" : nil,
-            upToDate > 0 ? "\(upToDate) up to date" : nil,
+        let done = completed + failed
+        let ending = [
             failed > 0 ? "\(failed) failed" : nil,
             !isRunning && queue > 0 ? "\(queue) left" : nil,
         ]
-        .compactMap { $0 }
+        if let batch {
+            let others = designed + fromSeries - batch.redesigned
+            let checking = isRunning && queue > 0
+            return
+                ([
+                    checking ? "Checking \(done + 1) of \(done + queue) books" : nil,
+                    batch.redesigned > 0 ? "\(batch.redesigned) redesigned" : nil,
+                    batch.unchanged > 0 ? "\(batch.unchanged) unchanged" : nil,
+                    others > 0 ? Self.count(others, "new design") : nil,
+                ] + ending)
+                .compactMap { $0 }
+        }
+        let upToDate = completed - designed - fromSeries
+        return
+            ([
+                designed > 0 ? Self.count(designed, "new design") : nil,
+                fromSeries > 0 ? "\(fromSeries) from a series" : nil,
+                upToDate > 0 ? "\(upToDate) up to date" : nil,
+            ] + ending)
+            .compactMap { $0 }
+    }
+
+    /// While a library redesign runs, its count and the time left, such as "12 of 224 spines ·
+    /// About 3 minutes left"; `nil` for a run without one.
+    var batchProgressText: String? {
+        guard isRunning, let batch else { return nil }
+        return ["\(batch.checked) of \(Self.count(batch.total, "spine"))", timeLeftText]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     /// The time left while a book is designed, such as "About 3 minutes left"; `nil` before the
@@ -234,6 +270,67 @@ extension WorkerSnapshot {
     }
 }
 
+#if DEBUG
+    extension WorkerSnapshot {
+        /// A Gemini library redesign that the `-BookwormsGenerationStatus` launch argument
+        /// names, for visual checks: `redesigning`, in progress, or `redesigned`, finished.
+        static var launchArgumentSample: WorkerSnapshot? {
+            let now = Date()
+            var sample = WorkerSnapshot(
+                startedAt: now.addingTimeInterval(-360), lastRunAt: now)
+            sample.batch = RedesignBatch(madeBy: "Google Gemini (gemini-3.8-flash)", total: 223)
+            switch UserDefaults.standard.string(forKey: "BookwormsGenerationStatus") {
+            case "redesigning":
+                sample.isRunning = true
+                sample.phase = designingPhase
+                sample.completed = 67
+                sample.designed = 9
+                sample.fromSeries = 3
+                sample.queue = 461
+                sample.batch?.checked = 12
+                sample.batch?.redesigned = 12
+                sample.durations = Array(repeating: 2, count: 40)
+                sample.timeLeft = 180
+            case "redesigned":
+                sample.phase = finishedPhase
+                sample.completed = 528
+                sample.designed = 133
+                sample.fromSeries = 89
+                sample.batch?.checked = 223
+                sample.batch?.redesigned = 222
+            default:
+                return nil
+            }
+            return sample
+        }
+    }
+#endif
+
+/// A library redesign's progress over the books it covers (`LibraryRedesign.books`), as the
+/// Spines tab shows it while the redesign runs and once it ends.
+struct RedesignBatch: Sendable, Codable, Equatable {
+    /// The model whose spines it redesigns, as **Saved designs** names it, or `nil` for every
+    /// spine (`LibraryRedesign.madeBy`).
+    var madeBy: String?
+    /// The covered books in the run's library.
+    var total: Int
+    /// The covered books the run checked.
+    var checked = 0
+    /// The checked books that the run designed anew or copied from a remade series look.
+    var redesigned = 0
+
+    /// The checked books that kept their design, such as one the reader customized.
+    var unchanged: Int { checked - redesigned }
+
+    /// The bar's fraction of the covered books.
+    var fraction: Double { total > 0 ? Double(checked) / Double(total) : 0 }
+
+    /// What the redesign does, such as "Redesigning Google Gemini (gemini-3.8-flash) spines".
+    var title: String {
+        madeBy.map { "Redesigning \($0) spines" } ?? "Redesigning all spines"
+    }
+}
+
 enum WorkerUpdate: Sendable {
     case status(WorkerSnapshot)
     case saved(SpineDesignV1)
@@ -247,6 +344,27 @@ enum WorkerUpdate: Sendable {
 struct LibraryRedesign: Codable, Equatable, Sendable {
     var before: Date
     var madeBy: String?
+    /// The books with a cover whose drawn design the request covered when the reader made it
+    /// (`covers(_:)`), which the run's progress counts (`RedesignBatch`). A look the reader
+    /// edited counts too, and stays unchanged.
+    var books: Set<Int> = []
+    /// Whether the request also redesigns the designs and series looks that the reader edited,
+    /// as **Redesign hand-edited books** asks.
+    var includesReaderEdits = false
+
+    /// Whether the request covers `design`: made before it, by the model it names if any, and
+    /// without the reader's edits unless it includes them.
+    func covers(_ design: SpineDesignV1) -> Bool {
+        design.generatedAt < before && (includesReaderEdits || !design.hasReaderEdits)
+            && (madeBy == nil || design.madeBy == madeBy)
+    }
+
+    /// Whether the request covers `look`, whose source book's design it covers: last made or
+    /// edited before it, and without the reader's edits unless it includes them.
+    func covers(_ look: SeriesLookV1) -> Bool {
+        (look.editedAt ?? look.remadeAt ?? look.createdAt) < before
+            && (includesReaderEdits || !look.hasReaderEdits)
+    }
 }
 
 /// Serializes reconciliation so a push, the charging task, and **Generate now** cannot
@@ -328,6 +446,12 @@ actor SpineWorker {
     /// The books in flight that the library redesign designs anew, and whether each one's look
     /// group's look follows, until the run tries them.
     private var libraryRedesigns: [Int: Bool] = [:]
+    /// The books the library redesign covers (`LibraryRedesign.books`) that the run checked, and
+    /// the books it gave a new design or series copy, including copies of a remade look
+    /// (`refreshCopies(of:besides:)`), by book, so a book that a later pass checks again counts
+    /// once (`countForBatch(_:redesigned:)`).
+    private var batchChecked = Set<Int>()
+    private var batchRedesigned = Set<Int>()
     /// The model this run designs with: the best tier when the run first loaded the library, or
     /// the best one without the backup model after the backup's lasting rejection, including the
     /// same refusal of several books in a row (`newDesign`). `nil` between runs.
@@ -500,6 +624,8 @@ actor SpineWorker {
         redesign = redesigning
         libraryRedesign = redesigningLibrary
         libraryRedesigns = [:]
+        batchChecked = []
+        batchRedesigned = []
         runModel = nil
         refusals = RefusalStreak()
         unreachableBooks = 0
@@ -520,6 +646,8 @@ actor SpineWorker {
         let redesignWaits =
             libraryRedesign != nil
             && runModel.map { !Self.supportsRedesignAll($0.tier) } == true
+        // A redesign that waits for its model redesigned nothing, so the run reports as any other.
+        if redesignWaits { snapshot.batch = nil }
         if redesignWaits, snapshot.error == nil {
             snapshot.error =
                 SpineDesigner.current.provider == .bookworms
@@ -560,6 +688,22 @@ actor SpineWorker {
         redesign?.bookID == id ? redesign?.remakesLook : libraryRedesigns[id]
     }
 
+    /// Counts the book `id` toward the library redesign's progress (`WorkerSnapshot.batch`) once
+    /// the run checked it, when the redesign covers it, and as redesigned when the run saved a
+    /// new design or series copy for it.
+    private func countForBatch(_ id: Int, redesigned: Bool) {
+        guard snapshot.batch != nil, libraryRedesign?.books.contains(id) == true else { return }
+        batchChecked.insert(id)
+        if redesigned { batchRedesigned.insert(id) }
+        tallyBatch()
+    }
+
+    /// Sets the library redesign's counts from the books the run checked.
+    private func tallyBatch() {
+        snapshot.batch?.checked = batchChecked.count
+        snapshot.batch?.redesigned = batchRedesigned.intersection(batchChecked).count
+    }
+
     /// Ends the reader's request to design the book `id` anew, once the run tried it or kept a
     /// better tier's design.
     private func dropRedesign(of id: Int) {
@@ -570,21 +714,19 @@ actor SpineWorker {
     /// Whether the library redesign `request` designs the book `bookID` anew over its `saved`
     /// design, and if so, whether its group's `look` follows (`SeriesLookV1.remade(from:at:)`);
     /// `nil` leaves the book to the tier rule. It designs anew a design made before the request,
-    /// by the model the request names if any (`SpineDesignV1.madeBy`), without the reader's edits,
-    /// that is no series copy. In a look group, only the look's source book is designed anew,
-    /// while the look predates the request and keeps the generator's colors and font; the
-    /// group's other books then copy the remade look.
+    /// by the model the request names if any (`SpineDesignV1.madeBy`), without the reader's edits
+    /// unless the request includes them (`LibraryRedesign.covers(_:)`), that is no series copy.
+    /// In a look group, only the look's source book is designed anew, while the look predates the
+    /// request and holds a model's colors and font, including a look an earlier redesign remade
+    /// (`SeriesLookV1.hasReaderEdits`), or the reader's when the request includes their edits;
+    /// the group's other books then copy the remade look. A series copy the reader edited keeps
+    /// its edits, as a copy (`BookAnalyzer.refreshedCopy(of:from:book:workItemHash:)`).
     static func redesignsAll(
         _ saved: SpineDesignV1, look: SeriesLookV1?, bookID: Int, for request: LibraryRedesign
     ) -> Bool? {
-        let date = request.before
-        guard saved.generatedAt < date, !saved.hasReaderEdits, !saved.isSeriesReuse,
-            request.madeBy == nil || saved.madeBy == request.madeBy
-        else { return nil }
+        guard request.covers(saved), !saved.isSeriesReuse else { return nil }
         guard let look else { return false }
-        guard look.sourceBookID == bookID, look.editedAt == nil,
-            !look.design(bookID: bookID).hasReaderEdits, (look.remadeAt ?? look.createdAt) < date
-        else { return nil }
+        guard look.sourceBookID == bookID, request.covers(look) else { return nil }
         return true
     }
 
@@ -621,9 +763,16 @@ actor SpineWorker {
             let work = await Self.work(
                 books, accountID: accountID, ledger: ledger, tier: model.tier,
                 upgradeTier: upgradeTier)
-            // A library redesign checks every book; `design` decides which it designs anew.
-            var queue = SeriesDesigns.sourceFirst(
-                redesignsLibrary(at: model.tier) ? books : work.queue)
+            // A library redesign checks every book; `design` decides which it designs anew. Its
+            // progress counts the books it covers in this library.
+            let checksAll = redesignsLibrary(at: model.tier)
+            if checksAll, let request = libraryRedesign {
+                snapshot.batch = RedesignBatch(
+                    madeBy: request.madeBy,
+                    total: request.books.intersection(books.map(\.id)).count)
+                tallyBatch()
+            }
+            var queue = SeriesDesigns.sourceFirst(checksAll ? books : work.queue)
             if let redesign, let book = books.first(where: { $0.id == redesign.bookID }) {
                 queue.removeAll { $0.id == book.id }
                 queue.insert(book, at: 0)
@@ -694,6 +843,7 @@ actor SpineWorker {
                             // Counted as checked, so the run's total holds.
                             snapshot.completed += 1
                             snapshot.queue -= 1
+                            countForBatch(book.id, redesigned: false)
                             timeBook()
                             continue
                         }
@@ -724,6 +874,8 @@ actor SpineWorker {
                     // `design` drops a redesign that would replace a better tier's design.
                     let redesigned = redesignRemakesLook(book.id)
                     let remakesLook = redesigned == true
+                    // Whether iCloud now holds this run's new design or series copy of the book.
+                    var changed = false
                     do {
                         let outcome = try finished.outcome.get()
                         // The design iCloud holds for the book after this check.
@@ -806,9 +958,12 @@ actor SpineWorker {
                         snapshot.completed += 1
                         // A saved design moved to the book's new metadata counts as staying.
                         if designed { snapshot.designed += 1 }
+                        var copied = false
                         if case .save(_, .seriesCopy, _, _, _) = outcome {
                             snapshot.fromSeries += 1
+                            copied = true
                         }
+                        changed = won && (designed || copied)
                     } catch is TierChanged {
                         let place = places[book.id] ?? 0
                         let later = pending.firstIndex { (places[$0.id] ?? 0) > place }
@@ -848,6 +1003,7 @@ actor SpineWorker {
                         }
                     }
                     dropRedesign(of: book.id)
+                    countForBatch(book.id, redesigned: changed)
                     snapshot.queue -= 1
                     if stopForModel(await readModel(), mode: mode) {
                         group.cancelAll()
@@ -1568,6 +1724,10 @@ actor SpineWorker {
                     ifUnchangedFrom: saved)
                 bookDesigns[mate.id] = kept
                 continuation.yield(.saved(kept))
+                // The mate's own check, later in the pass, counts it for a library redesign.
+                if kept == copy.withCoverEdge(kept.coverEdgeChoice) {
+                    batchRedesigned.insert(mate.id)
+                }
             } catch {
                 let nsError = error as NSError
                 generationLog.error(

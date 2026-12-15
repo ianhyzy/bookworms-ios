@@ -2563,9 +2563,66 @@ final class GenerationTests: XCTestCase {
         XCTAssertNil(
             SpineWorker.redesignsAll(saved, look: look, bookID: 8, for: request),
             "Another member copies the remade look")
-        var edited = look
-        edited.editedAt = request.before
-        XCTAssertNil(SpineWorker.redesignsAll(saved, look: edited, bookID: 7, for: request))
+        let readerColors = SpineColors(
+            background: ColorValue(red: 240, green: 240, blue: 240),
+            foreground: ColorValue(red: 20, green: 20, blue: 20),
+            accent: ColorValue(red: 20, green: 20, blue: 20))
+        let recolored = look.recolored(
+            readerColors,
+            at: request.before.addingTimeInterval(-60))
+        XCTAssertNil(
+            SpineWorker.redesignsAll(saved, look: recolored, bookID: 7, for: request),
+            "The reader's colors stay")
+        let refonted = look.refonted(
+            family: "Lora", postScriptName: nil, instanceWeight: nil, typeface: "serif",
+            at: request.before.addingTimeInterval(-60))
+        XCTAssertNil(
+            SpineWorker.redesignsAll(saved, look: refonted, bookID: 7, for: request),
+            "The reader's font stays")
+        let remade = recolored.remade(from: saved, at: request.before.addingTimeInterval(-30))
+        XCTAssertEqual(
+            SpineWorker.redesignsAll(saved, look: remade, bookID: 7, for: request), true,
+            "A look an earlier redesign remade is a model's design again")
+        let recoloredAfter = remade.recolored(
+            readerColors,
+            at: request.before.addingTimeInterval(-10))
+        XCTAssertNil(
+            SpineWorker.redesignsAll(saved, look: recoloredAfter, bookID: 7, for: request),
+            "The reader's colors after the remake stay")
+    }
+
+    /// **Redesign hand-edited books** makes a library redesign design anew the designs and
+    /// looks the reader edited, which it otherwise leaves alone.
+    func testRedesignIncludesReaderEditsOnlyWhenAsked() throws {
+        let book = LocalRun.book(7)
+        let before = Date()
+        let saved = LocalRun.design(for: book, coverHash: String(repeating: "c", count: 64))
+        let recolored = saved.recolored(
+            SpineColors(
+                background: ColorValue(red: 240, green: 240, blue: 240),
+                foreground: ColorValue(red: 20, green: 20, blue: 20),
+                accent: ColorValue(red: 20, green: 20, blue: 20)))
+        let skips = LibraryRedesign(before: before)
+        let includes = LibraryRedesign(before: before, includesReaderEdits: true)
+        XCTAssertNil(SpineWorker.redesignsAll(recolored, look: nil, bookID: 7, for: skips))
+        XCTAssertEqual(
+            SpineWorker.redesignsAll(recolored, look: nil, bookID: 7, for: includes), false)
+        let look = SeriesLookV1(
+            design: saved, key: SeriesLookKey(seriesID: 501, group: "a"),
+            createdAt: Date(timeIntervalSince1970: 1_000_000)
+        )
+        .refonted(
+            family: "Lora", postScriptName: nil, instanceWeight: nil, typeface: "serif",
+            at: before.addingTimeInterval(-60))
+        XCTAssertNil(SpineWorker.redesignsAll(saved, look: look, bookID: 7, for: skips))
+        XCTAssertEqual(
+            SpineWorker.redesignsAll(saved, look: look, bookID: 7, for: includes), true)
+        let editedSince = look.refonted(
+            family: "Lora", postScriptName: nil, instanceWeight: nil, typeface: "serif",
+            at: before.addingTimeInterval(60))
+        XCTAssertNil(
+            SpineWorker.redesignsAll(saved, look: editedSince, bookID: 7, for: includes),
+            "A look edited after the request stays")
     }
 
     /// A redesign of one model's spines designs anew only that model's designs, and in a look

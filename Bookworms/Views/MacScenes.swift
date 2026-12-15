@@ -20,7 +20,9 @@
             Text("\(model.designedBookCount) of \(total) books designed")
             // The run's count and time left, as the Spines tab shows them.
             Text(generation.status.headline)
-            if let left = generation.status.timeLeftText { Text(left) }
+            if let left = generation.status.batchProgressText ?? generation.status.timeLeftText {
+                Text(left)
+            }
             Divider()
             GenerateButton()
             Button("Open Bookworms") {
