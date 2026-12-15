@@ -2357,7 +2357,8 @@ private struct SpineDesignCard: View {
                 CardNoteText(
                     series.id == book.id
                         ? "With Whole series, every book in this series gets a spine based on this book's cover."
-                        : "With Whole series, every book in this series gets a spine based on the cover of \(series.spineTitle). Change cover picks that book's cover.")
+                        : "With Whole series, every book in this series gets a spine based on the cover of \(series.spineTitle). Change cover picks that book's cover."
+                )
             }
             // A redesigned series look dates from its redesign.
             let created =
