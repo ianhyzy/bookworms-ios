@@ -10,6 +10,11 @@ import Foundation
 enum SpineSurfaceBuilder {
     static let gridColumns = 34
     static let gridRows = 3
+    /// The finer grid of an `extendedEdge` surface, which keeps enough of the cover's shapes for
+    /// the Crisper style (`SpineEdgeStyle.crisper`); Soft blurs it back to the 34-by-3 grid's
+    /// look. 256 cells, the most `SpineSurface.isValid` and the Apple TV accept.
+    static let fineGridColumns = 64
+    static let fineGridRows = 4
 
     private static let canvasWidth = gridColumns * 10  // 340
     private static let canvasHeight = gridRows * 16  // 48
@@ -311,26 +316,40 @@ enum SpineSurfaceBuilder {
     private static func buildExtendedEdge(
         image: PixelBuffer, trim: ScanTrim, preferredInk: ColorValue, headBoardHex: String
     ) -> Result? {
-        guard var canvas = makeOrientedCanvas(from: image, trim: trim) else { return nil }
-        canvas = gaussianBlur(
-            canvas, width: canvasWidth, height: canvasHeight, sigmaX: 9.0, sigmaY: 10.0)
-        for index in canvas.indices {
-            canvas[index] = clothMute(canvas[index])
-        }
+        guard let oriented = makeOrientedCanvas(from: image, trim: trim) else { return nil }
+        func muted(_ pixels: [RGB]) -> [RGB] { pixels.map(clothMute) }
+        // The ink and scrim come from the soft canvas, as the 34-by-3 grid had them; the finer
+        // grid adds back the detail a lighter blur keeps (`fineGridColumns`).
+        var canvas = muted(
+            gaussianBlur(
+                oriented, width: canvasWidth, height: canvasHeight, sigmaX: 9.0, sigmaY: 10.0))
+        let detailed = muted(
+            gaussianBlur(
+                oriented, width: canvasWidth, height: canvasHeight, sigmaX: 4.0, sigmaY: 5.0))
+        let soft = canvas
 
         let (ink, _) = applyInkAndScrim(
             &canvas, width: canvasWidth, height: canvasHeight,
             preferredInk: preferredInk, hasText: true, profile: .extended)
+        for index in canvas.indices {
+            let (a, b, c) = (canvas[index], detailed[index], soft[index])
+            canvas[index] = RGB(
+                r: min(255, max(0, a.r + b.r - c.r)), g: min(255, max(0, a.g + b.g - c.g)),
+                b: min(255, max(0, a.b + b.b - c.b)))
+        }
 
-        var cells = downsampleGrid(canvas, width: canvasWidth, height: canvasHeight, cuts: nil)
+        let columns = fineGridColumns
+        var cells = downsampleGrid(
+            canvas, width: canvasWidth, height: canvasHeight, columns: columns,
+            rows: fineGridRows, cuts: nil)
         enforceGridContrast(
-            &cells, columns: gridColumns, rows: gridRows, seams: nil, titleLead: nil,
+            &cells, columns: columns, rows: fineGridRows, seams: nil, titleLead: nil,
             foreground: ink, authorInk: nil)
 
         let bg = safeBackgroundColor(
-            from: cells, columns: gridColumns, titleRange: 0..<gridColumns, foreground: ink)
+            from: cells, columns: columns, titleRange: 0..<columns, foreground: ink)
         let surface = SpineSurface(
-            style: "extendedEdge", grid: cells.map(\.hex), columns: gridColumns,
+            style: "extendedEdge", grid: cells.map(\.hex), columns: columns,
             headBoard: headBoardHex)
         guard surface.isValid(foreground: ink, background: bg) else { return nil }
         return Result(background: bg, foreground: ink, surface: surface)
@@ -424,7 +443,8 @@ enum SpineSurfaceBuilder {
 
         // Downsample each column strictly inside its owning band so seams never bleed into grid cells.
         var cells = downsampleGrid(
-            out, width: canvasWidth, height: canvasHeight, cuts: (seams: sortedSeams, cuts: cuts))
+            out, width: canvasWidth, height: canvasHeight, columns: gridColumns, rows: gridRows,
+            cuts: (seams: sortedSeams, cuts: cuts))
         enforceGridContrast(
             &cells, columns: gridColumns, rows: gridRows, seams: sortedSeams, titleLead: titleLead,
             foreground: titleInk, authorInk: distinctAuthorInk)
@@ -601,18 +621,16 @@ enum SpineSurfaceBuilder {
     // MARK: - Grid Downsampling & Per-Cell Contrast Guarantee
 
     private static func downsampleGrid(
-        _ canvas: [RGB], width: Int, height: Int,
+        _ canvas: [RGB], width: Int, height: Int, columns gridColumns: Int, rows gridRows: Int,
         cuts: (seams: [Double], cuts: [Int])?
     ) -> [ColorValue] {
         var result = [ColorValue](
             repeating: ColorValue(red: 0, green: 0, blue: 0), count: gridColumns * gridRows)
-        let rowStep = height / gridRows
-        let colStep = width / gridColumns
         let edges: [Double]? = cuts.map { [0.0] + $0.seams + [1.0] }
 
         for col in 0..<gridColumns {
-            var x0 = col * colStep
-            var x1 = (col == gridColumns - 1) ? width : (col + 1) * colStep
+            var x0 = col * width / gridColumns
+            var x1 = (col + 1) * width / gridColumns
 
             if let cuts, let edges {
                 let center = (Double(col) + 0.5) / Double(gridColumns)
@@ -641,8 +659,8 @@ enum SpineSurfaceBuilder {
             }
 
             for row in 0..<gridRows {
-                let y0 = row * rowStep
-                let y1 = (row == gridRows - 1) ? height : (row + 1) * rowStep
+                let y0 = row * height / gridRows
+                let y1 = (row + 1) * height / gridRows
                 var sumR = 0.0
                 var sumG = 0.0
                 var sumB = 0.0
@@ -1305,96 +1323,5 @@ extension SpineSurface {
             return SpineSurfaceBuilder.softMute(accent, maxChroma: 0.15)
         }
         return cloth
-    }
-}
-
-// MARK: - Lightweight Surface Slice Renderer
-
-/// Builds tiny raw-grid `CGImage` slices from a `SpineSurface` so SwiftUI upscales them directly
-/// on the GPU with `.high` interpolation and zero large CPU buffers or caches.
-///
-/// For `extendedEdge`, `slices(for:)` produces a single full-grid `CGImage` (`0...1`, ~408 bytes
-/// for a 34×3 grid). For `bandedEdge`, it produces one independent `CGImage` per seam-bounded band
-/// (`start...end`) so each band interpolates smoothly inside its own slice while seam boundaries
-/// stay razor-sharp with zero cross-band bleed.
-enum SpineSurfaceRenderer {
-    struct BandSlice: Sendable {
-        let image: CGImage
-        let start: Double
-        let end: Double
-    }
-
-    static func slices(for surface: SpineSurface) -> [BandSlice]? {
-        guard let grid = surface.grid, let columns = surface.columns,
-            columns >= 1, !grid.isEmpty, grid.count.isMultiple(of: columns)
-        else { return nil }
-
-        let cells = grid.compactMap(ColorValue.init(hex:))
-        guard cells.count == grid.count else { return nil }
-        let rows = cells.count / columns
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-
-        if surface.style == "bandedEdge", let seams = surface.seams, !seams.isEmpty {
-            let edges = [0.0] + seams + [1.0]
-            var result: [BandSlice] = []
-            result.reserveCapacity(edges.count - 1)
-            for bi in 0..<(edges.count - 1) {
-                let start = edges[bi]
-                let end = edges[bi + 1]
-                let isLast = (bi == edges.count - 2)
-                var bandCols = (0..<columns)
-                    .filter { col in
-                        let center = (Double(col) + 0.5) / Double(columns)
-                        return center >= start && (isLast ? center <= end : center < end)
-                    }
-                if bandCols.isEmpty {
-                    let mid = (start + end) * 0.5
-                    bandCols = [
-                        min(columns - 1, max(0, Int((mid * Double(columns)).rounded(.down))))
-                    ]
-                }
-                guard
-                    let image = makeGridImage(
-                        cells: cells, rows: rows, totalColumns: columns, selectedColumns: bandCols,
-                        space: space)
-                else { return nil }
-                result.append(BandSlice(image: image, start: start, end: end))
-            }
-            return result.isEmpty ? nil : result
-        }
-
-        guard
-            let image = makeGridImage(
-                cells: cells, rows: rows, totalColumns: columns,
-                selectedColumns: Array(0..<columns), space: space)
-        else { return nil }
-        return [BandSlice(image: image, start: 0, end: 1)]
-    }
-
-    static func makeGridImage(
-        cells: [ColorValue], rows: Int, totalColumns: Int, selectedColumns: [Int],
-        space: CGColorSpace
-    ) -> CGImage? {
-        let colCount = selectedColumns.count
-        guard colCount > 0, rows > 0 else { return nil }
-        var bytes = [UInt8](repeating: 255, count: colCount * rows * 4)
-        for row in 0..<rows {
-            let srcRow = row * totalColumns
-            let dstRow = row * colCount
-            for (dstCol, srcCol) in selectedColumns.enumerated() {
-                let color = cells[srcRow + srcCol]
-                let offset = (dstRow + dstCol) * 4
-                bytes[offset] = UInt8(clamping: color.red)
-                bytes[offset + 1] = UInt8(clamping: color.green)
-                bytes[offset + 2] = UInt8(clamping: color.blue)
-                bytes[offset + 3] = 255
-            }
-        }
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
-        return CGImage(
-            width: colCount, height: rows, bitsPerComponent: 8, bitsPerPixel: 32,
-            bytesPerRow: colCount * 4, space: space,
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-            provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 }

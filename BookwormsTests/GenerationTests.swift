@@ -1643,7 +1643,7 @@ final class GenerationTests: XCTestCase {
         let look = SeriesLookV1(
             design: chosen, key: key, createdAt: Date(timeIntervalSince1970: 1_000_000)
         )
-        .withCoverEdge(true)
+        .with(.coverEdge(true))
         let run = try LocalRun(books: [book], designs: [chosen], looks: [look])
         defer { run.remove() }
         let (statuses, _) = await run.run(status: .backupStub, stub: DesignStub(delay: .zero))

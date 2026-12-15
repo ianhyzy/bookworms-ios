@@ -215,6 +215,9 @@ struct SpineLook: Equatable, Sendable {
     var uppercase: Bool
     var isCondensed: Bool
     var surface: SpineSurface? = nil
+    /// The reader's pick of how a cover edge paints (`SpineEdgeStyle.choice(in:)`), or `nil`
+    /// for the book's automatic style.
+    var edgeStyle: SpineEdgeStyle? = nil
 
     /// `coverEdges` is the device's **Cover edges on spines** setting (`AppModel.coverEdges`),
     /// which the design's own choice overrides (`SpineDesignV1.drawnSurface(coverEdges:)`).
@@ -233,6 +236,7 @@ struct SpineLook: Equatable, Sendable {
             isCondensed =
                 design.fontFamily.flatMap(SpineFamily.init(rawValue:))?.style == .condensedSans
             surface = design.drawnSurface(coverEdges: coverEdges)
+            edgeStyle = SpineEdgeStyle.choice(in: design.provenance)
             return
         }
         // The Apple TV's fallback cloths and faces (`SpineStyle.fallback`), keyed by series so a

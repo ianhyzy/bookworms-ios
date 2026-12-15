@@ -915,26 +915,40 @@ final class AppModel {
         }
     }
 
-    /// Shows the reader's cover-edge `choice` on the spine `book` draws and saves it to that
-    /// design (`SpineDesignV1.withCoverEdge(_:)`), or to its series look, as `recolor(_:to:)`
+    /// Shows the reader's cover-edge `choice` on the spine `book` draws and saves it, as
+    /// `setSurfaceChoice(_:for:)` does.
+    func setCoverEdge(_ choice: Bool, for book: CloudBook) async throws {
+        try await setSurfaceChoice(.coverEdge(choice), for: book)
+    }
+
+    /// Shows the reader's edge `style` on the spine `book` draws, or its automatic style for
+    /// `nil`, and saves it, as `setSurfaceChoice(_:for:)` does.
+    func setEdgeStyle(_ style: SpineEdgeStyle?, for book: CloudBook) async throws {
+        try await setSurfaceChoice(.edgeStyle(style), for: book)
+    }
+
+    /// Shows the reader's surface `choice` on the spine `book` draws and saves it to that
+    /// design (`ReaderSurfaceChoice.applied(to:)`), or to its series look, as `recolor(_:to:)`
     /// saves colors. Every app draws the choice, and later designs of the book keep it.
     ///
     /// Throws `CompanionError.bookNotInLibrary` when the book has no design, and when the choice
     /// cannot be saved, after which it stays on screen until the next reload.
-    func setCoverEdge(_ choice: Bool, for book: CloudBook) async throws {
+    private func setSurfaceChoice(_ choice: ReaderSurfaceChoice, for book: CloudBook)
+        async throws
+    {
         guard !isExample else { return }
         try await savingAfterReload {
             if let look = drawnLook(of: book) {
-                try await saveLookEdit(.coverEdge(choice), of: look)
+                try await saveLookEdit(.surface(choice), of: look)
                 return
             }
             guard let design = savedDesign(for: book) else {
                 throw CompanionError.bookNotInLibrary
             }
-            let edited = design.withCoverEdge(choice)
+            let edited = choice.applied(to: design)
             try edited.validate()
             apply(edited)
-            try await saveEdit(edited) { try await store.saveCoverEdge(edited) }
+            try await saveEdit(edited) { try await store.save(choice, of: edited) }
         }
     }
 

@@ -102,16 +102,16 @@ final class SpineColorsTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = LocalSpineStore(folder: folder)
         try await store.save(edged())
-        try await store.saveCoverEdge(edged().withCoverEdge(false))
+        try await store.save(.coverEdge(false), of: edged().withCoverEdge(false))
 
         let redesign = edged(
             provenance: "model:apple/pcc", generatedAt: Date(timeIntervalSince1970: 2_000_000))
         let kept = try await store.save(redesign, replacing: true)
         XCTAssertEqual(kept.coverEdgeChoice, false)
         XCTAssertEqual(kept.provenance, "model:apple/pcc reader-solid")
-        XCTAssertEqual(redesign.keepingCoverEdgeChoice(of: nil), redesign)
+        XCTAssertEqual(redesign.keepingSurfaceChoices(of: nil), redesign)
         XCTAssertEqual(
-            redesign.withCoverEdge(true).keepingCoverEdgeChoice(of: kept).coverEdgeChoice, true,
+            redesign.withCoverEdge(true).keepingSurfaceChoices(of: kept).coverEdgeChoice, true,
             "A design's own choice wins")
     }
 
@@ -123,7 +123,7 @@ final class SpineColorsTests: XCTestCase {
         XCTAssertEqual(look.design(bookID: 9).coverEdgeChoice, false)
         XCTAssertEqual(look.upgraded(from: edged(), at: made).coverEdgeChoice, false)
 
-        let edited = SeriesLookEdit.coverEdge(true).applied(to: look, at: made)
+        let edited = SeriesLookEdit.surface(.coverEdge(true)).applied(to: look, at: made)
         XCTAssertEqual(edited.coverEdgeChoice, true)
         // The choice isn't a reader edit, so a better tier still upgrades the look.
         XCTAssertNil(edited.editedAt)

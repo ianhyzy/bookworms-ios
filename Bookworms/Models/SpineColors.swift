@@ -148,6 +148,10 @@ extension SpineDesignV1 {
         return nil
     }
 
+    /// The reader's pick of how the cover edge paints, or `nil` for the book's automatic style
+    /// (`SpineEdgeStyle.automatic(bookID:title:)`).
+    var edgeStyleChoice: SpineEdgeStyle? { SpineEdgeStyle.choice(in: provenance) }
+
     /// Whether the design's surface is a cover edge, which the reader can turn off.
     var hasCoverEdge: Bool {
         surface.map { $0.style == "extendedEdge" || $0.style == "bandedEdge" } ?? false
@@ -172,36 +176,64 @@ extension SpineDesignV1 {
 
     /// Returns this design with the reader's cover-edge `choice`, or with none for `nil`.
     func withCoverEdge(_ choice: Bool?) -> SpineDesignV1 {
+        ReaderSurfaceChoice.coverEdge(choice).applied(to: self)
+    }
+
+    /// Returns this design with the reader's edge `style`, or Automatic for `nil`.
+    func withEdgeStyle(_ style: SpineEdgeStyle?) -> SpineDesignV1 {
+        ReaderSurfaceChoice.edgeStyle(style).applied(to: self)
+    }
+
+    /// This design carrying `existing`'s surface choices that it lacks, for a save that
+    /// replaces `existing`, such as a redesign or a better tier's design, so the reader's
+    /// choices outlast it.
+    func keepingSurfaceChoices(of existing: SpineDesignV1?) -> SpineDesignV1 {
+        guard let existing else { return self }
         var design = self
-        design.provenance = Self.coverEdgeProvenance(provenance, choice)
+        if coverEdgeChoice == nil { design = design.withCoverEdge(existing.coverEdgeChoice) }
+        if edgeStyleChoice == nil { design = design.withEdgeStyle(existing.edgeStyleChoice) }
         return design
     }
 
-    /// This design carrying `existing`'s cover-edge choice, for a save that replaces `existing`,
-    /// such as a redesign or a better tier's design, so the reader's choice outlasts it.
-    func keepingCoverEdgeChoice(of existing: SpineDesignV1?) -> SpineDesignV1 {
-        guard let choice = existing?.coverEdgeChoice, coverEdgeChoice == nil else { return self }
-        return withCoverEdge(choice)
+    /// This design with exactly `other`'s surface choices.
+    func withSurfaceChoices(of other: SpineDesignV1) -> SpineDesignV1 {
+        withCoverEdge(other.coverEdgeChoice).withEdgeStyle(other.edgeStyleChoice)
     }
 
-    /// `provenance` with `choice`'s token in place of any cover-edge token.
-    static func coverEdgeProvenance(_ provenance: String?, _ choice: Bool?) -> String? {
-        let kept = (provenance?.split(separator: " ").map(String.init) ?? [])
-            .filter { !coverEdgeTokens.contains($0) }
-        let token = choice.map { $0 ? readerEdgeToken : readerSolidToken }
+    /// `provenance` with `design`'s surface choices in place of any others.
+    static func surfaceChoiceProvenance(_ provenance: String?, of design: SpineDesignV1)
+        -> String?
+    {
+        let edge = design.coverEdgeChoice.map { $0 ? readerEdgeToken : readerSolidToken }
+        let replaced = replacingToken(in: provenance, where: isCoverEdgeToken, with: edge)
+        return replacingToken(
+            in: replaced, where: isEdgeStyleToken, with: design.edgeStyleChoice?.token)
+    }
+
+    static func isCoverEdgeToken(_ token: String) -> Bool { coverEdgeTokens.contains(token) }
+    static func isEdgeStyleToken(_ token: String) -> Bool {
+        token.hasPrefix(SpineEdgeStyle.tokenPrefix)
+    }
+
+    /// `provenance` with `token` in place of every token `isKind` matches, or without them for
+    /// `nil`.
+    static func replacingToken(
+        in provenance: String?, where isKind: (String) -> Bool, with token: String?
+    ) -> String? {
+        let kept = (provenance?.split(separator: " ").map(String.init) ?? []).filter { !isKind($0) }
         return fitted(kept + [token].compactMap { $0 })
     }
 
     /// `tokens` as a `provenance` of at most 80 characters, or `nil` without a token. To fit,
-    /// the reader's tokens (`generatedColorsPrefix`, `readerFontToken`, the cover-edge tokens)
+    /// the reader's tokens (`generatedColorsPrefix`, `readerFontToken`, the surface choices)
     /// stay, other tokens such as `series-reuse` go first, and the model token is shortened last,
     /// so the design keeps its tier (`tier`): a shortened token still names a backup model.
-    private static func fitted(_ tokens: [String]) -> String? {
+    fileprivate static func fitted(_ tokens: [String]) -> String? {
         var tokens = tokens.filter { !$0.isEmpty }
         func joined() -> String { tokens.joined(separator: " ") }
         func isProtected(_ token: String) -> Bool {
             token.hasPrefix("model:") || token.hasPrefix(generatedColorsPrefix)
-                || token == readerFontToken || coverEdgeTokens.contains(token)
+                || token == readerFontToken || isCoverEdgeToken(token) || isEdgeStyleToken(token)
         }
         while joined().count > 80, let other = tokens.firstIndex(where: { !isProtected($0) }) {
             tokens.remove(at: other)
@@ -428,5 +460,34 @@ extension SpineDesignV1 {
             uppercase: uppercase, fontFamily: fontFamily, fontPostScriptName: fontPostScriptName,
             instanceWeight: instanceWeight, provenance: provenance, choice: choice, surface: surface
         )
+    }
+}
+
+/// One of the reader's choices about a cover-edge surface, which a design or series look keeps
+/// as a `provenance` token: whether the edge draws (`SpineDesignV1.coverEdgeChoice`) and how it
+/// paints (`SpineDesignV1.edgeStyleChoice`). Every app reads the choices from the record without
+/// a change to its fields, and a save applies only the one choice the reader changed, so
+/// another device's choice of the other stays.
+enum ReaderSurfaceChoice: Hashable, Sendable {
+    case coverEdge(Bool?)
+    case edgeStyle(SpineEdgeStyle?)
+
+    /// `provenance` with this choice's token in place of any of its kind.
+    func applied(to provenance: String?) -> String? {
+        switch self {
+        case .coverEdge(let choice):
+            SpineDesignV1.replacingToken(
+                in: provenance, where: SpineDesignV1.isCoverEdgeToken,
+                with: choice.map { $0 ? SpineDesignV1.readerEdgeToken : SpineDesignV1.readerSolidToken })
+        case .edgeStyle(let style):
+            SpineDesignV1.replacingToken(
+                in: provenance, where: SpineDesignV1.isEdgeStyleToken, with: style?.token)
+        }
+    }
+
+    func applied(to design: SpineDesignV1) -> SpineDesignV1 {
+        var design = design
+        design.provenance = applied(to: design.provenance)
+        return design
     }
 }
