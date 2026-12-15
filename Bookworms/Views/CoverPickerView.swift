@@ -16,8 +16,8 @@ import SwiftUI
 /// that and offers to connect or reconnect, which closes the picker for the account sheet.
 ///
 /// For a series that shares a design, `book` is the book the design comes from, and the sheet
-/// says so: it is titled **Series cover**, names that book, and says the cover is used for every
-/// book in the series.
+/// says so: it names that book and says the series' spines are designed from its cover, while
+/// the other books keep their own covers.
 struct CoverPickerView: View {
     /// Whose spine the cover sets: the book's own, or its whole series'.
     enum Scope {
@@ -65,7 +65,7 @@ struct CoverPickerView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background { WalnutWall().ignoresSafeArea() }
-                .navigationTitle(isSeries ? "Series cover" : "Change cover")
+                .navigationTitle("Change cover")
                 .navigationSubtitle(isSeries ? book.title : "")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -178,8 +178,7 @@ struct CoverPickerView: View {
                 }
                 if case .series(let name) = scope {
                     Text(
-                        name.map { "Used for every book in \($0)." }
-                            ?? "Used for every book in this series."
+                        "The spines of \(name ?? "this series") are designed from this book's cover. Other books keep their own covers."
                     )
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
