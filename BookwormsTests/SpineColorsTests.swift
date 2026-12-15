@@ -1077,6 +1077,40 @@ final class SpineColorsTests: XCTestCase {
     }
 
     @MainActor
+    func testSeriesVolumesShareAnAutomaticEdgeStyleAndKeepPicksPerBook() async throws {
+        let first = seriesBook(1, position: 1, title: "First Volume")
+        let second = seriesBook(2, position: 2, title: "Second Volume")
+        let saved = [
+            design(for: 1, background: "#202020"),
+            design(for: 2, background: "#404040").movedBack(),
+        ]
+        let (model, folder) = try await previewModel(books: [first, second], designs: saved)
+        // Book 2's design decides the look, so both volumes take book 2's automatic style.
+        let source = SpineEdgeSource(bookID: 2, title: second.spineTitle)
+        XCTAssertEqual(model.look(for: first).edgeSource, source)
+        XCTAssertEqual(model.look(for: second).edgeSource, source)
+        XCTAssertNil(model.look(for: first).edgeStyle)
+
+        // A pick changes the one volume and saves to its own design, not the look.
+        try await model.setEdgeStyle(.halftone, for: first)
+        XCTAssertEqual(model.look(for: first).edgeStyle, .halftone)
+        XCTAssertNil(model.look(for: second).edgeStyle)
+        let store = LocalSpineStore(folder: folder)
+        let own = try await store.savedDesign(accountID: "42", bookID: 1)
+        XCTAssertEqual(own?.edgeStyleChoice, .halftone)
+        let key = try XCTUnwrap(SeriesDesigns.lookKey(of: first, link: nil))
+        let look = try await store.seriesLooks(accountID: "42", keys: [key])[key]
+        XCTAssertNil(SpineEdgeStyle.choice(in: look?.provenance))
+        // A look made from a design with a pick doesn't pass the pick to the series.
+        let made = SeriesLookV1(
+            design: saved[0].withEdgeStyle(.spilled), key: key, createdAt: Date(timeIntervalSince1970: 0))
+        XCTAssertNil(SpineEdgeStyle.choice(in: made.provenance))
+
+        try await model.setEdgeStyle(nil, for: first)
+        XCTAssertNil(model.look(for: first).edgeStyle)
+    }
+
+    @MainActor
     func testSavedLookDecidesTheSeriesUnlessABookKeepsItsOwn() async throws {
         var books = [seriesBook(1, position: 1), seriesBook(2, position: 2)]
         // Georgia has no glyphs for this title.

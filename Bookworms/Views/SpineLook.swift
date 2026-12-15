@@ -216,12 +216,17 @@ struct SpineLook: Equatable, Sendable {
     var isCondensed: Bool
     var surface: SpineSurface? = nil
     /// The reader's pick of how a cover edge paints (`SpineEdgeStyle.choice(in:)`), or `nil`
-    /// for the book's automatic style.
+    /// for the book's automatic style. `AppModel.look(for:)` takes it from the book's own
+    /// design, even when the book draws its series' look.
     var edgeStyle: SpineEdgeStyle? = nil
+    /// The book whose automatic edge style the spine paints (`SpineEdgeSource`): the book
+    /// itself, unless `AppModel.look(for:)` names its series' source volume.
+    var edgeSource: SpineEdgeSource
 
     /// `coverEdges` is the device's **Cover edges on spines** setting (`AppModel.coverEdges`),
     /// which the design's own choice overrides (`SpineDesignV1.drawnSurface(coverEdges:)`).
     init(book: CloudBook, design: SpineDesignV1?, face: FontFace?, coverEdges: Bool = true) {
+        edgeSource = SpineEdgeSource(bookID: book.id, title: book.spineTitle)
         if let design, let background = ColorValue(hex: design.backgroundHex),
             let foreground = ColorValue(hex: design.foregroundHex),
             let accent = ColorValue(hex: design.accentHex)

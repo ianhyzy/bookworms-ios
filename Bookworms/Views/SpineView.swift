@@ -106,8 +106,8 @@ struct SpineView: View {
             (length - SpineLettering.inset(length: length, thickness: thickness)
                 - lettering.authorWidth - lettering.gapWidth) / length
         return SpineEdgePaint(
-            surface: surface, bookID: book.id, title: book.spineTitle,
-            choice: look.edgeStyle, cloth: look.background.hex, ink: look.foreground.hex,
+            surface: surface,
+            source: look.edgeSource, choice: look.edgeStyle, cloth: look.background.hex, ink: look.foreground.hex,
             titleEnd: titleEnd)
     }
 

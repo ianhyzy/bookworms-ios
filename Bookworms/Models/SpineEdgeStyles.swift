@@ -7,9 +7,10 @@ import Foundation
 /// How a cover-edge spine (`SpineSurface` style `"extendedEdge"`) paints the colors its grid
 /// samples from the cover.
 ///
-/// Each book gets a style from a stable hash of its ID (`automatic(bookID:title:)`), so the
-/// iPhone, Mac, and Apple TV agree, unless the reader picked one, which the design's
-/// `provenance` carries as a `reader-style-` token (`choice(in:)`). Subtle styles come up often
+/// Each book gets a style from a stable hash of its edge source's ID (`automatic(bookID:title:)`,
+/// `SpineEdgeSource`), so the iPhone, Mac, and Apple TV agree and a series' volumes match, unless
+/// the reader picked one for the book, which the book's own design's `provenance` carries as a
+/// `reader-style-` token (`choice(in:)`). Series looks carry no pick. Subtle styles come up often
 /// and busy ones rarely, and a long title nudges the pick toward simpler styles. A
 /// `"bandedEdge"` surface always paints `soft`, so its seams stay sharp.
 enum SpineEdgeStyle: String, CaseIterable, Codable, Sendable, Hashable {
@@ -96,6 +97,15 @@ enum SpineEdgeStyle: String, CaseIterable, Codable, Sendable, Hashable {
     }
 }
 
+/// The book whose ID picks a spine's automatic edge style and strength, and whose title weighs
+/// the pick (`SpineEdgeStyle.automatic(bookID:title:)`): the book itself, or the source volume of
+/// the series look or series design it draws, so every volume of a series paints alike. A source
+/// outside the library has an empty title.
+struct SpineEdgeSource: Hashable, Sendable {
+    var bookID: Int
+    var title: String
+}
+
 /// Everything `SpineEdgeRenderer` needs to paint one book's cover-edge spine.
 struct SpineEdgePaint: Hashable, Sendable {
     var grid: [String]
@@ -113,11 +123,11 @@ struct SpineEdgePaint: Hashable, Sendable {
     /// Where the title's letters end, as a share of the spine's length from the head.
     var titleEnd: Double
 
-    /// The paint for `surface`, an `"extendedEdge"` or `"bandedEdge"` surface with a grid, on
-    /// the book `bookID` lettered with `title` in `ink` on `cloth`. The reader's `choice` wins
-    /// over the automatic pick. Returns `nil` for a surface without a grid.
+    /// The paint for `surface`, an `"extendedEdge"` or `"bandedEdge"` surface with a grid,
+    /// lettered in `ink` on `cloth`, with `source`'s automatic style, strength, and seed. The
+    /// reader's `choice` wins over the automatic style. Returns `nil` for a surface without a grid.
     init?(
-        surface: SpineSurface, bookID: Int, title: String, choice: SpineEdgeStyle?,
+        surface: SpineSurface, source: SpineEdgeSource, choice: SpineEdgeStyle?,
         cloth: String, ink: String, titleEnd: Double
     ) {
         guard let grid = surface.grid, let columns = surface.columns, columns >= 1,
@@ -131,9 +141,9 @@ struct SpineEdgePaint: Hashable, Sendable {
         tailInk = surface.authorInk ?? ink
         titleLead = surface.titleLead
         self.titleEnd = min(1, max(0, titleEnd))
-        strength = SpineEdgeStyle.strength(bookID: bookID)
-        seed = SpineEdgeStyle.hash("bookworms-edge-seed:\(bookID)")
-        let wanted = choice ?? .automatic(bookID: bookID, title: title)
+        strength = SpineEdgeStyle.strength(bookID: source.bookID)
+        seed = SpineEdgeStyle.hash("bookworms-edge-seed:\(source.bookID)")
+        let wanted = choice ?? .automatic(bookID: source.bookID, title: source.title)
         style = surface.style == "extendedEdge" ? wanted : .soft
         style = resolved
     }
@@ -168,9 +178,10 @@ struct SpineEdgePaint: Hashable, Sendable {
 /// The grid is sampled with a cubic B-spline, which has no kinks between cells, and dithered by
 /// up to half a step of 8-bit color, so a gradient shows neither bands nor steps. Each style's
 /// effect works in units of the spine's thickness, so it looks the same at any size. Every pixel
-/// under the lettering keeps the contrast the builder checked: where an effect would leave less
-/// than `minimumContrast` against the ink, the pixel falls back to the smooth color, then to
-/// its grid cell, which the record's validation passed.
+/// under the lettering keeps `minimumContrast` against its ink, or as much as its smooth color or
+/// grid cell has, which the record's validation passed: a pixel short of it moves toward black or
+/// white only as far as it must (`scrimmed(_:against:reaching:)`), so the effect still shows
+/// under the lettering.
 enum SpineEdgeRenderer {
     static let minimumContrast: Float = 3.5
 
@@ -253,17 +264,26 @@ enum SpineEdgeRenderer {
                 }
             }
         case .dragged:
-            let radius = max(1, Int(w * (0.025 + 0.045 * t)))
-            let strength = 0.06 + 0.08 * t
+            // A smear along the length, streaks across the thickness that each run several
+            // thicknesses long, and darker pigment dragged past the tail end of bright areas.
+            let radius = max(1, Int(w * (0.05 + 0.07 * t)))
+            let strength = 0.14 + 0.1 * t
+            var smear = [RGB](repeating: .zero, count: width)
             for y in 0..<height {
                 var sums = [RGB](repeating: .zero, count: width + 1)
                 for x in 0..<width { sums[x + 1] = sums[x] + base[y * width + x] }
                 for x in 0..<width {
                     let lo = max(0, x - radius)
                     let hi = min(width, x + radius + 1)
-                    let smear = (sums[hi] - sums[lo]) / Float(hi - lo)
-                    let streak = noise.fbm(Float(y) / h * 9, Float(x) / h * 0.08, octaves: 2) - 0.5
-                    field[y * width + x] = smear * (1 + streak * 2 * strength)
+                    smear[x] = (sums[hi] - sums[lo]) / Float(hi - lo)
+                }
+                for x in 0..<width {
+                    // Two octaves of value noise rarely stray 0.2 from 0.5; stretch them to
+                    // about ±0.5, so a streak swings the brightness by up to `2 × strength`.
+                    let n = noise.fbm(Float(y) / h * 9, Float(x) / h * 0.08, octaves: 2) - 0.5
+                    let streak = min(0.5, max(-0.5, n * 2.5))
+                    let drag = min(0.1, 0.5 * max(0, luma(smear[max(0, x - radius)]) - luma(smear[x])))
+                    field[y * width + x] = smear[x] * (1 + streak * 2 * strength) * (1 - drag)
                 }
             }
         case .halftone:
@@ -287,18 +307,26 @@ enum SpineEdgeRenderer {
                 }
             }
         case .watercolor:
+            // Hard-edged pools of pigment, about 0.6 to 1.5 thicknesses across, on bare cloth,
+            // each darker in a rim a few hundredths of a thickness wide inside its edge.
+            let scale: Float = 1.1
+            let step = 1 / h
+            let rimWidth = 0.04 * h
             for y in 0..<height {
                 for x in 0..<width {
                     let i = y * width + x
-                    let px = Float(x) / h
-                    let py = Float(y) / h
-                    let n = noise.fbm(px * 0.9, py * 1.3, octaves: 4)
-                    let pigment = smoothstep(0.38, 0.52, n)
-                    let rimDistance = (n - 0.45) / 0.035
-                    let rim = exp(-rimDistance * rimDistance) * pigment
-                    var color = cloth + (base[i] - cloth) * (0.3 + 0.7 * pigment)
-                    color *= 1 - 0.14 * rim
-                    let grain = (noise.value(Float(x) * 0.9, Float(y) * 0.9) - 0.5) * 0.035
+                    let px = Float(x) / h * scale
+                    let py = Float(y) / h * scale
+                    let n = noise.fbm(px, py, octaves: 4)
+                    let pigment = smoothstep(0.44, 0.48, n)
+                    // The distance in pixels to the pool's edge, from the noise's slope.
+                    let dx = noise.fbm(px + step * scale, py, octaves: 4) - n
+                    let dy = noise.fbm(px, py + step * scale, octaves: 4) - n
+                    let distance = (n - 0.46) / max(1e-4, (dx * dx + dy * dy).squareRoot())
+                    let rim = pigment * exp(-max(0, distance) / rimWidth)
+                    var color = cloth + (base[i] - cloth) * pigment
+                    color *= 1 - 0.3 * rim
+                    let grain = (noise.value(Float(x) * 0.9, Float(y) * 0.9) - 0.5) * 0.07
                     field[i] = color * (1 + grain)
                 }
             }
@@ -331,11 +359,13 @@ enum SpineEdgeRenderer {
                 let ink: RGB? =
                     u >= titleStart && u < 0.65 ? titleInk : (u >= 0.72 ? tailInk : nil)
                 if let ink, contrast(color, ink) < minimumContrast {
+                    // Never ask more than the smooth color or its grid cell gives, so a spine
+                    // whose record has light patches away from its letters keeps them.
                     let column = min(columns - 1, Int(u * Float(columns)))
-                    let candidates = [base[i], parsed[row * columns + column]]
-                    color =
-                        candidates.first { contrast($0, ink) >= minimumContrast }
-                        ?? ([color] + candidates).max { contrast($0, ink) < contrast($1, ink) }!
+                    let floor = min(
+                        minimumContrast,
+                        max(contrast(base[i], ink), contrast(parsed[row * columns + column], ink)))
+                    color = scrimmed(color, against: ink, reaching: floor)
                 }
                 let offset = i * 4
                 for channel in 0..<3 {
@@ -355,6 +385,27 @@ enum SpineEdgeRenderer {
             bytesPerRow: width * 4, space: space,
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
             provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    /// `color` moved toward black or white, whichever contrasts more with `ink`, just far enough
+    /// to reach the contrast `floor`, at most `minimumContrast`, with a margin for dithering.
+    /// Black or white itself always reaches it: no ink contrasts less than 4.5 with both.
+    static func scrimmed(_ color: RGB, against ink: RGB, reaching floor: Float) -> RGB {
+        guard contrast(color, ink) < floor else { return color }
+        let black = RGB.zero
+        let white = RGB(repeating: 1)
+        let target = contrast(black, ink) > contrast(white, ink) ? black : white
+        var lo: Float = 0
+        var hi: Float = 1
+        for _ in 0..<12 {
+            let mid = (lo + hi) / 2
+            if contrast(color + (target - color) * mid, ink) >= floor + 0.03 {
+                hi = mid
+            } else {
+                lo = mid
+            }
+        }
+        return color + (target - color) * hi
     }
 
     /// The grid columns of each band: one band without seams, else one per seam-bounded span,

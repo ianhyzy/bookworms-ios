@@ -937,6 +937,7 @@ struct CoverChoiceV1: Codable, Sendable, Hashable {
 /// `SpineDesignV1.readerFontToken` to `provenance`, which no design drawn from the look copies.
 /// The reader's cover-edge choice is a `provenance` token too (`SpineDesignV1.readerEdgeToken`,
 /// `SpineDesignV1.readerSolidToken`), which designs drawn from the look and looks made again keep.
+/// A look carries no edge style: each book's own design holds the reader's (`SpineEdgeStyle`).
 /// Readers ignore a record that fails `validate()` or names another account or group than its
 /// record name.
 struct SeriesLookV1: Codable, Sendable, Hashable {
@@ -1178,7 +1179,7 @@ enum SeriesLookEdit: Hashable, Sendable {
 
 extension SeriesLookV1 {
     /// A look for the group `key`, made from `design`'s colors and type, with `design`'s tier
-    /// tokens (`SpineDesignV1.tierTokens`) and surface choices as its `provenance`. The design's
+    /// tokens (`SpineDesignV1.tierTokens`) and cover-edge choice as its `provenance`. The design's
     /// other tokens describe that book's design alone: a look copies no `series-reuse`,
     /// `generated-colors`, or `reader-font` token. A design the reader recolored or set in another
     /// font (`SpineDesignV1.hasReaderEdits`) gives the look the reader's colors and font, so the
@@ -1193,7 +1194,7 @@ extension SeriesLookV1 {
             accentHex: design.accentHex, typeface: design.typeface, weight: design.weight,
             uppercase: design.uppercase, fontFamily: design.fontFamily,
             fontPostScriptName: design.fontPostScriptName, instanceWeight: design.instanceWeight,
-            provenance: SpineDesignV1.surfaceChoiceProvenance(
+            provenance: SpineDesignV1.lookChoiceProvenance(
                 design.tierTokens.joined(separator: " "), of: design),
             surface: design.surface)
     }

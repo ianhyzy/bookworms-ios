@@ -5,7 +5,9 @@ import SwiftUI
 /// It lists **Automatic**, the style the book gets by default (`SpineEdgeStyle.automatic(bookID:title:)`),
 /// then every style, each row showing the book's spine painted in it. A check marks the reader's
 /// pick, and a pick saves at once (`AppModel.setEdgeStyle(_:for:)`) and leaves the picker open,
-/// as the font picker does.
+/// as the font picker does. A series' volumes share their automatic style, so for a book that
+/// shares its series' design, Automatic reads "Matches series", and the styles' footer says a
+/// pick applies to this book only, in the words of the card's **Changes apply to** choice.
 struct EdgeStylePicker: View {
     /// The book as its details showed it. The picker shows the library's current copy, so a saved
     /// pick appears at once.
@@ -26,15 +28,24 @@ struct EdgeStylePicker: View {
     var body: some View {
         let book = book
         let look = model.look(for: book)
-        let automatic = SpineEdgeStyle.automatic(bookID: book.id, title: book.spineTitle)
+        let automatic = SpineEdgeStyle.automatic(
+            bookID: look.edgeSource.bookID, title: look.edgeSource.title)
+        let inSeries = model.sharesSeriesDesign(book)
         NavigationStack {
             List {
                 Section {
-                    row(nil, name: "Automatic", detail: automatic.name, look: look, paints: automatic)
+                    row(
+                        nil, name: "Automatic",
+                        detail: inSeries ? "Matches series: \(automatic.name)" : automatic.name,
+                        look: look, paints: automatic)
                 }
                 Section {
                     ForEach(SpineEdgeStyle.allCases, id: \.self) { style in
                         row(style, name: style.name, detail: nil, look: look, paints: style)
+                    }
+                } footer: {
+                    if inSeries {
+                        Text("Applies to this book only.")
                     }
                 }
             }
@@ -46,10 +57,18 @@ struct EdgeStylePicker: View {
                 }
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            rowWidth = $0
+        }
         .alert(
             "The edge style was not changed",
-            isPresented: Binding { saveError != nil } set: { if !$0 { saveError = nil } }
+            isPresented: Binding {
+                saveError != nil
+            } set: {
+                if !$0 { saveError = nil }
+            }
         ) {
         } message: {
             Text(saveError ?? "")
@@ -87,6 +106,8 @@ struct EdgeStylePicker: View {
                         }
                     }
                     .font(.subheadline)
+                    // The row is as wide as the shrunken spine; the label may run past it.
+                    .fixedSize()
                 }
                 Spacer(minLength: 0)
                 if saving == .some(choice) {

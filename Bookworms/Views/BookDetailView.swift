@@ -2320,12 +2320,13 @@ private struct SpineDesignCard: View {
             sheetRow("Font", value: family, opens: .font) { look.font(size: $0) }
             if design.hasCoverEdge {
                 coverEdgeRow(design)
-                // A banded edge paints Soft alone, so its seams stay sharp.
+                // A banded edge paints Soft alone, so its seams stay sharp. The pick saves to
+                // the book's own design, which a book drawing only its series' design lacks.
                 if design.surface?.style == "extendedEdge",
-                    design.drawsCoverEdge(coverEdges: model.coverEdges)
+                    design.drawsCoverEdge(coverEdges: model.coverEdges), model.hasOwnDesign(book)
                 {
                     sheetRow(
-                        "Edge style", value: design.edgeStyleChoice?.name ?? "Automatic",
+                        "Edge style", value: look.edgeStyle?.name ?? "Automatic",
                         opens: .edgeStyle)
                 }
             }

@@ -200,14 +200,13 @@ extension SpineDesignV1 {
         withCoverEdge(other.coverEdgeChoice).withEdgeStyle(other.edgeStyleChoice)
     }
 
-    /// `provenance` with `design`'s surface choices in place of any others.
-    static func surfaceChoiceProvenance(_ provenance: String?, of design: SpineDesignV1)
-        -> String?
-    {
+    /// `provenance` with `design`'s cover-edge choice in place of any other, and no edge style,
+    /// for a series look: an edge style stays with each book's own design
+    /// (`AppModel.setEdgeStyle(_:for:)`).
+    static func lookChoiceProvenance(_ provenance: String?, of design: SpineDesignV1) -> String? {
         let edge = design.coverEdgeChoice.map { $0 ? readerEdgeToken : readerSolidToken }
         let replaced = replacingToken(in: provenance, where: isCoverEdgeToken, with: edge)
-        return replacingToken(
-            in: replaced, where: isEdgeStyleToken, with: design.edgeStyleChoice?.token)
+        return replacingToken(in: replaced, where: isEdgeStyleToken, with: nil)
     }
 
     static func isCoverEdgeToken(_ token: String) -> Bool { coverEdgeTokens.contains(token) }

@@ -39,6 +39,10 @@ final class AppModel {
     /// The IDs of the books that draw one shared design, a look or a series source's design, by
     /// the ID of each of them. Recomputed with `seriesSources`.
     private(set) var seriesMates: [Int: [Int]] = [:]
+    /// The source volume whose automatic edge style each book that draws a shared design paints
+    /// (`SpineEdgeSource`): its look's source book, even outside the library, or its series
+    /// source by rank. Recomputed with `seriesSources`.
+    private var edgeSources: [Int: SpineEdgeSource] = [:]
     /// The library's designs by book ID, in allowed upright faces (`SpineDesignV1.withAllowedFont`),
     /// so drawing reads them without remapping. Recomputed when the library's designs change.
     private var allowedDesigns: [Int: SpineDesignV1] = [:]
@@ -268,11 +272,20 @@ final class AppModel {
         schedulesGeneration()
     }
 
+    /// The look `book` draws: its design (`design(for:)`), with the edge style of its own
+    /// design, so a pick stays with the one book, and else its series' automatic style.
     func look(for book: CloudBook) -> SpineLook {
         let design = design(for: book)
-        return SpineLook(
+        var look = SpineLook(
             book: book, design: design, face: fonts.face(for: design), coverEdges: coverEdges)
+        look.edgeStyle = library?.designs[book.id]?.edgeStyleChoice
+        if let source = edgeSources[book.id] { look.edgeSource = source }
+        return look
     }
+
+    /// Whether `book` has a design of its own, which holds the reader's edge style for it
+    /// (`setEdgeStyle(_:for:)`). A book that only draws its series' design has none.
+    func hasOwnDesign(_ book: CloudBook) -> Bool { library?.designs[book.id] != nil }
 
     /// The `UserDefaults` key of `coverEdges`.
     nonisolated static let coverEdgesKey = "BookwormsCoverEdges"
@@ -921,10 +934,18 @@ final class AppModel {
         try await setSurfaceChoice(.coverEdge(choice), for: book)
     }
 
-    /// Shows the reader's edge `style` on the spine `book` draws, or its automatic style for
-    /// `nil`, and saves it, as `setSurfaceChoice(_:for:)` does.
+    /// Shows the reader's edge `style` on `book`'s spine, or its automatic style for `nil`, and
+    /// saves it to the book's own design, never to its series' look or source design, so it
+    /// changes that book alone. Throws `CompanionError.bookNotInLibrary` when the book has no
+    /// design of its own (`hasOwnDesign(_:)`), and as `setSurfaceChoice(_:for:)` does.
     func setEdgeStyle(_ style: SpineEdgeStyle?, for book: CloudBook) async throws {
-        try await setSurfaceChoice(.edgeStyle(style), for: book)
+        guard !isExample else { return }
+        try await savingAfterReload {
+            guard let design = library?.designs[book.id] else {
+                throw CompanionError.bookNotInLibrary
+            }
+            try await save(.edgeStyle(style), to: design)
+        }
     }
 
     /// Shows the reader's surface `choice` on the spine `book` draws and saves it to that
@@ -945,11 +966,16 @@ final class AppModel {
             guard let design = savedDesign(for: book) else {
                 throw CompanionError.bookNotInLibrary
             }
-            let edited = choice.applied(to: design)
-            try edited.validate()
-            apply(edited)
-            try await saveEdit(edited) { try await store.save(choice, of: edited) }
+            try await save(choice, to: design)
         }
+    }
+
+    /// Shows `design` with the reader's surface `choice` and saves it.
+    private func save(_ choice: ReaderSurfaceChoice, to design: SpineDesignV1) async throws {
+        let edited = choice.applied(to: design)
+        try edited.validate()
+        apply(edited)
+        try await saveEdit(edited) { try await store.save(choice, of: edited) }
     }
 
     /// Shows `family` on the spine `book` draws and saves it as the reader's font, keeping the
@@ -1222,8 +1248,8 @@ final class AppModel {
         social.prepare(mine: books)
     }
 
-    /// Recomputes `seriesSources`, `lookDesigns`, `systemTypefaceSources`, and `seriesMates`
-    /// from the library and the loaded faces.
+    /// Recomputes `seriesSources`, `lookDesigns`, `systemTypefaceSources`, `seriesMates`, and
+    /// `edgeSources` from the library and the loaded faces.
     ///
     /// The books of a look group with a saved look draw it; the books of other groups draw by
     /// rank (`SeriesDesigns.sources`). Books that draw one design letter it in its face only when
@@ -1238,7 +1264,13 @@ final class AppModel {
         var drawn: [Int: SpineDesignV1] = [:]
         var systemTypeface: Set<Int> = []
         var mates: [Int: [Int]] = [:]
+        var edges: [Int: SpineEdgeSource] = [:]
         if let library {
+            let titles = Dictionary(
+                library.books.map { ($0.id, $0.spineTitle) }, uniquingKeysWith: { first, _ in first })
+            func edgeSource(_ id: Int) -> SpineEdgeSource {
+                SpineEdgeSource(bookID: id, title: titles[id] ?? "")
+            }
             var unlooked: [[CloudBook]] = []
             for (key, members) in lookGroups {
                 guard let look = library.looks[key] else {
@@ -1252,9 +1284,11 @@ final class AppModel {
                     designs = designs.map(\.inSystemTypeface)
                 }
                 let ids = members.map(\.id)
+                let edge = edgeSource(look.sourceBookID)
                 for (id, design) in zip(ids, designs) {
                     drawn[id] = design
                     mates[id] = ids
+                    edges[id] = edge
                 }
                 guard members.count > 1 else { continue }
                 let source = ids.contains(look.sourceBookID) ? look.sourceBookID : nil
@@ -1272,17 +1306,22 @@ final class AppModel {
                     systemTypeface.insert(source)
                 }
                 let ids = books.map(\.id)
-                for id in ids { mates[id] = ids }
+                let edge = edgeSource(source)
+                for id in ids {
+                    mates[id] = ids
+                    edges[id] = edge
+                }
             }
             sources.merge(ranked) { $1 }
         }
         let changed =
             sources != seriesSources || drawn != lookDesigns
-            || systemTypeface != systemTypefaceSources
+            || systemTypeface != systemTypefaceSources || edges != edgeSources
         if sources != seriesSources { seriesSources = sources }
         if drawn != lookDesigns { lookDesigns = drawn }
         if systemTypeface != systemTypefaceSources { systemTypefaceSources = systemTypeface }
         if mates != seriesMates { seriesMates = mates }
+        if edges != edgeSources { edgeSources = edges }
         if changed { designRevision += 1 }
         // The snapshot's books, since `books` is sorted after this runs.
         let designed = library?.books.count { design(for: $0) != nil } ?? 0

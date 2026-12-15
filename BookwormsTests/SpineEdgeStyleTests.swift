@@ -72,7 +72,7 @@ final class SpineEdgeStyleTests: XCTestCase {
         {
             try XCTUnwrap(
                 SpineEdgePaint(
-                    surface: surface, bookID: 1, title: "Short", choice: style, cloth: cloth,
+                    surface: surface, source: SpineEdgeSource(bookID: 1, title: "Short"), choice: style, cloth: cloth,
                     ink: "#F4EFE6", titleEnd: 0.4))
         }
         // Crisper needs the fine grid; a design made before it draws Soft until redesigned.
@@ -100,7 +100,7 @@ final class SpineEdgeStyleTests: XCTestCase {
         for style in SpineEdgeStyle.allCases {
             var paint = try XCTUnwrap(
                 SpineEdgePaint(
-                    surface: surface, bookID: 7, title: "Short", choice: style, cloth: "#303030",
+                    surface: surface, source: SpineEdgeSource(bookID: 7, title: "Short"), choice: style, cloth: "#303030",
                     ink: "#FFFFFF", titleEnd: 0.4))
             paint.style = style
             let image = try XCTUnwrap(SpineEdgeRenderer.render(paint, width: 400, height: 48))
@@ -125,7 +125,7 @@ final class SpineEdgeStyleTests: XCTestCase {
         let surface = SpineSurface(style: "extendedEdge", grid: grid, columns: 64)
         let paint = try XCTUnwrap(
             SpineEdgePaint(
-                surface: surface, bookID: 14, title: "Short", choice: nil, cloth: "#2B3A67",
+                surface: surface, source: SpineEdgeSource(bookID: 14, title: "Short"), choice: nil, cloth: "#2B3A67",
                 ink: "#F4EFE6", titleEnd: 0.4))
         let first = try XCTUnwrap(SpineEdgeRenderer.render(paint, width: 300, height: 40))
         let second = try XCTUnwrap(SpineEdgeRenderer.render(paint, width: 300, height: 40))
