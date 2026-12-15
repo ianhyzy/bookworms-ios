@@ -37,9 +37,9 @@ struct GenerationView: View {
         @State private var showsSettings = false
     #endif
 
-    /// The **Cover edges on spines** setting (`AppModel.coverEdges`).
-    private var coverEdges: Binding<Bool> {
-        Binding(get: { model.coverEdges }, set: { model.coverEdges = $0 })
+    /// The **Solid cover spines** setting, on where `AppModel.coverEdges` is off.
+    private var solidSpines: Binding<Bool> {
+        Binding(get: { !model.coverEdges }, set: { model.coverEdges = !$0 })
     }
 
     var body: some View {
@@ -55,7 +55,7 @@ struct GenerationView: View {
                     designModel
                     Section {
                         // Each book's **Spine design** card overrides this for that book.
-                        Toggle("Cover edges on spines", isOn: coverEdges)
+                        Toggle("Solid cover spines", isOn: solidSpines)
                     }
                     Section {
                         Toggle(isOn: $generation.generatesWhileCharging) {

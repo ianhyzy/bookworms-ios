@@ -2383,25 +2383,26 @@ private struct SpineDesignCard: View {
         }
     }
 
-    /// **Cover edge**, which turns the design's cover edge on or off for this book on every
-    /// device (`AppModel.setCoverEdge(_:for:)`); without the reader's choice it shows the
-    /// device's **Cover edges on spines** setting.
+    /// **Solid cover spine**, which draws this book's spine in its design's own cloth instead of
+    /// the cover edge on every device (`AppModel.setCoverEdge(_:for:)`); without the reader's
+    /// choice it shows the device's **Solid cover spines** setting. The toggle is the inverse of
+    /// the stored cover-edge choice.
     @ViewBuilder private func coverEdgeRow(_ design: SpineDesignV1) -> some View {
         let isOn = Binding(
-            get: { design.drawsCoverEdge(coverEdges: model.coverEdges) },
-            set: { choice in
+            get: { !design.drawsCoverEdge(coverEdges: model.coverEdges) },
+            set: { solid in
                 Task {
                     do {
-                        try await model.setCoverEdge(choice, for: book)
+                        try await model.setCoverEdge(!solid, for: book)
                         saveError = nil
                     } catch {
-                        saveError = "Couldn't save the cover edge. Try again later."
+                        saveError = "Couldn't save the solid cover spine. Try again later."
                     }
                 }
             })
         if paper != nil {
-            CatalogRow("Cover edge") {
-                Toggle("Cover edge", isOn: isOn)
+            CatalogRow("Solid cover spine") {
+                Toggle("Solid cover spine", isOn: isOn)
                     .labelsHidden()
                     // A switch has no text, so its bottom sits on the label's baseline, as the
                     // color wells' do.
@@ -2409,7 +2410,7 @@ private struct SpineDesignCard: View {
                     .ruledRow()
             }
         } else {
-            Toggle("Cover edge", isOn: isOn)
+            Toggle("Solid cover spine", isOn: isOn)
             Divider()
         }
     }
