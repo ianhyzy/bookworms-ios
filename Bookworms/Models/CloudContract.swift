@@ -631,7 +631,7 @@ struct SpineChoice: Codable, Sendable, Hashable {
 struct SpineSurface: Codable, Sendable, Hashable {
     /// `"extendedEdge"`, `"bandedEdge"`, or `"solidRuled"`.
     let style: String
-    /// Row-major uppercase `#RRGGBB` samples (`1...256`, `count % columns == 0`), or `nil` for
+    /// Row-major uppercase `#RRGGBB` samples (`1...1024`, `count % columns == 0`), or `nil` for
     /// `"solidRuled"`.
     var grid: [String]? = nil
     /// Grid column count (`>= 1`) when `grid != nil`, or `nil` for `"solidRuled"`.
@@ -682,7 +682,7 @@ struct SpineSurface: Codable, Sendable, Hashable {
             return false
         }
 
-        guard let grid, let columns, columns >= 1, (1...256).contains(grid.count),
+        guard let grid, let columns, columns >= 1, (1...1024).contains(grid.count),
             grid.count.isMultiple(of: columns)
         else { return false }
         let cells = grid.compactMap(ColorValue.init(hex:))

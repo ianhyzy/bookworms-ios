@@ -7,21 +7,22 @@ import XCTest
 // both apps check the same fixtures: a book paints in the same style on every device.
 final class SpineEdgeStyleTests: XCTestCase {
     /// Books and the style and strength every device must give them.
-    private static let fixtures: [(bookID: Int, title: String, style: SpineEdgeStyle, strength: Double)] = [
-        (175280, "Piranesi", .spilled, 0.685262),
-        (337035, "The Truth", .soft, 0.077016),
-        (42, "The Hitchhiker's Guide to the Galaxy", .soft, 0.130626),
-        (9001, "House of Leaves", .soft, 0.382818),
-        (123456, "Dungeon Crawler Carl", .soft, 0.637737),
-        (2024, "Project Hail Mary", .soft, 0.860610),
-        (3, "Short", .soft, 0.786713),
-        (18, "Short", .soft, 0.564402),
-        (8, "Short", .crisper, 0.363539),
-        (24, "Short", .halftone, 0.519823),
-        (2, "Short", .watercolor, 0.217025),
-        (1, "Short", .watercolor, 0.127083),
-        (14, "Short", .spilled, 0.335424),
-    ]
+    private static let fixtures:
+        [(bookID: Int, title: String, style: SpineEdgeStyle, strength: Double)] = [
+            (175280, "Piranesi", .spilled, 0.685262),
+            (337035, "The Truth", .soft, 0.077016),
+            (42, "The Hitchhiker's Guide to the Galaxy", .soft, 0.130626),
+            (9001, "House of Leaves", .soft, 0.382818),
+            (123456, "Dungeon Crawler Carl", .soft, 0.637737),
+            (2024, "Project Hail Mary", .soft, 0.860610),
+            (3, "Short", .soft, 0.786713),
+            (18, "Short", .soft, 0.564402),
+            (8, "Short", .crisper, 0.363539),
+            (24, "Short", .halftone, 0.519823),
+            (2, "Short", .watercolor, 0.217025),
+            (1, "Short", .watercolor, 0.127083),
+            (14, "Short", .spilled, 0.335424),
+        ]
 
     func testAutomaticStyleAndStrengthMatchTheSharedFixtures() {
         for fixture in Self.fixtures {
@@ -57,7 +58,8 @@ final class SpineEdgeStyleTests: XCTestCase {
         let parked: Set<SpineEdgeStyle> = [.fade, .dragged]
         XCTAssertEqual(Set(SpineEdgeStyle.allCases).subtracting(SpineEdgeStyle.offered), parked)
         for id in 1...4000 {
-            XCTAssertFalse(parked.contains(SpineEdgeStyle.automatic(bookID: id, title: "Dune")), "book \(id)")
+            XCTAssertFalse(
+                parked.contains(SpineEdgeStyle.automatic(bookID: id, title: "Dune")), "book \(id)")
         }
         // A stored pick of a parked style draws as Automatic.
         for style in parked {
@@ -84,7 +86,8 @@ final class SpineEdgeStyleTests: XCTestCase {
         {
             try XCTUnwrap(
                 SpineEdgePaint(
-                    surface: surface, source: SpineEdgeSource(bookID: 1, title: "Short"), choice: style, cloth: cloth,
+                    surface: surface, source: SpineEdgeSource(bookID: 1, title: "Short"),
+                    choice: style, cloth: cloth,
                     ink: "#F4EFE6", titleEnd: 0.4))
         }
         // Crisper needs the fine grid; a design made before it draws Soft until redesigned.
@@ -112,7 +115,8 @@ final class SpineEdgeStyleTests: XCTestCase {
         for style in SpineEdgeStyle.allCases {
             var paint = try XCTUnwrap(
                 SpineEdgePaint(
-                    surface: surface, source: SpineEdgeSource(bookID: 7, title: "Short"), choice: style, cloth: "#303030",
+                    surface: surface, source: SpineEdgeSource(bookID: 7, title: "Short"),
+                    choice: style, cloth: "#303030",
                     ink: "#FFFFFF", titleEnd: 0.4))
             paint.style = style
             let image = try XCTUnwrap(SpineEdgeRenderer.render(paint, width: 400, height: 48))
@@ -123,7 +127,8 @@ final class SpineEdgeStyleTests: XCTestCase {
                     let u = (Float(x) + 0.5) / 400
                     guard u < 0.65 || u >= 0.72 else { continue }
                     let i = (y * 400 + x) * 4
-                    let color = SIMD3(Float(bytes[i]), Float(bytes[i + 1]), Float(bytes[i + 2])) / 255
+                    let color =
+                        SIMD3(Float(bytes[i]), Float(bytes[i + 1]), Float(bytes[i + 2])) / 255
                     worst = min(worst, SpineEdgeRenderer.contrast(color, ink))
                 }
             }
@@ -137,7 +142,8 @@ final class SpineEdgeStyleTests: XCTestCase {
         let surface = SpineSurface(style: "extendedEdge", grid: grid, columns: 64)
         let paint = try XCTUnwrap(
             SpineEdgePaint(
-                surface: surface, source: SpineEdgeSource(bookID: 14, title: "Short"), choice: nil, cloth: "#2B3A67",
+                surface: surface, source: SpineEdgeSource(bookID: 14, title: "Short"), choice: nil,
+                cloth: "#2B3A67",
                 ink: "#F4EFE6", titleEnd: 0.4))
         let first = try XCTUnwrap(SpineEdgeRenderer.render(paint, width: 300, height: 40))
         let second = try XCTUnwrap(SpineEdgeRenderer.render(paint, width: 300, height: 40))

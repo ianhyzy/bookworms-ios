@@ -164,7 +164,8 @@ struct SpineEdgePaint: Hashable, Sendable {
         case .crisper where columns < Self.fineColumns:
             return .soft
         case .fade, .watercolor:
-            guard let cloth = SpineEdgeRenderer.rgb(cloth), let title = SpineEdgeRenderer.rgb(titleInk),
+            guard let cloth = SpineEdgeRenderer.rgb(cloth),
+                let title = SpineEdgeRenderer.rgb(titleInk),
                 let tail = SpineEdgeRenderer.rgb(tailInk),
                 SpineEdgeRenderer.contrast(cloth, title) >= SpineEdgeRenderer.minimumContrast,
                 SpineEdgeRenderer.contrast(cloth, tail) >= SpineEdgeRenderer.minimumContrast
@@ -175,8 +176,9 @@ struct SpineEdgePaint: Hashable, Sendable {
         }
     }
 
-    /// The column count from which a grid counts as fine: the builder's 64-column grid, which
-    /// Soft blurs back to the look of the older 34-column one.
+    /// The column count from which a grid counts as fine, such as the builder's 128-column grid
+    /// (`SpineSurfaceBuilder.fineGridColumns`), which Soft blurs back to the look of the older
+    /// 34-column one.
     static let fineColumns = 60
 }
 
@@ -235,20 +237,18 @@ enum SpineEdgeRenderer {
         let columns = paint.columns
         let rows = parsed.count / columns
         let bands = bandRanges(columns: columns, seams: paint.seams)
-        let fine = columns >= SpineEdgePaint.fineColumns
         let t = Float(paint.strength)
 
-        // Blur in grid cells: Soft on a fine grid returns to the older grid's softness, and
-        // Crisper keeps less of it the stronger the book's strength.
+        // Blur in grid cells: every style but Crisper returns a fine grid to the 34-column grid's
+        // softness, and Crisper keeps at most a trace of blur, less the stronger the book's
+        // strength.
         var cells = parsed
-        switch paint.style {
-        case .crisper:
-            let sigma = 0.9 * (1 - t)
-            cells = blurred(cells, columns: columns, rows: rows, bands: bands, sx: sigma, sy: sigma * 0.5)
-        default:
-            if fine {
-                cells = blurred(cells, columns: columns, rows: rows, bands: bands, sx: 1.5, sy: 0.75)
-            }
+        if paint.style == .crisper {
+            let sigma = (columns >= 128 ? 0.4 : 0.9) * (1 - t)
+            cells = blurred(
+                cells, columns: columns, rows: rows, bands: bands, sx: sigma, sy: sigma * 0.5)
+        } else if let (sx, sy) = softening(columns: columns) {
+            cells = blurred(cells, columns: columns, rows: rows, bands: bands, sx: sx, sy: sy)
         }
         let base = splineField(
             cells, columns: columns, rows: rows, bands: bands, width: width, height: height)
@@ -290,7 +290,8 @@ enum SpineEdgeRenderer {
                     // about ±0.5, so a streak swings the brightness by up to `2 × strength`.
                     let n = noise.fbm(Float(y) / h * 9, Float(x) / h * 0.08, octaves: 2) - 0.5
                     let streak = min(0.5, max(-0.5, n * 2.5))
-                    let drag = min(0.1, 0.5 * max(0, luma(smear[max(0, x - radius)]) - luma(smear[x])))
+                    let drag = min(
+                        0.1, 0.5 * max(0, luma(smear[max(0, x - radius)]) - luma(smear[x])))
                     field[y * width + x] = smear[x] * (1 + streak * 2 * strength) * (1 - drag)
                 }
             }
@@ -434,6 +435,17 @@ enum SpineEdgeRenderer {
         return ranges
     }
 
+    /// The Gaussian, in columns and rows, that takes a fine grid back to the 34-by-3 grid's
+    /// softness: about 9 by 10 pixels of the builder's 340-by-48 canvas, less the lighter blur
+    /// that the builder's detail pass kept (`SpineSurfaceBuilder.buildExtendedEdge`): 1.5 by 2
+    /// pixels on the 128-by-8 grid and 4 by 5 on the 64-by-4 grid that came before it. `nil` for a
+    /// grid that isn't fine.
+    static func softening(columns: Int) -> (sx: Float, sy: Float)? {
+        if columns >= 128 { return (3.35, 1.6) }
+        if columns >= SpineEdgePaint.fineColumns { return (1.5, 0.75) }
+        return nil
+    }
+
     /// `cells` blurred by a Gaussian of `sx` columns and `sy` rows, within each band.
     private static func blurred(
         _ cells: [RGB], columns: Int, rows: Int, bands: [Range<Int>], sx: Float, sy: Float
@@ -453,7 +465,8 @@ enum SpineEdgeRenderer {
                 for col in band {
                     var sum = RGB.zero
                     for (k, weight) in kx.enumerated() {
-                        let c = min(band.upperBound - 1, max(band.lowerBound, col + k - kx.count / 2))
+                        let c = min(
+                            band.upperBound - 1, max(band.lowerBound, col + k - kx.count / 2))
                         sum += cells[row * columns + c] * weight
                     }
                     across[row * columns + col] = sum
@@ -517,7 +530,8 @@ enum SpineEdgeRenderer {
         }
         var field = [RGB](repeating: .zero, count: width * height)
         for y in 0..<height {
-            let v = min(Float(rows - 1), max(0, (Float(y) + 0.5) / Float(height) * Float(rows) - 0.5))
+            let v = min(
+                Float(rows - 1), max(0, (Float(y) + 0.5) / Float(height) * Float(rows) - 0.5))
             let i = v.rounded(.down)
             let w = splineWeights(v - i)
             let r = (-1...2).map { min(rows - 1, max(0, Int(i) + $0)) }

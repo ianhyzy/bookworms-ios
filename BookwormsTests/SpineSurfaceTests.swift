@@ -577,7 +577,7 @@ final class SpineSurfaceTests: XCTestCase {
         let surface = try XCTUnwrap(design.surface)
         XCTAssertEqual(surface.style, "extendedEdge")
         XCTAssertEqual(surface.columns, SpineSurfaceBuilder.fineGridColumns)
-        XCTAssertEqual(surface.grid?.count, 256)
+        XCTAssertEqual(surface.grid?.count, 1024)
         XCTAssertNil(surface.seams)
         XCTAssertNotNil(surface.headBoard)
         XCTAssertNoThrow(try design.validate())

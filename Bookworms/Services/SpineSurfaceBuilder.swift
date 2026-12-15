@@ -10,11 +10,12 @@ import Foundation
 enum SpineSurfaceBuilder {
     static let gridColumns = 34
     static let gridRows = 3
-    /// The finer grid of an `extendedEdge` surface, which keeps enough of the cover's shapes for
-    /// the Crisper style (`SpineEdgeStyle.crisper`); Soft blurs it back to the 34-by-3 grid's
-    /// look. 256 cells, the most `SpineSurface.isValid` and the Apple TV accept.
-    static let fineGridColumns = 64
-    static let fineGridRows = 4
+    /// The finer grid of an `extendedEdge` surface, which keeps the cover's shapes for the
+    /// Crisper style (`SpineEdgeStyle.crisper`); Soft blurs it back to the 34-by-3 grid's look
+    /// (`SpineEdgeRenderer.softening(columns:)`). 1,024 cells, the most `SpineSurface.isValid` and
+    /// the Apple TV accept.
+    static let fineGridColumns = 128
+    static let fineGridRows = 8
 
     private static let canvasWidth = gridColumns * 10  // 340
     private static let canvasHeight = gridRows * 16  // 48
@@ -325,7 +326,7 @@ enum SpineSurfaceBuilder {
                 oriented, width: canvasWidth, height: canvasHeight, sigmaX: 9.0, sigmaY: 10.0))
         let detailed = muted(
             gaussianBlur(
-                oriented, width: canvasWidth, height: canvasHeight, sigmaX: 4.0, sigmaY: 5.0))
+                oriented, width: canvasWidth, height: canvasHeight, sigmaX: 1.5, sigmaY: 2.0))
         let soft = canvas
 
         let (ink, _) = applyInkAndScrim(
