@@ -43,6 +43,12 @@ enum SpineEdgeStyle: String, CaseIterable, Codable, Sendable, Hashable {
         }
     }
 
+    /// The styles that Automatic picks from and the style picker lists, in picker order.
+    // Intentional exception: Fade and Dragged are parked on purpose until Ian finishes tweaking
+    // them. Their rendering code and odds stay, but no book picks or lists them, and a stored
+    // pick of either draws as Automatic (`choice(in:)`). Add them back here to bring them back.
+    static let offered = allCases.filter { $0 != .fade && $0 != .dragged }
+
     /// The style the book `bookID` gets when the reader hasn't picked one. `title` is the
     /// spine's title as the book records it (`spineTitle`, before any capitals), so every device
     /// counts the same characters: its length, from 8 to 30 characters, lowers busy styles'
@@ -50,9 +56,9 @@ enum SpineEdgeStyle: String, CaseIterable, Codable, Sendable, Hashable {
     static func automatic(bookID: Int, title: String) -> SpineEdgeStyle {
         let length = title.count
         let k = min(1, max(0, Double(length - 8) / 22))
-        let weights = allCases.map { $0.odds.weight * exp(-1.1 * k * $0.odds.busyness) }
+        let weights = offered.map { $0.odds.weight * exp(-1.1 * k * $0.odds.busyness) }
         var pick = unitHash("bookworms-edge-style:\(bookID)") * weights.reduce(0, +)
-        for (style, weight) in zip(allCases, weights) {
+        for (style, weight) in zip(offered, weights) {
             if pick < weight { return style }
             pick -= weight
         }
@@ -69,10 +75,12 @@ enum SpineEdgeStyle: String, CaseIterable, Codable, Sendable, Hashable {
     static let tokenPrefix = "reader-style-"
     var token: String { Self.tokenPrefix + rawValue }
 
-    /// The reader's pick in a design or look's `provenance`, or `nil` for Automatic.
+    /// The reader's pick in a design or look's `provenance`, or `nil` for Automatic, which a
+    /// pick of a style outside `offered` also draws.
     static func choice(in provenance: String?) -> SpineEdgeStyle? {
         for token in provenance?.split(separator: " ") ?? [] where token.hasPrefix(tokenPrefix) {
             return SpineEdgeStyle(rawValue: String(token.dropFirst(tokenPrefix.count)))
+                .flatMap { offered.contains($0) ? $0 : nil }
         }
         return nil
     }

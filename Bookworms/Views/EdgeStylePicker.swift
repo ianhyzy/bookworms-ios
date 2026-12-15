@@ -3,7 +3,7 @@ import SwiftUI
 /// The edge-style picker that the **Edge style** row of a book's **Spine design** card opens.
 ///
 /// It lists **Automatic**, the style the book gets by default (`SpineEdgeStyle.automatic(bookID:title:)`),
-/// then every style, each row showing the book's spine painted in it. A check marks the reader's
+/// then every offered style (`SpineEdgeStyle.offered`), each row showing the book's spine painted in it. A check marks the reader's
 /// pick, and a pick saves at once (`AppModel.setEdgeStyle(_:for:)`) and leaves the picker open,
 /// as the font picker does. A series' volumes share their automatic style, so for a book that
 /// shares its series' design, Automatic reads "Matches series", and the styles' footer says a
@@ -40,7 +40,7 @@ struct EdgeStylePicker: View {
                         look: look, paints: automatic)
                 }
                 Section {
-                    ForEach(SpineEdgeStyle.allCases, id: \.self) { style in
+                    ForEach(SpineEdgeStyle.offered, id: \.self) { style in
                         row(style, name: style.name, detail: nil, look: look, paints: style)
                     }
                 } footer: {

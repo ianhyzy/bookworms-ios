@@ -10,15 +10,15 @@ final class SpineEdgeStyleTests: XCTestCase {
     private static let fixtures: [(bookID: Int, title: String, style: SpineEdgeStyle, strength: Double)] = [
         (175280, "Piranesi", .spilled, 0.685262),
         (337035, "The Truth", .soft, 0.077016),
-        (42, "The Hitchhiker's Guide to the Galaxy", .fade, 0.130626),
+        (42, "The Hitchhiker's Guide to the Galaxy", .soft, 0.130626),
         (9001, "House of Leaves", .soft, 0.382818),
         (123456, "Dungeon Crawler Carl", .soft, 0.637737),
-        (2024, "Project Hail Mary", .fade, 0.860610),
+        (2024, "Project Hail Mary", .soft, 0.860610),
         (3, "Short", .soft, 0.786713),
-        (18, "Short", .fade, 0.564402),
+        (18, "Short", .soft, 0.564402),
         (8, "Short", .crisper, 0.363539),
-        (24, "Short", .dragged, 0.519823),
-        (2, "Short", .halftone, 0.217025),
+        (24, "Short", .halftone, 0.519823),
+        (2, "Short", .watercolor, 0.217025),
         (1, "Short", .watercolor, 0.127083),
         (14, "Short", .spilled, 0.335424),
     ]
@@ -45,16 +45,28 @@ final class SpineEdgeStyleTests: XCTestCase {
         let busy: Set<SpineEdgeStyle> = [.watercolor, .spilled]
         let short = share(of: busy, title: "Dune")
         let long = share(of: busy, title: String(repeating: "x", count: 40))
-        // Weights 8 and 5 of 95 for a short title; a long title cuts them by e^-2.2 and e^-3.3.
-        XCTAssertEqual(short, 13.0 / 95, accuracy: 0.03)
+        // Weights 8 and 5 of 67 for a short title; a long title cuts them by e^-2.2 and e^-3.3.
+        XCTAssertEqual(short, 13.0 / 67, accuracy: 0.03)
         XCTAssertLessThan(long, short / 4)
         XCTAssertGreaterThan(long, 0, "A long title still sometimes gets a busy style")
         // Spilled paint stays rare even for short titles.
         XCTAssertLessThan(share(of: [.spilled], title: "Dune"), 0.09)
     }
 
+    func testParkedStylesAreNeitherPickedNorChosen() {
+        let parked: Set<SpineEdgeStyle> = [.fade, .dragged]
+        XCTAssertEqual(Set(SpineEdgeStyle.allCases).subtracting(SpineEdgeStyle.offered), parked)
+        for id in 1...4000 {
+            XCTAssertFalse(parked.contains(SpineEdgeStyle.automatic(bookID: id, title: "Dune")), "book \(id)")
+        }
+        // A stored pick of a parked style draws as Automatic.
+        for style in parked {
+            XCTAssertNil(SpineEdgeStyle.choice(in: "model:local \(style.token)"))
+        }
+    }
+
     func testReaderChoiceTokensRoundTrip() {
-        for style in SpineEdgeStyle.allCases {
+        for style in SpineEdgeStyle.offered {
             XCTAssertEqual(SpineEdgeStyle.choice(in: "model:local \(style.token)"), style)
         }
         XCTAssertNil(SpineEdgeStyle.choice(in: "model:local reader-edge"))
