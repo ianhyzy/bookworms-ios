@@ -122,7 +122,13 @@ extension EnvironmentValues {
     /// How far a row's rules reach back to the left of its value, under its printed name
     /// (`CatalogRow`).
     @Entry fileprivate var ruleOverhang: CGFloat = 0
+    /// The width of the column that holds a card's printed field names at the default text
+    /// size (`CatalogCard`'s `labelColumn`).
+    @Entry fileprivate var catalogLabelColumn: CGFloat = standardCatalogLabelColumn
 }
+
+/// The width of the printed field names' column on most catalog cards, at the default text size.
+let standardCatalogLabelColumn: CGFloat = 104
 
 extension View {
     /// Letters the view's text in `hand`, with lines a rule apart.
@@ -422,10 +428,13 @@ struct CatalogRow<Value: View>: View {
         self.value = value()
     }
 
-    @ScaledMetric private var labelColumn: CGFloat = 104
+    @Environment(\.catalogLabelColumn) private var baseLabelColumn
+    /// Scales the card's label column with Dynamic Type.
+    @ScaledMetric private var textScale: CGFloat = 1
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let labelColumn = baseLabelColumn * textScale
         let stacked = typeSize.isAccessibilitySize
         let layout =
             stacked
@@ -464,15 +473,19 @@ struct CatalogCard<Content: View>: View {
     let book: CloudBook?
     /// VoiceOver's focus on the heading, for a card that a control elsewhere shows.
     let headingFocus: AccessibilityFocusState<Bool>.Binding?
+    /// The width of the rows' printed field names at the default text size; it scales with
+    /// Dynamic Type.
+    let labelColumn: CGFloat
     @ViewBuilder let content: Content
 
     init(
         _ heading: String, headingFocus: AccessibilityFocusState<Bool>.Binding? = nil,
-        @ViewBuilder content: () -> Content
+        labelColumn: CGFloat = standardCatalogLabelColumn, @ViewBuilder content: () -> Content
     ) {
         self.heading = heading
         book = nil
         self.headingFocus = headingFocus
+        self.labelColumn = labelColumn
         self.content = content()
     }
 
@@ -481,6 +494,7 @@ struct CatalogCard<Content: View>: View {
         heading = book.title
         self.book = book
         headingFocus = nil
+        labelColumn = standardCatalogLabelColumn
         self.content = content()
     }
 
@@ -500,7 +514,7 @@ struct CatalogCard<Content: View>: View {
                     }
                     .accessibilityAddTraits(.isHeader)
                 if let headingFocus { title.accessibilityFocused(headingFocus) } else { title }
-                content
+                content.environment(\.catalogLabelColumn, labelColumn)
             }
             .padding(.horizontal, 16)
             // The band at the foot holds the rod hole.

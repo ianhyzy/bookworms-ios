@@ -177,8 +177,10 @@ struct SpineView: View {
             }
             .font(look.font(size: lettering.titleSize))
             .foregroundStyle(look.foreground.color)
-            if let ruleColor, !book.spineTitle.isEmpty, !lettering.author.isEmpty,
-                thickness >= 12, lettering.gapWidth >= 16
+            // Intentionally on only some spines: the dot is an occasional detail, on about one
+            // longer book in five unless the reader chose (`SeparatorDot`).
+            if let ruleColor, look.separatorDot, !book.spineTitle.isEmpty,
+                !lettering.author.isEmpty, thickness >= 12, lettering.gapWidth >= 16
             {
                 let dot = min(thickness * 0.45, max(3.5, thickness * 0.065))
                 Spacer(minLength: 0)
