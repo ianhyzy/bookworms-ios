@@ -812,6 +812,29 @@ final class GenerationTests: XCTestCase {
             ])
     }
 
+    /// A library redesign's headline, count, and tally, while it runs and once it ends.
+    func testRedesignHeadlineCountsItsOwnBooks() {
+        var run = WorkerSnapshot(
+            isRunning: true, phase: "Designing spines", queue: 5, completed: 20, designed: 14,
+            startedAt: now)
+        run.batch = RedesignBatch(
+            madeBy: "Google Gemini (gemini-3.8-flash)", total: 30, checked: 18, redesigned: 12,
+            others: 2)
+        XCTAssertEqual(run.headline, "Redesigning Google Gemini (gemini-3.8-flash) spines")
+        XCTAssertEqual(run.batchProgressText, "18 of 30 spines")
+        XCTAssertEqual(
+            run.tally,
+            ["Checking 21 of 25 books", "12 redesigned", "6 unchanged", "2 new designs"])
+
+        run.isRunning = false
+        run.phase = WorkerSnapshot.finishedPhase
+        run.queue = 0
+        run.lastRunAt = now.addingTimeInterval(370)
+        XCTAssertEqual(run.headline, "Redesigned 12 spines in 6 minutes")
+        XCTAssertNil(run.batchProgressText)
+        XCTAssertEqual(run.tally, ["12 redesigned", "6 unchanged", "2 new designs"])
+    }
+
     /// A run's headline and tally, and a saved outcome from before runs kept a tally, which
     /// shows its phase alone.
     func testRunHeadlineCountsTheRunAndItsOutcome() throws {
@@ -2493,9 +2516,11 @@ final class GenerationTests: XCTestCase {
 
     /// **Redesign all spines** designs anew, with the chosen model, every design made before the
     /// request, even Private Cloud Compute's, which a run otherwise keeps. Designs made since,
-    /// such as another device's redesign, and spines the reader customized stay.
+    /// such as another device's redesign, and spines the reader customized stay. The redesign's
+    /// progress counts its own books, a design made since the request as redesigned, apart from
+    /// a new book's design.
     func testRedesignAllRedesignsUncustomizedDesignsMadeBeforeIt() async throws {
-        let books = [7, 8, 9].map { LocalRun.book($0, cover: CoverStub.numbered($0)) }
+        let books = [7, 8, 9, 10].map { LocalRun.book($0, cover: CoverStub.numbered($0)) }
         let hash = String(repeating: "c", count: 64)
         let request = Date()
         let pcc = LocalRun.design(for: books[0], coverHash: hash)
@@ -2512,10 +2537,15 @@ final class GenerationTests: XCTestCase {
                     of: book, accountID: accountID, workItemHash: workItemHash, cover: cover,
                     model: model)
             })
+        var redesign = LibraryRedesign(before: request)
+        redesign.books = [7, 8]
         let checkedAll = await worker.reconcile(
-            mode: .foreground, redesigningLibrary: LibraryRedesign(before: request))
-        _ = await LocalRun.updates(of: worker)
+            mode: .foreground, redesigningLibrary: redesign)
+        let status = await LocalRun.updates(of: worker).statuses.last
         XCTAssertTrue(checkedAll, "The run checked the whole library")
+        XCTAssertEqual(
+            status?.batch,
+            RedesignBatch(madeBy: nil, total: 2, checked: 2, redesigned: 2, others: 1))
         let stored = try run.stored()
         XCTAssertEqual(stored[7]?.tier, .backup, "The chosen model replaced the old design")
         XCTAssertEqual(stored[8], since, "A design made since the request stays")
@@ -2563,9 +2593,66 @@ final class GenerationTests: XCTestCase {
         XCTAssertNil(
             SpineWorker.redesignsAll(saved, look: look, bookID: 8, for: request),
             "Another member copies the remade look")
-        var edited = look
-        edited.editedAt = request.before
-        XCTAssertNil(SpineWorker.redesignsAll(saved, look: edited, bookID: 7, for: request))
+        let readerColors = SpineColors(
+            background: ColorValue(red: 240, green: 240, blue: 240),
+            foreground: ColorValue(red: 20, green: 20, blue: 20),
+            accent: ColorValue(red: 20, green: 20, blue: 20))
+        let recolored = look.recolored(
+            readerColors,
+            at: request.before.addingTimeInterval(-60))
+        XCTAssertNil(
+            SpineWorker.redesignsAll(saved, look: recolored, bookID: 7, for: request),
+            "The reader's colors stay")
+        let refonted = look.refonted(
+            family: "Lora", postScriptName: nil, instanceWeight: nil, typeface: "serif",
+            at: request.before.addingTimeInterval(-60))
+        XCTAssertNil(
+            SpineWorker.redesignsAll(saved, look: refonted, bookID: 7, for: request),
+            "The reader's font stays")
+        let remade = recolored.remade(from: saved, at: request.before.addingTimeInterval(-30))
+        XCTAssertEqual(
+            SpineWorker.redesignsAll(saved, look: remade, bookID: 7, for: request), true,
+            "A look an earlier redesign remade is a model's design again")
+        let recoloredAfter = remade.recolored(
+            readerColors,
+            at: request.before.addingTimeInterval(-10))
+        XCTAssertNil(
+            SpineWorker.redesignsAll(saved, look: recoloredAfter, bookID: 7, for: request),
+            "The reader's colors after the remake stay")
+    }
+
+    /// **Redesign hand-edited books** makes a library redesign design anew the designs and
+    /// looks the reader edited, which it otherwise leaves alone.
+    func testRedesignIncludesReaderEditsOnlyWhenAsked() throws {
+        let book = LocalRun.book(7)
+        let before = Date()
+        let saved = LocalRun.design(for: book, coverHash: String(repeating: "c", count: 64))
+        let recolored = saved.recolored(
+            SpineColors(
+                background: ColorValue(red: 240, green: 240, blue: 240),
+                foreground: ColorValue(red: 20, green: 20, blue: 20),
+                accent: ColorValue(red: 20, green: 20, blue: 20)))
+        let skips = LibraryRedesign(before: before)
+        let includes = LibraryRedesign(before: before, includesReaderEdits: true)
+        XCTAssertNil(SpineWorker.redesignsAll(recolored, look: nil, bookID: 7, for: skips))
+        XCTAssertEqual(
+            SpineWorker.redesignsAll(recolored, look: nil, bookID: 7, for: includes), false)
+        let look = SeriesLookV1(
+            design: saved, key: SeriesLookKey(seriesID: 501, group: "a"),
+            createdAt: Date(timeIntervalSince1970: 1_000_000)
+        )
+        .refonted(
+            family: "Lora", postScriptName: nil, instanceWeight: nil, typeface: "serif",
+            at: before.addingTimeInterval(-60))
+        XCTAssertNil(SpineWorker.redesignsAll(saved, look: look, bookID: 7, for: skips))
+        XCTAssertEqual(
+            SpineWorker.redesignsAll(saved, look: look, bookID: 7, for: includes), true)
+        let editedSince = look.refonted(
+            family: "Lora", postScriptName: nil, instanceWeight: nil, typeface: "serif",
+            at: before.addingTimeInterval(60))
+        XCTAssertNil(
+            SpineWorker.redesignsAll(saved, look: editedSince, bookID: 7, for: includes),
+            "A look edited after the request stays")
     }
 
     /// A redesign of one model's spines designs anew only that model's designs, and in a look
