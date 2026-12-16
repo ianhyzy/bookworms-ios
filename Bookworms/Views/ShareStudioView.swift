@@ -1911,8 +1911,9 @@ private struct ShareBookPicker: View {
 }
 
 /// A searchable list of the books Top Five can draw from `library`, the finished ones: pinned
-/// books first in pin order, then the rest highest rated first. Each book's button pins or
-/// unpins it (`TopFivePins`).
+/// books first in pin order, which the reader drags to reorder, then the rest highest rated
+/// first, newest finish first within a rating. Each book's button pins or unpins it
+/// (`TopFivePins`).
 private struct TopFivePinPicker: View {
     let library: [CloudBook]
     @AppStorage(TopFivePins.key) private var pins = TopFivePins()
@@ -1937,7 +1938,11 @@ private struct TopFivePinPicker: View {
         let pinned = pins.ids.compactMap { id in shown.first { $0.id == id } }
         let rows = Group {
             if !pinned.isEmpty {
-                Section("Pinned") { ForEach(pinned, content: row) }
+                Section("Pinned") {
+                    // A search hides some pins, so only the whole list reorders.
+                    ForEach(pinned, content: row)
+                        .onMove(perform: query.isEmpty ? { move(pinned, $0, $1) } : nil)
+                }
             }
             Section {
                 ForEach(shown.filter { !pins.contains($0.id) }, content: row)
@@ -1992,6 +1997,15 @@ private struct TopFivePinPicker: View {
     private func toggle(_ id: Int) {
         guard pins.contains(id) || !pins.isFull else { return }
         pins.toggle(id)
+        Task { await model.syncTopFivePins() }
+    }
+
+    /// Reorders the `shown` pins as `onMove` reports, which sets Top Five's order. A pin the
+    /// list doesn't show, one the library lacks until the next prune, moves after them.
+    private func move(_ shown: [CloudBook], _ source: IndexSet, _ destination: Int) {
+        var ids = shown.map(\.id)
+        ids.move(fromOffsets: source, toOffset: destination)
+        pins = TopFivePins(ids: ids + pins.ids.filter { !ids.contains($0) })
         Task { await model.syncTopFivePins() }
     }
 }
