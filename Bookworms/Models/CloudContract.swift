@@ -631,7 +631,7 @@ struct SpineChoice: Codable, Sendable, Hashable {
 struct SpineSurface: Codable, Sendable, Hashable {
     /// `"extendedEdge"`, `"bandedEdge"`, or `"solidRuled"`.
     let style: String
-    /// Row-major uppercase `#RRGGBB` samples (`1...256`, `count % columns == 0`), or `nil` for
+    /// Row-major uppercase `#RRGGBB` samples (`1...1024`, `count % columns == 0`), or `nil` for
     /// `"solidRuled"`.
     var grid: [String]? = nil
     /// Grid column count (`>= 1`) when `grid != nil`, or `nil` for `"solidRuled"`.
@@ -689,7 +689,7 @@ struct SpineSurface: Codable, Sendable, Hashable {
             return false
         }
 
-        guard let grid, let columns, columns >= 1, (1...256).contains(grid.count),
+        guard let grid, let columns, columns >= 1, (1...1024).contains(grid.count),
             grid.count.isMultiple(of: columns)
         else { return false }
         let cells = grid.compactMap(ColorValue.init(hex:))
@@ -943,7 +943,8 @@ struct CoverChoiceV1: Codable, Sendable, Hashable {
 /// looks remade before the field existed lack. A font the reader chose also adds the
 /// `SpineDesignV1.readerFontToken` to `provenance`, which no design drawn from the look copies.
 /// The reader's choices of the cover edge and the separator dot are `provenance` tokens too
-/// (`SpineToggle`), which designs drawn from the look and looks made again keep.
+/// (`SpineToggle`), which designs drawn from the look and looks made again keep. A look carries
+/// no edge style: each book's own design holds the reader's (`SpineEdgeStyle`).
 /// Readers ignore a record that fails `validate()` or names another account or group than its
 /// record name.
 struct SeriesLookV1: Codable, Sendable, Hashable {

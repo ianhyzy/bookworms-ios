@@ -280,6 +280,11 @@ actor CloudSpineStore: SpineStore {
         try await saveReaderEdit(of: design) { $0.with(toggle, choice) }
     }
 
+    func saveEdgeStyle(of design: SpineDesignV1) async throws {
+        let style = design.edgeStyleChoice
+        try await saveReaderEdit(of: design) { $0.withEdgeStyle(style) }
+    }
+
     /// Saves the reader's edit, which `edit` applies to the stored record, so only the edited
     /// field changes there, in the order of the reader's edits (`inRecolorOrder(_:)`).
     private func saveReaderEdit(

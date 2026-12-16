@@ -215,6 +215,13 @@ struct SpineLook: Equatable, Sendable {
     var uppercase: Bool
     var isCondensed: Bool
     var surface: SpineSurface? = nil
+    /// The reader's pick of how a cover edge paints (`SpineEdgeStyle.choice(in:)`), or `nil`
+    /// for the book's automatic style. `AppModel.look(for:)` takes it from the book's own
+    /// design, even when the book draws its series' look.
+    var edgeStyle: SpineEdgeStyle? = nil
+    /// The book whose automatic edge style the spine paints (`SpineEdgeSource`): the book
+    /// itself, unless `AppModel.look(for:)` names its series' source volume.
+    var edgeSource: SpineEdgeSource
     /// The surface a recolor saves (`SpineSurface.keptThroughRecolor` of the design's stored
     /// surface), which `previewing(_:)` shows. A cover edge drawn solid saves none.
     private var recoloredSurface: SpineSurface? = nil
@@ -225,6 +232,7 @@ struct SpineLook: Equatable, Sendable {
     /// `coverEdges` is the device's **Solid cover spines** setting, inverted (`AppModel.coverEdges`),
     /// which the design's own choice overrides (`SpineDesignV1.drawnSurface(coverEdges:)`).
     init(book: CloudBook, design: SpineDesignV1?, face: FontFace?, coverEdges: Bool = true) {
+        edgeSource = SpineEdgeSource(bookID: book.id, title: book.spineTitle)
         if let design, let background = ColorValue(hex: design.backgroundHex),
             let foreground = ColorValue(hex: design.foregroundHex),
             let accent = ColorValue(hex: design.accentHex)
@@ -239,6 +247,7 @@ struct SpineLook: Equatable, Sendable {
             isCondensed =
                 design.fontFamily.flatMap(SpineFamily.init(rawValue:))?.style == .condensedSans
             surface = design.drawnSurface(coverEdges: coverEdges)
+            edgeStyle = design.edgeStyleChoice
             recoloredSurface = design.surface?.keptThroughRecolor
             separatorDot =
                 SeparatorDot.isOffered(surface: surface, pages: book.pages)

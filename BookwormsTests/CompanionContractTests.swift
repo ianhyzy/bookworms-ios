@@ -769,15 +769,15 @@ final class CompanionContractTests: XCTestCase {
         XCTAssertThrowsError(
             try makeDesign(
                 surface: SpineSurface(
-                    style: "extendedEdge", grid: Array(repeating: "#101820", count: 257),
+                    style: "extendedEdge", grid: Array(repeating: "#101820", count: 1025),
                     columns: 1)
             )
             .validate())
         XCTAssertNoThrow(
             try makeDesign(
                 surface: SpineSurface(
-                    style: "extendedEdge", grid: Array(repeating: "#101820", count: 256),
-                    columns: 16)
+                    style: "extendedEdge", grid: Array(repeating: "#101820", count: 1024),
+                    columns: 128)
             )
             .validate())
         XCTAssertThrowsError(

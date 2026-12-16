@@ -576,8 +576,8 @@ final class SpineSurfaceTests: XCTestCase {
 
         let surface = try XCTUnwrap(design.surface)
         XCTAssertEqual(surface.style, "extendedEdge")
-        XCTAssertEqual(surface.columns, 34)
-        XCTAssertEqual(surface.grid?.count, 102)
+        XCTAssertEqual(surface.columns, SpineSurfaceBuilder.fineGridColumns)
+        XCTAssertEqual(surface.grid?.count, 1024)
         XCTAssertNil(surface.seams)
         XCTAssertNotNil(surface.headBoard)
         XCTAssertNoThrow(try design.validate())
@@ -619,7 +619,7 @@ final class SpineSurfaceTests: XCTestCase {
         XCTAssertEqual(SpineSurface.headbandColor(accent: nil, cloth: darkCloth), darkCloth)
     }
 
-    @MainActor func testSurfaceRendererSlicesKeepBandedEdgeSeamsRazorSharpAndOriented() throws {
+    @MainActor func testEdgeRendererKeepsBandedEdgeSeamsRazorSharpAndOriented() throws {
         // 10 columns × 3 rows: cols 0..<3 pure cream, cols 3..<10 pure navy.
         // Seam at 0.30 -> on width 200, seam sits at x = 60.
         var grid: [String] = []
@@ -635,16 +635,7 @@ final class SpineSurfaceTests: XCTestCase {
         let surface = SpineSurface(
             style: "bandedEdge", grid: grid, columns: 10, seams: [0.30],
             authorInk: nil, titleLead: nil, headBoard: "#F2ECE2")
-        let slices = try XCTUnwrap(SpineSurfaceRenderer.slices(for: surface))
-        XCTAssertEqual(slices.count, 2)
-        XCTAssertEqual(slices[0].image.width, 3)
-        XCTAssertEqual(slices[0].image.height, 3)
-        XCTAssertEqual(slices[0].start, 0.0)
-        XCTAssertEqual(slices[0].end, 0.30)
-        XCTAssertEqual(slices[1].image.width, 7)
-        XCTAssertEqual(slices[1].image.height, 3)
-        XCTAssertEqual(slices[1].start, 0.30)
-        XCTAssertEqual(slices[1].end, 1.0)
+        XCTAssertEqual(SpineEdgeRenderer.bandRanges(columns: 10, seams: [0.30]), [0..<3, 3..<10])
 
         // Render via SwiftUI SpineView to verify GPU-style upscaling keeps seams razor-sharp and
         // row 0 at the top.
@@ -674,15 +665,13 @@ final class SpineSurfaceTests: XCTestCase {
         let bottomRight = try pixel(in: rendered, x: 140, y: 52)
         XCTAssertGreaterThan(topRight.blue, bottomRight.blue + 10)
 
-        // extendedEdge returns a single raw-grid slice; solidRuled returns nil.
-        let extended = SpineSurface(style: "extendedEdge", grid: grid, columns: 10)
-        let extSlices = try XCTUnwrap(SpineSurfaceRenderer.slices(for: extended))
-        XCTAssertEqual(extSlices.count, 1)
-        XCTAssertEqual(extSlices[0].image.width, 10)
-        XCTAssertEqual(extSlices[0].image.height, 3)
-
+        // A solidRuled surface has no grid to paint.
         let solid = SpineSurface(style: "solidRuled", headBoard: "#182C4E")
-        XCTAssertNil(SpineSurfaceRenderer.slices(for: solid))
+        XCTAssertNil(
+            SpineEdgePaint(
+                surface: solid, source: SpineEdgeSource(bookID: 9, title: ""), choice: nil,
+                cloth: "#182C4E",
+                ink: "#F6F4EE", titleEnd: 0.4))
     }
 
     @MainActor func testSpineViewSuppressesSolidRuledOrnamentOnBlankAndAuthorlessSpines() throws {

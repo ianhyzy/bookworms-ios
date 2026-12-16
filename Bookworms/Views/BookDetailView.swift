@@ -2132,7 +2132,7 @@ private struct SpineDesignCard: View {
         Group {
             #if os(macOS)
                 // The Mac picks colors with color wells, so its only sheet is the font picker.
-                card(shown: shown).sheet(item: $sheet) { _ in fontPicker }
+                card(shown: shown).sheet(item: $sheet) { listPicker($0) }
             #else
                 pickerSheetHost(shown: shown)
             #endif
@@ -2185,7 +2185,7 @@ private struct SpineDesignCard: View {
                     sheet = nil
                 }
             }
-            .sheet(item: fontSheet) { _ in fontPicker }
+            .sheet(item: listSheet) { listPicker($0) }
             .onChange(of: canPick) { if !canPick { stopPicking() } }
             // Another tab keeps these details, but not the reader.
             .onChange(of: model.selectedTab) { stopPicking() }
@@ -2197,17 +2197,25 @@ private struct SpineDesignCard: View {
             if picking != nil { sheet = nil }
         }
 
-        /// The font picker's sheet, which shows while `sheet` is `.font`.
-        private var fontSheet: Binding<CardSheet?> {
-            Binding(get: { sheet == .font ? .font : nil }, set: { sheet = $0 })
+        /// The sheet of a list picker, which shows while `sheet` is `.font` or `.edgeStyle`.
+        private var listSheet: Binding<CardSheet?> {
+            Binding(
+                get: { sheet == .font || sheet == .edgeStyle ? sheet : nil }, set: { sheet = $0 })
         }
     #endif
 
-    private var fontPicker: some View {
-        FontPicker(book: book)
-            .preferredColorScheme(.dark)
-            .presentationSizing(.form)
-            .presentationDetents([.medium, .large], selection: $fontDetent)
+    /// The font or edge-style picker, for `sheet`.
+    private func listPicker(_ sheet: CardSheet) -> some View {
+        Group {
+            if sheet == .edgeStyle {
+                EdgeStylePicker(book: book)
+            } else {
+                FontPicker(book: book)
+            }
+        }
+        .preferredColorScheme(.dark)
+        .presentationSizing(.form)
+        .presentationDetents([.medium, .large], selection: $fontDetent)
     }
 
     /// Shows `color` for `role` on the card's spine; it saves after a pause.
@@ -2314,34 +2322,18 @@ private struct SpineDesignCard: View {
         SeriesRows(book: book)
         if let design {
             let family = design.fontFamily ?? design.typeface.capitalized
-            if let paper {
-                Button {
-                    sheet = .font
-                } label: {
-                    CatalogRow("Font") {
-                        Text(family)
-                            .font(look.font(size: PaperType.Hand.entry.share * paper.rule))
-                            .foregroundStyle(Stationery.ink)
-                            .ruledRow()
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Font")
-                .accessibilityValue(family)
-            } else {
-                Button {
-                    sheet = .font
-                } label: {
-                    CardRow("Font") { Text(family).font(look.font(size: 19)) }.contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Font")
-                .accessibilityValue(family)
-                Divider()
-            }
+            sheetRow("Font", value: family, opens: .font) { look.font(size: $0) }
             if design.hasCoverEdge {
                 coverEdgeRow(design)
+                // A banded edge paints Soft alone, so its seams stay sharp. The pick saves to
+                // the book's own design, which a book drawing only its series' design lacks.
+                if design.surface?.style == "extendedEdge",
+                    design.drawsCoverEdge(coverEdges: model.coverEdges), model.hasOwnDesign(book)
+                {
+                    sheetRow(
+                        "Edge style", value: look.edgeStyle?.name ?? "Automatic",
+                        opens: .edgeStyle)
+                }
             }
             if SeparatorDot.isOffered(
                 surface: design.drawnSurface(coverEdges: model.coverEdges), pages: book.pages)
@@ -2389,6 +2381,45 @@ private struct SpineDesignCard: View {
                     .font(.footnote)
                     .foregroundStyle(CardNote())
             }
+        }
+    }
+
+    /// A row that opens the list picker `target`, showing `value`, in `font` at the row's size
+    /// when given, else in the card's handwriting on a catalog card or the system font on glass.
+    @ViewBuilder private func sheetRow(
+        _ title: String, value: String, opens target: CardSheet,
+        font: ((CGFloat) -> Font)? = nil
+    ) -> some View {
+        if let paper {
+            Button {
+                sheet = target
+            } label: {
+                CatalogRow(title) {
+                    Group {
+                        if let font {
+                            Text(value).font(font(PaperType.Hand.entry.share * paper.rule))
+                        } else {
+                            Text(value).handFont(.entry)
+                        }
+                    }
+                    .foregroundStyle(Stationery.ink)
+                    .ruledRow()
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityValue(value)
+        } else {
+            Button {
+                sheet = target
+            } label: {
+                CardRow(title) { Text(value).font(font?(19) ?? .body) }.contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityValue(value)
+            Divider()
         }
     }
 
@@ -2637,10 +2668,13 @@ private struct SpineDesignCard: View {
         /// that book's font picker once per launch, two seconds after the card appears
         /// (`FontPicker`), and `-BookwormsFontPicker large` opens it at full height. On the
         /// iPhone, `-BookwormsColorPicker <background|text|accent>` opens that color's picker
-        /// instead.
+        /// instead, and `-BookwormsEdgeStylePicker YES` opens the edge-style picker
+        /// (`EdgeStylePicker`), at full height with `large`.
         private func openDebugPicker() async {
             let defaults = UserDefaults.standard
+            let edgeStyle = defaults.string(forKey: "BookwormsEdgeStylePicker")
             let font = defaults.string(forKey: "BookwormsFontPicker")
+            let large = (font ?? edgeStyle) == "large"
             #if os(iOS)
                 let name = defaults.string(forKey: "BookwormsColorPicker")?.lowercased()
                 let color = ColorRole.allCases.first { $0.name.lowercased() == name }
@@ -2649,15 +2683,16 @@ private struct SpineDesignCard: View {
             #endif
             guard !Self.openedDebugPicker, design != nil,
                 defaults.string(forKey: "BookwormsOpenBook").flatMap(Int.init) == book.id,
-                color != nil || font == "large" || defaults.bool(forKey: "BookwormsFontPicker")
+                color != nil || large || defaults.bool(forKey: "BookwormsFontPicker")
+                    || defaults.bool(forKey: "BookwormsEdgeStylePicker")
             else { return }
             Self.openedDebugPicker = true
             try? await Task.sleep(for: .seconds(2))
             if let color {
                 sheet = .color(color)
             } else {
-                if font == "large" { fontDetent = .large }
-                sheet = .font
+                if large { fontDetent = .large }
+                sheet = edgeStyle != nil ? .edgeStyle : .font
             }
         }
     #endif
@@ -3118,11 +3153,12 @@ private struct RedesignButton: View {
     }
 }
 
-/// A picker that the **Spine design** card shows in a sheet: a color's, on the iPhone, or the
-/// font picker.
+/// A picker that the **Spine design** card shows in a sheet: a color's, on the iPhone, the
+/// font picker, or the edge-style picker.
 private enum CardSheet: Hashable, Identifiable {
     case color(ColorRole)
     case font
+    case edgeStyle
 
     var id: Self { self }
 }

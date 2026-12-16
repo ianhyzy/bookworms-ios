@@ -8,6 +8,7 @@ import SwiftUI
 struct SpineView: View {
     let book: CloudBook
     let look: SpineLook
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         GeometryReader { proxy in
@@ -19,11 +20,16 @@ struct SpineView: View {
                 ? SpineSurface.solidRuleColor(
                     cloth: look.background, ink: look.foreground, accent: look.accent)
                 : nil
+            let lettering = SpineLettering.cached(
+                title: look.text(book.spineTitle), author: Self.shortAuthor(book.author),
+                length: length, thickness: thickness, look: look)
             ZStack {
-                surfaceBackground(length: length, thickness: thickness, corner: corner)
+                surfaceBackground(
+                    length: length, thickness: thickness, corner: corner, lettering: lettering)
                 relief.clipShape(RoundedRectangle(cornerRadius: corner))
                 bands(length: length, thickness: thickness, ruleColor: ruleColor)
-                lettering(length: length, thickness: thickness, ruleColor: ruleColor)
+                letteringRow(
+                    lettering, length: length, thickness: thickness, ruleColor: ruleColor)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -66,43 +72,43 @@ struct SpineView: View {
         BookShape(of: book, coverAspect: 2 / 3).size.z >= stampedThickness
     }
 
-    /// The spine's cloth background: lightweight raw-grid `CGImage` slices upscaled on the GPU
-    /// when the design carries a grid (`extendedEdge` or `bandedEdge`), else flat cloth in
-    /// `look.background`.
+    /// The spine's cloth background: the design's cover edge painted in its style
+    /// (`SpineEdgeRenderer`) when it carries a grid (`extendedEdge` or `bandedEdge`), else flat
+    /// cloth in `look.background`.
     @ViewBuilder
-    private func surfaceBackground(length: CGFloat, thickness: CGFloat, corner: CGFloat)
-        -> some View
-    {
-        if let surface = look.surface, let slices = SpineSurfaceRenderer.slices(for: surface) {
-            if slices.count == 1 {
-                Image(decorative: slices[0].image, scale: 1)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: length, height: thickness)
-                    .clipShape(RoundedRectangle(cornerRadius: corner))
-            } else {
-                HStack(spacing: 0) {
-                    ForEach(Array(slices.enumerated()), id: \.offset) { index, slice in
-                        let x0 = index == 0 ? 0 : (slice.start * length).rounded()
-                        let x1 = index == slices.count - 1 ? length : (slice.end * length).rounded()
-                        let bandWidth = max(0, x1 - x0)
-                        if bandWidth > 0 {
-                            Image(decorative: slice.image, scale: 1)
-                                .resizable()
-                                .interpolation(.high)
-                                .frame(width: bandWidth, height: thickness)
-                                .clipped()
-                        }
-                    }
-                }
-                .frame(width: length, height: thickness, alignment: .leading)
+    private func surfaceBackground(
+        length: CGFloat, thickness: CGFloat, corner: CGFloat, lettering: SpineLettering
+    ) -> some View {
+        let (width, height) = SpineEdgeRenderer.pixelSize(
+            length: length, thickness: thickness, scale: displayScale)
+        if let paint = edgePaint(length: length, thickness: thickness, lettering: lettering),
+            let image = SpineEdgeRenderer.image(paint, width: width, height: height)
+        {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: length, height: thickness)
                 .clipShape(RoundedRectangle(cornerRadius: corner))
-            }
         } else {
             // Flat, because `SpineContrast` checks the lettering against this color alone.
             RoundedRectangle(cornerRadius: corner)
                 .fill(look.background.color)
         }
+    }
+
+    /// The paint of this spine's cover edge, or `nil` without one. The title ends where the
+    /// lettering leaves its gap before the author.
+    private func edgePaint(length: CGFloat, thickness: CGFloat, lettering: SpineLettering)
+        -> SpineEdgePaint?
+    {
+        guard let surface = look.surface, length > 0 else { return nil }
+        let titleEnd =
+            (length - SpineLettering.inset(length: length, thickness: thickness)
+                - lettering.authorWidth - lettering.gapWidth) / length
+        return SpineEdgePaint(
+            surface: surface,
+            source: look.edgeSource, choice: look.edgeStyle, cloth: look.background.hex,
+            ink: look.foreground.hex, titleEnd: titleEnd)
     }
 
     /// Blind-stamped bands near the head and tail of a thick book, or subtle hairline rules on a
@@ -153,12 +159,10 @@ struct SpineView: View {
 
     /// The title at the head end and the author at the tail end, as `SpineLettering` measures
     /// them. Each title line draws at its measured size without wrapping or scaling.
-    private func lettering(length: CGFloat, thickness: CGFloat, ruleColor: ColorValue?) -> some View
-    {
+    private func letteringRow(
+        _ lettering: SpineLettering, length: CGFloat, thickness: CGFloat, ruleColor: ColorValue?
+    ) -> some View {
         let box = thickness * SpineLettering.boxShare
-        let lettering = SpineLettering.cached(
-            title: look.text(book.spineTitle), author: Self.shortAuthor(book.author),
-            length: length, thickness: thickness, look: look)
         let trailingInset = SpineLettering.inset(length: length, thickness: thickness)
         let leadingInset = SpineLettering.leadingInset(
             length: length, thickness: thickness, titleLead: look.surface?.titleLead)

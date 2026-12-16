@@ -55,6 +55,9 @@ protocol SpineStore: Sendable {
     /// book's saved design, keeping every other field, as `saveRecolored(_:)` does. Throws
     /// `CompanionError.designChanged` when the book has no saved design.
     func saveChoice(_ toggle: SpineToggle, of design: SpineDesignV1) async throws
+    /// Saves `design`'s edge style (`SpineDesignV1.edgeStyleChoice`), the reader's, to the
+    /// book's saved design, keeping every other field, as `saveChoice(_:of:)` does.
+    func saveEdgeStyle(of design: SpineDesignV1) async throws
     /// Saves the reader's cover for a book, replacing an earlier choice.
     func save(_ choice: CoverChoiceV1) async throws
     /// Deletes the reader's cover choice for a book, which restores its default cover.
@@ -305,6 +308,11 @@ actor LocalSpineStore: SpineStore {
     func saveChoice(_ toggle: SpineToggle, of design: SpineDesignV1) async throws {
         let choice = design.choice(toggle)
         try saveReaderEdit(of: design) { $0.with(toggle, choice) }
+    }
+
+    func saveEdgeStyle(of design: SpineDesignV1) async throws {
+        let style = design.edgeStyleChoice
+        try saveReaderEdit(of: design) { $0.withEdgeStyle(style) }
     }
 
     /// Saves the reader's edit, which `edit` applies to the saved design, keeping its other
