@@ -823,6 +823,10 @@ final class GenerationTests: XCTestCase {
         XCTAssertEqual(run.headline, "Redesigning Google Gemini (gemini-3.8-flash) spines")
         XCTAssertEqual(run.batchProgressText, "18 of 30 spines")
         XCTAssertEqual(
+            run.tally, ["12 redesigned", "6 unchanged", "2 new designs"],
+            "A run of the batch alone names no book count")
+        run.checksOtherBooks = true
+        XCTAssertEqual(
             run.tally,
             ["Checking 21 of 25 books", "12 redesigned", "6 unchanged", "2 new designs"])
 
@@ -2559,14 +2563,20 @@ final class GenerationTests: XCTestCase {
         let books = [7, 8, 9].map { LocalRun.book($0, cover: CoverStub.numbered($0)) }
         let hash = String(repeating: "c", count: 64)
         let designs = books.map { LocalRun.design(for: $0, coverHash: hash) }
-        let run = try LocalRun(books: books, designs: designs)
-        defer { run.remove() }
-        try await run.ledger.useCloudUser("local")
-        for book in books {
-            try await run.ledger.recordSuccess(
-                recordName: LocalRun.recordName(book.id), workItemHash: LocalRun.workHash(book),
-                tier: .backup, defaultCover: book.defaultCover)
+        // A run whose ledger checked `books` at the backup tier, so none is due.
+        func checked(_ library: [CloudBook]) async throws -> LocalRun {
+            let run = try LocalRun(books: library, designs: designs)
+            try await run.ledger.useCloudUser("local")
+            for book in books {
+                try await run.ledger.recordSuccess(
+                    recordName: LocalRun.recordName(book.id),
+                    workItemHash: LocalRun.workHash(book), tier: .backup,
+                    defaultCover: book.defaultCover)
+            }
+            return run
         }
+        let run = try await checked(books)
+        defer { run.remove() }
         let designBook: SpineWorker.DesignBook = { book, accountID, workItemHash, cover, model in
             LocalRun.design(
                 of: book, accountID: accountID, workItemHash: workItemHash, cover: cover,
@@ -2591,14 +2601,8 @@ final class GenerationTests: XCTestCase {
         // Book 9's metadata changed, so any run would check it.
         let renamed = LocalRun.book(
             9, title: "The Lantern Keeper Returns", cover: CoverStub.numbered(9))
-        let due = try LocalRun(books: [books[0], books[1], renamed], designs: designs)
+        let due = try await checked([books[0], books[1], renamed])
         defer { due.remove() }
-        try await due.ledger.useCloudUser("local")
-        for book in books {
-            try await due.ledger.recordSuccess(
-                recordName: LocalRun.recordName(book.id), workItemHash: LocalRun.workHash(book),
-                tier: .backup, defaultCover: book.defaultCover)
-        }
         let alongside = due.worker(status: .backupStub, designBook: designBook)
         await alongside.reconcile(mode: .foreground, redesigningLibrary: redesign)
         let dueStatuses = await LocalRun.updates(of: alongside).statuses
