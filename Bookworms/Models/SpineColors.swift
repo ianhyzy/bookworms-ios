@@ -149,18 +149,21 @@ extension SpineDesignV1 {
         return design
     }
 
-    /// Returns this design with `other`'s choice, or lack of one, for every toggle.
+    /// Returns this design with `other`'s choice, or lack of one, for every toggle and the edge
+    /// style.
     func withChoices(of other: SpineDesignV1) -> SpineDesignV1 {
-        var design = self
-        design.provenance = Self.provenance(provenance, withChoicesIn: other.provenance)
+        var design = withEdgeStyle(other.edgeStyleChoice)
+        design.provenance = Self.provenance(design.provenance, withChoicesIn: other.provenance)
         return design
     }
 
-    /// This design carrying `existing`'s choices where it has none, for a save that replaces
-    /// `existing`, such as a redesign or a better tier's design, so the reader's choices outlast
-    /// it.
+    /// This design carrying `existing`'s choices, the edge style included, where it has none, for
+    /// a save that replaces `existing`, such as a redesign or a better tier's design, so the
+    /// reader's choices outlast it.
     func keepingChoices(of existing: SpineDesignV1?) -> SpineDesignV1 {
-        SpineToggle.allCases.reduce(self) { design, toggle in
+        let styled =
+            edgeStyleChoice == nil ? withEdgeStyle(existing?.edgeStyleChoice) : self
+        return SpineToggle.allCases.reduce(styled) { design, toggle in
             guard design.choice(toggle) == nil, let kept = existing?.choice(toggle) else {
                 return design
             }
@@ -183,6 +186,26 @@ extension SpineDesignV1 {
         SpineToggle.allCases.reduce(provenance) {
             Self.provenance($0, setting: $1, to: choice($1, in: source))
         }
+    }
+
+    // MARK: Edge style
+
+    /// The reader's pick of how the cover edge paints, or `nil` for the book's automatic style
+    /// (`SpineEdgeStyle.automatic(bookID:title:)`). A series look carries none: each book's own
+    /// design holds the reader's pick.
+    var edgeStyleChoice: SpineEdgeStyle? { SpineEdgeStyle.choice(in: provenance) }
+
+    /// Returns this design with the reader's edge `style`, or Automatic for `nil`.
+    func withEdgeStyle(_ style: SpineEdgeStyle?) -> SpineDesignV1 {
+        var design = self
+        let kept = (provenance?.split(separator: " ").map(String.init) ?? [])
+            .filter { !Self.isEdgeStyleToken($0) }
+        design.provenance = Self.fitted(kept + [style?.token].compactMap { $0 })
+        return design
+    }
+
+    static func isEdgeStyleToken(_ token: String) -> Bool {
+        token.hasPrefix(SpineEdgeStyle.tokenPrefix)
     }
 
     // MARK: Cover edge
@@ -211,18 +234,29 @@ extension SpineDesignV1 {
     }
 
     /// `tokens` as a `provenance` of at most 80 characters, or `nil` without a token. To fit,
-    /// the reader's tokens (`generatedColorsPrefix`, `readerFontToken`, `SpineToggle`'s tokens)
-    /// stay, other tokens such as `series-reuse` go first, and the model token is shortened last,
-    /// so the design keeps its tier (`tier`): a shortened token still names a backup model.
+    /// the reader's tokens (`generatedColorsPrefix`, `readerFontToken`, `SpineToggle`'s tokens,
+    /// the edge style) stay, other tokens such as `series-reuse` go first, then a choice that
+    /// draws nothing (an edge style on solid cloth, a separator dot on a drawn cover edge), and
+    /// the model token is shortened last, so the design keeps its tier (`tier`): a shortened
+    /// token still names a backup model.
     private static func fitted(_ tokens: [String]) -> String? {
         var tokens = tokens.filter { !$0.isEmpty }
         func joined() -> String { tokens.joined(separator: " ") }
         func isProtected(_ token: String) -> Bool {
             token.hasPrefix("model:") || token.hasPrefix(generatedColorsPrefix)
                 || token == readerFontToken || SpineToggle.allTokens.contains(token)
+                || isEdgeStyleToken(token)
         }
         while joined().count > 80, let other = tokens.firstIndex(where: { !isProtected($0) }) {
             tokens.remove(at: other)
+        }
+        let edge = SpineToggle.coverEdge.tokens
+        let dot = SpineToggle.separatorDot.tokens
+        if joined().count > 80, tokens.contains(edge.off) {
+            tokens.removeAll(where: isEdgeStyleToken)
+        }
+        if joined().count > 80, tokens.contains(edge.on) {
+            tokens.removeAll { $0 == dot.on || $0 == dot.off }
         }
         if joined().count > 80, let model = tokens.firstIndex(where: { $0.hasPrefix("model:") }) {
             tokens[model] = String(tokens[model].dropLast(joined().count - 80))

@@ -534,6 +534,11 @@ struct HeldStore: SpineStore {
         try await local.saveChoice(toggle, of: design)
     }
 
+    func saveEdgeStyle(of design: SpineDesignV1) async throws {
+        await saves.pass()
+        try await local.saveEdgeStyle(of: design)
+    }
+
     func saveEdited(_ look: SeriesLookV1, replacing base: SeriesLookV1) async throws {
         await saves.pass()
         try await local.saveEdited(look, replacing: base)

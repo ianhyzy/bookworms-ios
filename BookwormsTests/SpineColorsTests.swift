@@ -66,6 +66,25 @@ final class SpineColorsTests: XCTestCase {
         XCTAssertEqual(refonted(solid).choice(.coverEdge), false)
     }
 
+    /// With every reader token at once, the provenance still fits and keeps its tier: a choice
+    /// that draws nothing, such as the separator dot on a drawn cover edge, goes first.
+    func testEveryReaderTokenFitsBesideTheModel() throws {
+        let colors = "generated-colors:AABBCC,DDEEFF,112233"
+        let all = edged(provenance: "model:local \(colors) reader-font series-reuse:123456789")
+        let edged = all.with(.separatorDot, false).with(.coverEdge, true).withEdgeStyle(.watercolor)
+        XCTAssertNoThrow(try edged.validate())
+        XCTAssertEqual(edged.tier, .local)
+        XCTAssertEqual(edged.edgeStyleChoice, .watercolor)
+        XCTAssertEqual(edged.choice(.coverEdge), true)
+
+        // Solid cloth paints no edge style, so its pick goes before the model token shrinks.
+        let solid = edged.with(.coverEdge, false)
+        XCTAssertNoThrow(try solid.validate())
+        XCTAssertEqual(solid.tier, .local)
+        XCTAssertEqual(solid.choice(.coverEdge), false)
+        XCTAssertTrue(solid.hasReaderFont)
+    }
+
     func testDrawnSurfaceFollowsTheChoiceThenTheSetting() throws {
         let generated = edged()
         let solidRuled = SpineSurface(style: "solidRuled", headBoard: "#202020")
@@ -1170,6 +1189,41 @@ final class SpineColorsTests: XCTestCase {
         XCTAssertEqual(source?.backgroundHex, "#404040")
         XCTAssertEqual(model.look(for: first).background, reader.background)
         XCTAssertEqual(model.look(for: second).background, reader.background)
+    }
+
+    @MainActor
+    func testSeriesVolumesShareAnAutomaticEdgeStyleAndKeepPicksPerBook() async throws {
+        let first = seriesBook(1, position: 1, title: "First Volume")
+        let second = seriesBook(2, position: 2, title: "Second Volume")
+        let saved = [
+            design(for: 1, background: "#202020"),
+            design(for: 2, background: "#404040").movedBack(),
+        ]
+        let (model, folder) = try await previewModel(books: [first, second], designs: saved)
+        // Book 2's design decides the look, so both volumes take book 2's automatic style.
+        let source = SpineEdgeSource(bookID: 2, title: second.spineTitle)
+        XCTAssertEqual(model.look(for: first).edgeSource, source)
+        XCTAssertEqual(model.look(for: second).edgeSource, source)
+        XCTAssertNil(model.look(for: first).edgeStyle)
+
+        // A pick changes the one volume and saves to its own design, not the look.
+        try await model.setEdgeStyle(.halftone, for: first)
+        XCTAssertEqual(model.look(for: first).edgeStyle, .halftone)
+        XCTAssertNil(model.look(for: second).edgeStyle)
+        let store = LocalSpineStore(folder: folder)
+        let own = try await store.savedDesign(accountID: "42", bookID: 1)
+        XCTAssertEqual(own?.edgeStyleChoice, .halftone)
+        let key = try XCTUnwrap(SeriesDesigns.lookKey(of: first, link: nil))
+        let look = try await store.seriesLooks(accountID: "42", keys: [key])[key]
+        XCTAssertNil(SpineEdgeStyle.choice(in: look?.provenance))
+        // A look made from a design with a pick doesn't pass the pick to the series.
+        let made = SeriesLookV1(
+            design: saved[0].withEdgeStyle(.spilled), key: key,
+            createdAt: Date(timeIntervalSince1970: 0))
+        XCTAssertNil(SpineEdgeStyle.choice(in: made.provenance))
+
+        try await model.setEdgeStyle(nil, for: first)
+        XCTAssertNil(model.look(for: first).edgeStyle)
     }
 
     @MainActor
