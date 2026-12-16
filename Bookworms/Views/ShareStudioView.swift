@@ -2001,7 +2001,7 @@ private struct TopFivePinPicker: View {
     }
 
     /// Reorders the `shown` pins as `onMove` reports, which sets Top Five's order. A pin the
-    /// list doesn't show, one the library lacks until the next prune, keeps its place after them.
+    /// list doesn't show, one the library lacks until the next prune, moves after them.
     private func move(_ shown: [CloudBook], _ source: IndexSet, _ destination: Int) {
         var ids = shown.map(\.id)
         ids.move(fromOffsets: source, toOffset: destination)
