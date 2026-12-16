@@ -510,8 +510,14 @@ enum SeparatorDot {
 extension SpineDesignV1 {
     /// This design with the separator dot's default pick for `seed` recorded as its choice,
     /// unless the reader chose: a series look's copy for one book, drawn but never saved, which
-    /// takes the look's source book as `seed` so every book in the series agrees.
+    /// takes the look's source book as `seed` so every book in the series agrees. The token is
+    /// appended without `fitted(_:)`, so the copy keeps the look's whole model token.
     func pickingSeparatorDot(seed: Int) -> SpineDesignV1 {
-        with(.separatorDot, choice(.separatorDot) ?? SeparatorDot.isPicked(seed: seed))
+        guard choice(.separatorDot) == nil else { return self }
+        var design = self
+        let token = SpineToggle.separatorDot.tokens
+        design.provenance = [provenance, SeparatorDot.isPicked(seed: seed) ? token.on : token.off]
+            .compactMap(\.self).joined(separator: " ")
+        return design
     }
 }

@@ -215,6 +215,9 @@ struct SpineLook: Equatable, Sendable {
     var uppercase: Bool
     var isCondensed: Bool
     var surface: SpineSurface? = nil
+    /// The surface a recolor saves (`SpineSurface.keptThroughRecolor` of the design's stored
+    /// surface), which `previewing(_:)` shows. A cover edge drawn solid saves none.
+    private var recoloredSurface: SpineSurface? = nil
     /// Whether the spine draws its separator dot (`SeparatorDot`), where its lettering leaves
     /// room.
     var separatorDot = false
@@ -236,6 +239,7 @@ struct SpineLook: Equatable, Sendable {
             isCondensed =
                 design.fontFamily.flatMap(SpineFamily.init(rawValue:))?.style == .condensedSans
             surface = design.drawnSurface(coverEdges: coverEdges)
+            recoloredSurface = design.surface?.keptThroughRecolor
             separatorDot =
                 SeparatorDot.isOffered(surface: surface, pages: book.pages)
                 && SeparatorDot.isOn(in: design)
@@ -255,13 +259,12 @@ struct SpineLook: Equatable, Sendable {
         surface = nil
     }
 
-    /// A preview copy with `colors` applied, keeping only the surface a recolor keeps
-    /// (`SpineSurface.keptThroughRecolor`) once the colors differ from this look's, so the
-    /// reader sees the spine the colors make.
+    /// A preview copy with `colors` applied, keeping only the surface the recolor saves once
+    /// the colors differ from this look's, so the reader sees the spine the colors make.
     func previewing(_ colors: SpineColors) -> SpineLook {
         var copy = self
         if colors != SpineColors(background: background, foreground: foreground, accent: accent) {
-            copy.surface = surface?.keptThroughRecolor
+            copy.surface = recoloredSurface
         }
         copy.background = colors.background
         copy.foreground = colors.foreground
