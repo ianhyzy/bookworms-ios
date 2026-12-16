@@ -206,6 +206,7 @@ struct BookwormsApp: App {
                     RootView()
                         .environment(model)
                         .environment(generation)
+                        .environment(\.paintsEdgesInBackground, true)
                         // Room beside the sidebar for the Share tab's preview controls and its
                         // settings column at its narrowest.
                         .frame(minWidth: 780, minHeight: 560)
@@ -225,6 +226,7 @@ struct BookwormsApp: App {
                 BookWindow(bookID: id)
                     .environment(model)
                     .environment(generation)
+                    .environment(\.paintsEdgesInBackground, true)
             }
             .defaultSize(width: 680, height: 820)
             Settings {
@@ -242,6 +244,7 @@ struct BookwormsApp: App {
                 RootView()
                     .environment(model)
                     .environment(generation)
+                    .environment(\.paintsEdgesInBackground, true)
             }
             .backgroundTask(.processingTask(GenerationController.processingTaskID)) {
                 await GenerationController.shared.runChargingTask()

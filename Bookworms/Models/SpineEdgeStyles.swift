@@ -218,13 +218,23 @@ enum SpineEdgeRenderer {
     }()
 
     /// The painted spine `width` by `height` pixels, cached, or `nil` when the grid doesn't parse.
+    /// It paints on the caller's thread, so a view on screen calls it from a background task.
     static func image(_ paint: SpineEdgePaint, width: Int, height: Int) -> CGImage? {
         guard width > 0, height > 0 else { return nil }
-        let key = "\(paint.hashValue) \(width)x\(height)" as NSString
-        if let cached = cache.object(forKey: key) { return cached }
+        if let cached = cached(paint, width: width, height: height) { return cached }
         guard let image = render(paint, width: width, height: height) else { return nil }
-        cache.setObject(image, forKey: key, cost: width * height * 4)
+        cache.setObject(
+            image, forKey: key(paint, width: width, height: height), cost: width * height * 4)
         return image
+    }
+
+    /// The painted spine if `image(_:width:height:)` made it already, without painting.
+    static func cached(_ paint: SpineEdgePaint, width: Int, height: Int) -> CGImage? {
+        cache.object(forKey: key(paint, width: width, height: height))
+    }
+
+    private static func key(_ paint: SpineEdgePaint, width: Int, height: Int) -> NSString {
+        "\(paint.hashValue) \(width)x\(height)" as NSString
     }
 
     /// The bitmap size for a spine drawn `length` by `thickness` points at `scale` pixels per
