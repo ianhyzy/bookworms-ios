@@ -2240,7 +2240,11 @@ private struct SpineDesignCard: View {
 
     @ViewBuilder private func card(shown: SpineColors) -> some View {
         if paper != nil {
-            CatalogCard("Spine design", headingFocus: headingFocus) { rows(shown: shown) }
+            // The widest names, Solid cover spine and Separator dot, need a wider column than
+            // other cards to stay on one line on iPhone.
+            CatalogCard("Spine design", headingFocus: headingFocus, labelColumn: 120) {
+                rows(shown: shown)
+            }
         } else {
             Card {
                 Text("Spine design")
@@ -2331,6 +2335,11 @@ private struct SpineDesignCard: View {
                         opens: .edgeStyle)
                 }
             }
+            if SeparatorDot.isOffered(
+                surface: design.drawnSurface(coverEdges: model.coverEdges), pages: book.pages)
+            {
+                separatorDotRow(design)
+            }
             colors(shown: shown)
             if shown.isReadable, let saveError {
                 note(saveError, systemImage: "exclamationmark.icloud")
@@ -2414,25 +2423,44 @@ private struct SpineDesignCard: View {
         }
     }
 
-    /// **Cover edge**, which turns the design's cover edge on or off for this book on every
-    /// device (`AppModel.setCoverEdge(_:for:)`); without the reader's choice it shows the
-    /// device's **Cover edges on spines** setting.
-    @ViewBuilder private func coverEdgeRow(_ design: SpineDesignV1) -> some View {
-        let isOn = Binding(
-            get: { design.drawsCoverEdge(coverEdges: model.coverEdges) },
-            set: { choice in
+    /// **Solid cover spine**, which draws this book's spine in its design's own cloth instead of
+    /// the cover edge on every device; without the reader's choice it shows the device's
+    /// **Solid cover spines** setting. The toggle is the inverse of the stored cover-edge choice.
+    private func coverEdgeRow(_ design: SpineDesignV1) -> some View {
+        choiceRow(
+            "Solid cover spine", toggle: .coverEdge,
+            isOn: !design.drawsCoverEdge(coverEdges: model.coverEdges), inverted: true)
+    }
+
+    /// **Separator dot**, which turns the dot between the title and the author on or off for
+    /// this book on every device; without the reader's choice it shows the default pick
+    /// (`SeparatorDot`). Shown only where the spine offers the dot.
+    private func separatorDotRow(_ design: SpineDesignV1) -> some View {
+        choiceRow(
+            "Separator dot", toggle: .separatorDot, isOn: SeparatorDot.isOn(in: design),
+            inverted: false)
+    }
+
+    /// A switch named `title` that shows `isOn` and saves the reader's choice for `toggle`
+    /// (`AppModel.setChoice(_:_:for:)`), the inverse of the switch where `inverted`.
+    @ViewBuilder private func choiceRow(
+        _ title: String, toggle: SpineToggle, isOn: Bool, inverted: Bool
+    ) -> some View {
+        let binding = Binding(
+            get: { isOn },
+            set: { on in
                 Task {
                     do {
-                        try await model.setCoverEdge(choice, for: book)
+                        try await model.setChoice(toggle, on != inverted, for: book)
                         saveError = nil
                     } catch {
-                        saveError = "Couldn't save the cover edge. Try again later."
+                        saveError = "Couldn't save the \(title.lowercased()). Try again later."
                     }
                 }
             })
         if paper != nil {
-            CatalogRow("Cover edge") {
-                Toggle("Cover edge", isOn: isOn)
+            CatalogRow(title) {
+                Toggle(title, isOn: binding)
                     .labelsHidden()
                     // A switch has no text, so its bottom sits on the label's baseline, as the
                     // color wells' do.
@@ -2440,7 +2468,7 @@ private struct SpineDesignCard: View {
                     .ruledRow()
             }
         } else {
-            Toggle("Cover edge", isOn: isOn)
+            Toggle(title, isOn: binding)
             Divider()
         }
     }

@@ -81,7 +81,8 @@ extension SpineDesignV1 {
     }
 
     /// Returns this design with `colors`, recording the generator's colors in `provenance` so
-    /// they can be restored. Colors equal to the generator's remove the record.
+    /// they can be restored. Colors equal to the generator's remove the record. The surface
+    /// becomes `SpineSurface.keptThroughRecolor`.
     ///
     /// The result fails `validate()` when `colors` is not readable. The provenance stays within
     /// 80 characters as `fitted(_:)` describes.
@@ -98,7 +99,7 @@ extension SpineDesignV1 {
         }
         return rebuilt(
             workItemHash: workItemHash, coverHash: coverHash, colors: colors,
-            provenance: Self.fitted(kept + [token]), surface: nil)
+            provenance: Self.fitted(kept + [token]), surface: surface?.keptThroughRecolor)
     }
 
     /// Returns this design set in `family`, the reader's choice: its instance `postScriptName`,
@@ -127,40 +128,98 @@ extension SpineDesignV1 {
         return fitted(kept + [readerFontToken])
     }
 
-    // MARK: Cover edge
+    // MARK: Reader toggles
 
-    /// The `provenance` tokens of the reader's cover-edge choice for a design whose `surface` is
-    /// a cover edge (`extendedEdge` or `bandedEdge`): `reader-edge` draws the edge, and
-    /// `reader-solid` draws the design's own cloth (`backgroundHex`) as plain ruled cloth
-    /// (`drawnSurface(coverEdges:)`). The surface itself stays in the record, so turning the edge
-    /// back on restores it, and every app reads the choice from the design without a change to
-    /// the record's fields.
-    static let readerEdgeToken = "reader-edge"
-    static let readerSolidToken = "reader-solid"
-    private static let coverEdgeTokens: Set<String> = [readerEdgeToken, readerSolidToken]
+    /// The reader's `toggle` choice: `true` for on, `false` for off, or `nil` when the reader
+    /// hasn't chosen, so the app's default decides.
+    func choice(_ toggle: SpineToggle) -> Bool? { Self.choice(toggle, in: provenance) }
 
-    /// The reader's cover-edge choice: `true` for the edge, `false` for solid cloth, or `nil`
-    /// when the reader hasn't chosen, so `drawsCoverEdge(coverEdges:)` decides.
-    var coverEdgeChoice: Bool? {
+    /// The reader's `toggle` choice that `provenance` records.
+    static func choice(_ toggle: SpineToggle, in provenance: String?) -> Bool? {
         let tokens = provenance?.split(separator: " ") ?? []
-        if tokens.contains(where: { $0 == Self.readerEdgeToken }) { return true }
-        if tokens.contains(where: { $0 == Self.readerSolidToken }) { return false }
+        if tokens.contains(where: { $0 == toggle.tokens.on }) { return true }
+        if tokens.contains(where: { $0 == toggle.tokens.off }) { return false }
         return nil
     }
 
+    /// Returns this design with the reader's `toggle` `choice`, or with none for `nil`.
+    func with(_ toggle: SpineToggle, _ choice: Bool?) -> SpineDesignV1 {
+        var design = self
+        design.provenance = Self.provenance(provenance, setting: toggle, to: choice)
+        return design
+    }
+
+    /// Returns this design with `other`'s choice, or lack of one, for every toggle and the edge
+    /// style.
+    func withChoices(of other: SpineDesignV1) -> SpineDesignV1 {
+        var design = withEdgeStyle(other.edgeStyleChoice)
+        design.provenance = Self.provenance(design.provenance, withChoicesIn: other.provenance)
+        return design
+    }
+
+    /// This design carrying `existing`'s choices, the edge style included, where it has none, for
+    /// a save that replaces `existing`, such as a redesign or a better tier's design, so the
+    /// reader's choices outlast it.
+    func keepingChoices(of existing: SpineDesignV1?) -> SpineDesignV1 {
+        let styled =
+            edgeStyleChoice == nil ? withEdgeStyle(existing?.edgeStyleChoice) : self
+        return SpineToggle.allCases.reduce(styled) { design, toggle in
+            guard design.choice(toggle) == nil, let kept = existing?.choice(toggle) else {
+                return design
+            }
+            return design.with(toggle, kept)
+        }
+    }
+
+    /// `provenance` with `choice`'s token for `toggle` in place of any earlier one.
+    static func provenance(
+        _ provenance: String?, setting toggle: SpineToggle, to choice: Bool?
+    ) -> String? {
+        let kept = (provenance?.split(separator: " ").map(String.init) ?? [])
+            .filter { $0 != toggle.tokens.on && $0 != toggle.tokens.off }
+        let token = choice.map { $0 ? toggle.tokens.on : toggle.tokens.off }
+        return fitted(kept + [token].compactMap { $0 })
+    }
+
+    /// `provenance` with the choices `source` records, or lack of them, for every toggle.
+    static func provenance(_ provenance: String?, withChoicesIn source: String?) -> String? {
+        SpineToggle.allCases.reduce(provenance) {
+            Self.provenance($0, setting: $1, to: choice($1, in: source))
+        }
+    }
+
+    // MARK: Edge style
+
     /// The reader's pick of how the cover edge paints, or `nil` for the book's automatic style
-    /// (`SpineEdgeStyle.automatic(bookID:title:)`).
+    /// (`SpineEdgeStyle.automatic(bookID:title:)`). A series look carries none: each book's own
+    /// design holds the reader's pick.
     var edgeStyleChoice: SpineEdgeStyle? { SpineEdgeStyle.choice(in: provenance) }
+
+    /// Returns this design with the reader's edge `style`, or Automatic for `nil`.
+    func withEdgeStyle(_ style: SpineEdgeStyle?) -> SpineDesignV1 {
+        var design = self
+        let kept = (provenance?.split(separator: " ").map(String.init) ?? [])
+            .filter { !Self.isEdgeStyleToken($0) }
+        design.provenance = Self.fitted(kept + [style?.token].compactMap { $0 })
+        return design
+    }
+
+    static func isEdgeStyleToken(_ token: String) -> Bool {
+        token.hasPrefix(SpineEdgeStyle.tokenPrefix)
+    }
+
+    // MARK: Cover edge
 
     /// Whether the design's surface is a cover edge, which the reader can turn off.
     var hasCoverEdge: Bool {
         surface.map { $0.style == "extendedEdge" || $0.style == "bandedEdge" } ?? false
     }
 
-    /// Whether a cover edge draws: the reader's choice, else `coverEdges`, the device's
-    /// setting, which a patchy edge (`SpineSurface.patchy`) doesn't follow.
+    /// Whether a cover edge draws: the reader's choice (`SpineToggle.coverEdge`), else
+    /// `coverEdges`, the device's setting, which a patchy edge (`SpineSurface.patchy`) doesn't
+    /// follow.
     func drawsCoverEdge(coverEdges: Bool) -> Bool {
-        coverEdgeChoice ?? (coverEdges && surface?.patchy != true)
+        choice(.coverEdge) ?? (coverEdges && surface?.patchy != true)
     }
 
     /// The surface to draw: the stored one, or, when `drawsCoverEdge(coverEdges:)` turns a cover
@@ -174,73 +233,29 @@ extension SpineDesignV1 {
         return SpineSurface(style: "solidRuled", headBoard: surface.headBoard)
     }
 
-    /// Returns this design with the reader's cover-edge `choice`, or with none for `nil`.
-    func withCoverEdge(_ choice: Bool?) -> SpineDesignV1 {
-        ReaderSurfaceChoice.coverEdge(choice).applied(to: self)
-    }
-
-    /// Returns this design with the reader's edge `style`, or Automatic for `nil`.
-    func withEdgeStyle(_ style: SpineEdgeStyle?) -> SpineDesignV1 {
-        ReaderSurfaceChoice.edgeStyle(style).applied(to: self)
-    }
-
-    /// This design carrying `existing`'s surface choices that it lacks, for a save that
-    /// replaces `existing`, such as a redesign or a better tier's design, so the reader's
-    /// choices outlast it.
-    func keepingSurfaceChoices(of existing: SpineDesignV1?) -> SpineDesignV1 {
-        guard let existing else { return self }
-        var design = self
-        if coverEdgeChoice == nil { design = design.withCoverEdge(existing.coverEdgeChoice) }
-        if edgeStyleChoice == nil { design = design.withEdgeStyle(existing.edgeStyleChoice) }
-        return design
-    }
-
-    /// This design with exactly `other`'s surface choices.
-    func withSurfaceChoices(of other: SpineDesignV1) -> SpineDesignV1 {
-        withCoverEdge(other.coverEdgeChoice).withEdgeStyle(other.edgeStyleChoice)
-    }
-
-    /// `provenance` with `design`'s cover-edge choice in place of any other, and no edge style,
-    /// for a series look: an edge style stays with each book's own design
-    /// (`AppModel.setEdgeStyle(_:for:)`).
-    static func lookChoiceProvenance(_ provenance: String?, of design: SpineDesignV1) -> String? {
-        let edge = design.coverEdgeChoice.map { $0 ? readerEdgeToken : readerSolidToken }
-        let replaced = replacingToken(in: provenance, where: isCoverEdgeToken, with: edge)
-        return replacingToken(in: replaced, where: isEdgeStyleToken, with: nil)
-    }
-
-    static func isCoverEdgeToken(_ token: String) -> Bool { coverEdgeTokens.contains(token) }
-    static func isEdgeStyleToken(_ token: String) -> Bool {
-        token.hasPrefix(SpineEdgeStyle.tokenPrefix)
-    }
-
-    /// `provenance` with `token` in place of every token `isKind` matches, or without them for
-    /// `nil`.
-    static func replacingToken(
-        in provenance: String?, where isKind: (String) -> Bool, with token: String?
-    ) -> String? {
-        let kept = (provenance?.split(separator: " ").map(String.init) ?? []).filter { !isKind($0) }
-        return fitted(kept + [token].compactMap { $0 })
-    }
-
     /// `tokens` as a `provenance` of at most 80 characters, or `nil` without a token. To fit,
-    /// the reader's tokens (`generatedColorsPrefix`, `readerFontToken`, the surface choices)
-    /// stay, other tokens such as `series-reuse` go first, then an edge style on solid cloth,
-    /// which paints nothing, and the model token is shortened last, so the design keeps its tier
-    /// (`tier`): a shortened token still names a backup model. With every reader token, the model
-    /// token keeps at least 11 characters, enough for `model:local`.
-    fileprivate static func fitted(_ tokens: [String]) -> String? {
+    /// the reader's tokens (`generatedColorsPrefix`, `readerFontToken`, `SpineToggle`'s tokens,
+    /// the edge style) stay, other tokens such as `series-reuse` go first, then a choice that
+    /// draws nothing (an edge style on solid cloth, a separator dot on a drawn cover edge), and
+    /// the model token is shortened last, so the design keeps its tier (`tier`): a shortened
+    /// token still names a backup model.
+    private static func fitted(_ tokens: [String]) -> String? {
         var tokens = tokens.filter { !$0.isEmpty }
         func joined() -> String { tokens.joined(separator: " ") }
         func isProtected(_ token: String) -> Bool {
             token.hasPrefix("model:") || token.hasPrefix(generatedColorsPrefix)
-                || token == readerFontToken || isCoverEdgeToken(token) || isEdgeStyleToken(token)
+                || token == readerFontToken || SpineToggle.allTokens.contains(token)
+                || isEdgeStyleToken(token)
         }
         while joined().count > 80, let other = tokens.firstIndex(where: { !isProtected($0) }) {
             tokens.remove(at: other)
         }
-        if joined().count > 80, tokens.contains(readerSolidToken) {
+        let edge = SpineToggle.coverEdge.tokens, dot = SpineToggle.separatorDot.tokens
+        if joined().count > 80, tokens.contains(edge.off) {
             tokens.removeAll(where: isEdgeStyleToken)
+        }
+        if joined().count > 80, tokens.contains(edge.on) {
+            tokens.removeAll { $0 == dot.on || $0 == dot.off }
         }
         if joined().count > 80, let model = tokens.firstIndex(where: { $0.hasPrefix("model:") }) {
             tokens[model] = String(tokens[model].dropLast(joined().count - 80))
@@ -467,33 +482,75 @@ extension SpineDesignV1 {
     }
 }
 
-/// One of the reader's choices about a cover-edge surface, which a design or series look keeps
-/// as a `provenance` token: whether the edge draws (`SpineDesignV1.coverEdgeChoice`) and how it
-/// paints (`SpineDesignV1.edgeStyleChoice`). Every app reads the choices from the record without
-/// a change to its fields, and a save applies only the one choice the reader changed, so
-/// another device's choice of the other stays.
-enum ReaderSurfaceChoice: Hashable, Sendable {
-    case coverEdge(Bool?)
-    case edgeStyle(SpineEdgeStyle?)
+/// A drawing detail the reader turns on or off for one book's spine, recorded in the design's
+/// `provenance` as one of two tokens, so every app reads the choice without a change to the
+/// record's fields (`SpineDesignV1.choice(_:)`). Without either token the reader hasn't chosen,
+/// and the app's default decides. The Apple TV reads the same tokens.
+enum SpineToggle: CaseIterable, Sendable {
+    /// Whether a cover-edge `surface` (`extendedEdge` or `bandedEdge`) draws: `reader-edge`
+    /// draws the edge, and `reader-solid` draws the design's own cloth as plain ruled cloth
+    /// (`SpineDesignV1.drawnSurface(coverEdges:)`). The surface stays in the record, so turning
+    /// the edge back on restores it. **Solid cover spine** shows the inverse.
+    case coverEdge
+    /// Whether a solid spine draws its separator dot (`SeparatorDot`): `reader-dot` or
+    /// `reader-no-dot`.
+    case separatorDot
 
-    /// `provenance` with this choice's token in place of any of its kind.
-    func applied(to provenance: String?) -> String? {
+    /// The tokens that turn the detail on and off.
+    var tokens: (on: String, off: String) {
         switch self {
-        case .coverEdge(let choice):
-            SpineDesignV1.replacingToken(
-                in: provenance, where: SpineDesignV1.isCoverEdgeToken,
-                with: choice.map {
-                    $0 ? SpineDesignV1.readerEdgeToken : SpineDesignV1.readerSolidToken
-                })
-        case .edgeStyle(let style):
-            SpineDesignV1.replacingToken(
-                in: provenance, where: SpineDesignV1.isEdgeStyleToken, with: style?.token)
+        case .coverEdge: ("reader-edge", "reader-solid")
+        case .separatorDot: ("reader-dot", "reader-no-dot")
         }
     }
 
-    func applied(to design: SpineDesignV1) -> SpineDesignV1 {
-        var design = design
-        design.provenance = applied(to: design.provenance)
+    /// Every toggle's tokens, which `provenance` keeps when it must shorten.
+    static let allTokens = Set(allCases.flatMap { [$0.tokens.on, $0.tokens.off] })
+}
+
+/// The dot between a solid spine's title and author: an occasional detail on about one in five
+/// longer books, which the reader turns on or off per book (`SpineToggle.separatorDot`). The
+/// Apple TV keeps the same rules in its own `SeparatorDot`.
+enum SeparatorDot {
+    /// The fewest pages for which a spine offers the dot.
+    static let minimumPages = 400
+
+    /// Whether a spine drawn on `surface` for a book of `pages` offers the dot: plain ruled cloth
+    /// (`solidRuled`) on a book of at least `minimumPages`. A spine still leaves the dot out
+    /// where its lettering leaves no room.
+    static func isOffered(surface: SpineSurface?, pages: Int?) -> Bool {
+        surface?.style == "solidRuled" && (pages ?? 0) >= minimumPages
+    }
+
+    /// Whether the dot draws by default for the design that `seed` names: the series source's
+    /// book ID, so a series agrees, or the book's own. About one ID in five, picked by a
+    /// SplitMix64 hash so that neighboring IDs don't fall into a pattern.
+    static func isPicked(seed: Int) -> Bool {
+        var z = UInt64(bitPattern: Int64(seed)) &+ 0x9E37_79B9_7F4A_7C15
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return (z ^ (z >> 31)) % 5 == 0
+    }
+
+    /// Whether `design` turns the dot on: the reader's choice, else the default pick for the
+    /// design's book, which is the series source's for a design a series shares. A series
+    /// look's copies carry the look's pick (`SpineDesignV1.pickingSeparatorDot(seed:)`).
+    static func isOn(in design: SpineDesignV1) -> Bool {
+        design.choice(.separatorDot) ?? isPicked(seed: design.bookID)
+    }
+}
+
+extension SpineDesignV1 {
+    /// This design with the separator dot's default pick for `seed` recorded as its choice,
+    /// unless the reader chose: a series look's copy for one book, drawn but never saved, which
+    /// takes the look's source book as `seed` so every book in the series agrees. The token is
+    /// appended without `fitted(_:)`, so the copy keeps the look's whole model token.
+    func pickingSeparatorDot(seed: Int) -> SpineDesignV1 {
+        guard choice(.separatorDot) == nil else { return self }
+        var design = self
+        let token = SpineToggle.separatorDot.tokens
+        design.provenance = [provenance, SeparatorDot.isPicked(seed: seed) ? token.on : token.off]
+            .compactMap(\.self).joined(separator: " ")
         return design
     }
 }

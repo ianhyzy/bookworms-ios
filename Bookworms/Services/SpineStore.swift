@@ -29,8 +29,8 @@ protocol SpineStore: Sendable {
     /// Saves `design` unless the saved design outlasts it (`SpineDesignV1.outlasts(_:replacing:)`),
     /// such as one that another device's run saved first at the same tier, or from a capable
     /// model, and returns the design the book keeps: `design`, carrying the saved design's
-    /// surface choices (`SpineDesignV1.keepingSurfaceChoices(of:)`), or the saved design, so
-    /// callers compare a returned design with theirs apart from that choice. A saved design of
+    /// reader choices (`SpineDesignV1.keepingChoices(of:)`), or the saved design, so callers
+    /// compare a returned design with theirs apart from those choices. A saved design of
     /// another contract version throws `CompanionError.unsupportedCloudData`, even with
     /// `replacing`.
     ///
@@ -51,10 +51,13 @@ protocol SpineStore: Sendable {
     /// saved colors and every other field, as `saveRecolored(_:)` does. Throws
     /// `CompanionError.designChanged` when the book has no saved design.
     func saveRefonted(_ design: SpineDesignV1) async throws
-    /// Saves the reader's surface `choice`, which `design` carries, to the book's saved design,
-    /// keeping every other field and the other surface choice, as `saveRecolored(_:)` does.
-    /// Throws `CompanionError.designChanged` when the book has no saved design.
-    func save(_ choice: ReaderSurfaceChoice, of design: SpineDesignV1) async throws
+    /// Saves `design`'s `toggle` choice (`SpineDesignV1.choice(_:)`), the reader's, to the
+    /// book's saved design, keeping every other field, as `saveRecolored(_:)` does. Throws
+    /// `CompanionError.designChanged` when the book has no saved design.
+    func saveChoice(_ toggle: SpineToggle, of design: SpineDesignV1) async throws
+    /// Saves `design`'s edge style (`SpineDesignV1.edgeStyleChoice`), the reader's, to the
+    /// book's saved design, keeping every other field, as `saveChoice(_:of:)` does.
+    func saveEdgeStyle(of design: SpineDesignV1) async throws
     /// Saves the reader's cover for a book, replacing an earlier choice.
     func save(_ choice: CoverChoiceV1) async throws
     /// Deletes the reader's cover choice for a book, which restores its default cover.
@@ -282,7 +285,7 @@ actor LocalSpineStore: SpineStore {
                 return saved
             }
         }
-        let kept = design.keepingSurfaceChoices(of: all[name])
+        let kept = design.keepingChoices(of: all[name])
         all[name] = kept
         try write(all, "spine-designs-v1.json")
         return kept
@@ -302,8 +305,14 @@ actor LocalSpineStore: SpineStore {
         }
     }
 
-    func save(_ choice: ReaderSurfaceChoice, of design: SpineDesignV1) async throws {
-        try saveReaderEdit(of: design) { choice.applied(to: $0) }
+    func saveChoice(_ toggle: SpineToggle, of design: SpineDesignV1) async throws {
+        let choice = design.choice(toggle)
+        try saveReaderEdit(of: design) { $0.with(toggle, choice) }
+    }
+
+    func saveEdgeStyle(of design: SpineDesignV1) async throws {
+        let style = design.edgeStyleChoice
+        try saveReaderEdit(of: design) { $0.withEdgeStyle(style) }
     }
 
     /// Saves the reader's edit, which `edit` applies to the saved design, keeping its other

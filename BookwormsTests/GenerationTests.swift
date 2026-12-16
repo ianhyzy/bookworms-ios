@@ -1638,12 +1638,12 @@ final class GenerationTests: XCTestCase {
             LocalRun.design(
                 for: book, coverHash: String(repeating: "d", count: 64), provenance: "model:local"
             )
-            .withCoverEdge(false)
+            .with(.coverEdge, false)
         let key = try XCTUnwrap(SeriesDesigns.lookKey(of: book, link: nil))
         let look = SeriesLookV1(
             design: chosen, key: key, createdAt: Date(timeIntervalSince1970: 1_000_000)
         )
-        .with(.coverEdge(true))
+        .with(.coverEdge, true)
         let run = try LocalRun(books: [book], designs: [chosen], looks: [look])
         defer { run.remove() }
         let (statuses, _) = await run.run(status: .backupStub, stub: DesignStub(delay: .zero))
@@ -1652,13 +1652,13 @@ final class GenerationTests: XCTestCase {
         XCTAssertEqual(status.failed, 0)
         XCTAssertEqual(status.designed, 1)
         let stored = try XCTUnwrap(try run.stored()[7])
-        XCTAssertEqual(stored.coverEdgeChoice, false)
+        XCTAssertEqual(stored.choice(.coverEdge), false)
         XCTAssertTrue(stored.provenance?.hasPrefix("model:custom/stub") == true)
         let upgraded =
             try await LocalSpineStore(folder: run.folder)
             .seriesLooks(accountID: LocalRun.accountID, keys: [key])[key]
         XCTAssertTrue(upgraded?.provenance?.hasPrefix("model:custom/stub") == true)
-        XCTAssertEqual(upgraded?.design(bookID: 7).coverEdgeChoice, true)
+        XCTAssertEqual(upgraded?.design(bookID: 7).choice(.coverEdge), true)
     }
 
     /// A local-defaults run while fonts can't download goes on past a book whose series look's

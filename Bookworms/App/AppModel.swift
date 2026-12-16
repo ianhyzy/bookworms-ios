@@ -290,9 +290,10 @@ final class AppModel {
     /// The `UserDefaults` key of `coverEdges`.
     nonisolated static let coverEdgesKey = "BookwormsCoverEdges"
 
-    /// Whether spines draw their cover edges on this device, the **Cover edges on spines**
-    /// setting: on by default. Off draws each cover edge as its design's own cloth, except on
-    /// books the reader set to show it (`SpineDesignV1.drawnSurface(coverEdges:)`).
+    /// Whether spines draw their cover edges on this device: on by default, and off where the
+    /// **Solid cover spines** setting is on. Off draws each cover edge as its design's own
+    /// cloth, except on books the reader set to show it
+    /// (`SpineDesignV1.drawnSurface(coverEdges:)`).
     var coverEdges = UserDefaults.standard.object(forKey: AppModel.coverEdgesKey) as? Bool ?? true {
         didSet { UserDefaults.standard.set(coverEdges, forKey: Self.coverEdgesKey) }
     }
@@ -928,54 +929,45 @@ final class AppModel {
         }
     }
 
-    /// Shows the reader's cover-edge `choice` on the spine `book` draws and saves it, as
-    /// `setSurfaceChoice(_:for:)` does.
-    func setCoverEdge(_ choice: Bool, for book: CloudBook) async throws {
-        try await setSurfaceChoice(.coverEdge(choice), for: book)
-    }
-
     /// Shows the reader's edge `style` on `book`'s spine, or its automatic style for `nil`, and
     /// saves it to the book's own design, never to its series' look or source design, so it
     /// changes that book alone. Throws `CompanionError.bookNotInLibrary` when the book has no
-    /// design of its own (`hasOwnDesign(_:)`), and as `setSurfaceChoice(_:for:)` does.
+    /// design of its own (`hasOwnDesign(_:)`), and when the style cannot be saved, after which it
+    /// stays on screen until the next reload.
     func setEdgeStyle(_ style: SpineEdgeStyle?, for book: CloudBook) async throws {
         guard !isExample else { return }
         try await savingAfterReload {
             guard let design = library?.designs[book.id] else {
                 throw CompanionError.bookNotInLibrary
             }
-            try await save(.edgeStyle(style), to: design)
+            let edited = design.withEdgeStyle(style)
+            try edited.validate()
+            apply(edited)
+            try await saveEdit(edited) { try await store.saveEdgeStyle(of: edited) }
         }
     }
 
-    /// Shows the reader's surface `choice` on the spine `book` draws and saves it to that
-    /// design (`ReaderSurfaceChoice.applied(to:)`), or to its series look, as `recolor(_:to:)`
-    /// saves colors. Every app draws the choice, and later designs of the book keep it.
+    /// Shows the reader's `choice` for `toggle` on the spine `book` draws and saves it to that
+    /// design (`SpineDesignV1.with(_:_:)`), or to its series look, as `recolor(_:to:)` saves
+    /// colors. Every app draws the choice, and later designs of the book keep it.
     ///
     /// Throws `CompanionError.bookNotInLibrary` when the book has no design, and when the choice
     /// cannot be saved, after which it stays on screen until the next reload.
-    private func setSurfaceChoice(_ choice: ReaderSurfaceChoice, for book: CloudBook)
-        async throws
-    {
+    func setChoice(_ toggle: SpineToggle, _ choice: Bool, for book: CloudBook) async throws {
         guard !isExample else { return }
         try await savingAfterReload {
             if let look = drawnLook(of: book) {
-                try await saveLookEdit(.surface(choice), of: look)
+                try await saveLookEdit(.toggle(toggle, choice), of: look)
                 return
             }
             guard let design = savedDesign(for: book) else {
                 throw CompanionError.bookNotInLibrary
             }
-            try await save(choice, to: design)
+            let edited = design.with(toggle, choice)
+            try edited.validate()
+            apply(edited)
+            try await saveEdit(edited) { try await store.saveChoice(toggle, of: edited) }
         }
-    }
-
-    /// Shows `design` with the reader's surface `choice` and saves it.
-    private func save(_ choice: ReaderSurfaceChoice, to design: SpineDesignV1) async throws {
-        let edited = choice.applied(to: design)
-        try edited.validate()
-        apply(edited)
-        try await saveEdit(edited) { try await store.save(choice, of: edited) }
     }
 
     /// Shows `family` on the spine `book` draws and saves it as the reader's font, keeping the
@@ -1278,8 +1270,10 @@ final class AppModel {
                     unlooked.append(members)
                     continue
                 }
+                // Each member's copy carries the look's dot pick, so the series agrees.
                 var designs = members.map {
                     look.design(bookID: $0.id, hashesFrom: library.designs[$0.id])
+                        .pickingSeparatorDot(seed: look.sourceBookID)
                 }
                 if !zip(members, designs).allSatisfy({ canLetter($0, with: $1) }) {
                     designs = designs.map(\.inSystemTypeface)

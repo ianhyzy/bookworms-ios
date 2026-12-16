@@ -252,7 +252,7 @@ actor CloudSpineStore: SpineStore {
                 base.map({ existing != $0 }) == true
                     || existing.outlasts(design, replacing: replacing)
             else {
-                kept = design.keepingSurfaceChoices(of: existing)
+                kept = design.keepingChoices(of: existing)
                 return kept
             }
             kept = existing
@@ -275,8 +275,14 @@ actor CloudSpineStore: SpineStore {
         }
     }
 
-    func save(_ choice: ReaderSurfaceChoice, of design: SpineDesignV1) async throws {
-        try await saveReaderEdit(of: design) { choice.applied(to: $0) }
+    func saveChoice(_ toggle: SpineToggle, of design: SpineDesignV1) async throws {
+        let choice = design.choice(toggle)
+        try await saveReaderEdit(of: design) { $0.with(toggle, choice) }
+    }
+
+    func saveEdgeStyle(of design: SpineDesignV1) async throws {
+        let style = design.edgeStyleChoice
+        try await saveReaderEdit(of: design) { $0.withEdgeStyle(style) }
     }
 
     /// Saves the reader's edit, which `edit` applies to the stored record, so only the edited

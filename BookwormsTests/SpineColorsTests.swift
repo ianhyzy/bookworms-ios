@@ -41,46 +41,47 @@ final class SpineColorsTests: XCTestCase {
 
     func testCoverEdgeChoiceRoundTripsThroughProvenance() throws {
         let generated = edged()
-        XCTAssertNil(generated.coverEdgeChoice)
+        XCTAssertNil(generated.choice(.coverEdge))
         XCTAssertTrue(generated.hasCoverEdge)
 
-        let solid = generated.withCoverEdge(false)
+        let solid = generated.with(.coverEdge, false)
         XCTAssertNoThrow(try solid.validate())
         XCTAssertEqual(solid.provenance, "model:local reader-solid")
-        XCTAssertEqual(solid.coverEdgeChoice, false)
+        XCTAssertEqual(solid.choice(.coverEdge), false)
         XCTAssertEqual(solid.surface, generated.surface, "The edge stays stored to turn back on")
         XCTAssertFalse(solid.hasReaderEdits, "A cover-edge choice doesn't hold back upgrades")
 
-        let edge = solid.withCoverEdge(true)
+        let edge = solid.with(.coverEdge, true)
         XCTAssertEqual(edge.provenance, "model:local reader-edge")
-        XCTAssertEqual(edge.coverEdgeChoice, true)
-        XCTAssertEqual(edge.withCoverEdge(nil).provenance, "model:local")
+        XCTAssertEqual(edge.choice(.coverEdge), true)
+        XCTAssertEqual(edge.with(.coverEdge, nil).provenance, "model:local")
 
         // The reader's other tokens stay, and the choice outlasts a provenance that must shrink.
         let model = "model:" + String(repeating: "m", count: 60)
         let long = edged(provenance: "series-reuse:123456789 \(model)")
-        let fitted = try XCTUnwrap(long.withCoverEdge(false).provenance)
+        let fitted = try XCTUnwrap(long.with(.coverEdge, false).provenance)
         XCTAssertLessThanOrEqual(fitted.count, 80)
-        XCTAssertEqual(long.withCoverEdge(false).coverEdgeChoice, false)
+        XCTAssertEqual(long.with(.coverEdge, false).choice(.coverEdge), false)
         XCTAssertTrue(refonted(solid).hasReaderFont)
-        XCTAssertEqual(refonted(solid).coverEdgeChoice, false)
+        XCTAssertEqual(refonted(solid).choice(.coverEdge), false)
     }
 
-    /// With every reader token at once, the provenance still fits and keeps its tier.
+    /// With every reader token at once, the provenance still fits and keeps its tier: a choice
+    /// that draws nothing, such as the separator dot on a drawn cover edge, goes first.
     func testEveryReaderTokenFitsBesideTheModel() throws {
         let colors = "generated-colors:AABBCC,DDEEFF,112233"
         let all = edged(provenance: "model:local \(colors) reader-font series-reuse:123456789")
-        let edged = all.withCoverEdge(true).withEdgeStyle(.watercolor)
+        let edged = all.with(.separatorDot, false).with(.coverEdge, true).withEdgeStyle(.watercolor)
         XCTAssertNoThrow(try edged.validate())
         XCTAssertEqual(edged.tier, .local)
         XCTAssertEqual(edged.edgeStyleChoice, .watercolor)
-        XCTAssertEqual(edged.coverEdgeChoice, true)
+        XCTAssertEqual(edged.choice(.coverEdge), true)
 
         // Solid cloth paints no edge style, so its pick goes before the model token shrinks.
-        let solid = edged.withCoverEdge(false)
+        let solid = edged.with(.coverEdge, false)
         XCTAssertNoThrow(try solid.validate())
         XCTAssertEqual(solid.tier, .local)
-        XCTAssertEqual(solid.coverEdgeChoice, false)
+        XCTAssertEqual(solid.choice(.coverEdge), false)
         XCTAssertTrue(solid.hasReaderFont)
     }
 
@@ -90,11 +91,11 @@ final class SpineColorsTests: XCTestCase {
         XCTAssertEqual(generated.drawnSurface(coverEdges: true), generated.surface)
         XCTAssertEqual(generated.drawnSurface(coverEdges: false), solidRuled)
         XCTAssertEqual(
-            generated.withCoverEdge(true).drawnSurface(coverEdges: false), generated.surface)
-        XCTAssertEqual(generated.withCoverEdge(false).drawnSurface(coverEdges: true), solidRuled)
+            generated.with(.coverEdge, true).drawnSurface(coverEdges: false), generated.surface)
+        XCTAssertEqual(generated.with(.coverEdge, false).drawnSurface(coverEdges: true), solidRuled)
         // A spine without a cover edge draws as stored.
         XCTAssertNil(design().drawnSurface(coverEdges: false))
-        let solidDesign = design().withCoverEdge(false)
+        let solidDesign = design().with(.coverEdge, false)
         XCTAssertNil(solidDesign.drawnSurface(coverEdges: true))
         // The solid spine reads with the design's own lettering, as `validate()` requires.
         var drawn = generated
@@ -109,8 +110,8 @@ final class SpineColorsTests: XCTestCase {
         let solidRuled = SpineSurface(style: "solidRuled", headBoard: "#202020")
         XCTAssertFalse(patchy.drawsCoverEdge(coverEdges: true))
         XCTAssertEqual(patchy.drawnSurface(coverEdges: true), solidRuled)
-        XCTAssertTrue(patchy.withCoverEdge(true).drawsCoverEdge(coverEdges: false))
-        XCTAssertEqual(patchy.withCoverEdge(true).drawnSurface(coverEdges: true), patchy.surface)
+        XCTAssertTrue(patchy.with(.coverEdge, true).drawsCoverEdge(coverEdges: false))
+        XCTAssertEqual(patchy.with(.coverEdge, true).drawnSurface(coverEdges: true), patchy.surface)
     }
 
     func testReplacingADesignKeepsTheReadersCoverEdgeChoice() async throws {
@@ -120,33 +121,129 @@ final class SpineColorsTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = LocalSpineStore(folder: folder)
         try await store.save(edged())
-        try await store.save(.coverEdge(false), of: edged().withCoverEdge(false))
+        try await store.saveChoice(.coverEdge, of: edged().with(.coverEdge, false))
 
         let redesign = edged(
             provenance: "model:apple/pcc", generatedAt: Date(timeIntervalSince1970: 2_000_000))
         let kept = try await store.save(redesign, replacing: true)
-        XCTAssertEqual(kept.coverEdgeChoice, false)
+        XCTAssertEqual(kept.choice(.coverEdge), false)
         XCTAssertEqual(kept.provenance, "model:apple/pcc reader-solid")
-        XCTAssertEqual(redesign.keepingSurfaceChoices(of: nil), redesign)
+        XCTAssertEqual(redesign.keepingChoices(of: nil), redesign)
         XCTAssertEqual(
-            redesign.withCoverEdge(true).keepingSurfaceChoices(of: kept).coverEdgeChoice, true,
+            redesign.with(.coverEdge, true).keepingChoices(of: kept).choice(.coverEdge), true,
             "A design's own choice wins")
     }
 
     func testSeriesLooksCarryTheCoverEdgeChoice() throws {
         let key = SeriesLookKey(seriesID: 5, group: "Author")
         let made = Date(timeIntervalSince1970: 1_500_000)
-        let look = SeriesLookV1(design: edged().withCoverEdge(false), key: key, createdAt: made)
-        XCTAssertEqual(look.coverEdgeChoice, false)
-        XCTAssertEqual(look.design(bookID: 9).coverEdgeChoice, false)
-        XCTAssertEqual(look.upgraded(from: edged(), at: made).coverEdgeChoice, false)
+        let look = SeriesLookV1(design: edged().with(.coverEdge, false), key: key, createdAt: made)
+        XCTAssertEqual(look.choice(.coverEdge), false)
+        XCTAssertEqual(look.design(bookID: 9).choice(.coverEdge), false)
+        XCTAssertEqual(look.upgraded(from: edged(), at: made).choice(.coverEdge), false)
 
-        let edited = SeriesLookEdit.surface(.coverEdge(true)).applied(to: look, at: made)
-        XCTAssertEqual(edited.coverEdgeChoice, true)
+        let edited = SeriesLookEdit.toggle(.coverEdge, true).applied(to: look, at: made)
+        XCTAssertEqual(edited.choice(.coverEdge), true)
         // The choice isn't a reader edit, so a better tier still upgrades the look.
         XCTAssertNil(edited.editedAt)
         XCTAssertEqual(edited.isUpgraded(at: .backup), look.isUpgraded(at: .backup))
         XCTAssertNoThrow(try edited.validate())
+    }
+
+    // MARK: Separator dot
+
+    func testSeparatorDotChoiceRoundTripsAndOutlastsRedesigns() async throws {
+        let generated = design(provenance: "model:local")
+        XCTAssertNil(generated.choice(.separatorDot))
+        let on = generated.with(.separatorDot, true)
+        XCTAssertEqual(on.provenance, "model:local reader-dot")
+        XCTAssertEqual(on.with(.separatorDot, false).provenance, "model:local reader-no-dot")
+        XCTAssertEqual(on.with(.separatorDot, nil).provenance, "model:local")
+        // Each toggle keeps its own token.
+        let both = on.with(.coverEdge, false)
+        XCTAssertEqual(both.choice(.separatorDot), true)
+        XCTAssertEqual(both.choice(.coverEdge), false)
+        XCTAssertNoThrow(try both.validate())
+        // Shortening keeps the reader's tokens.
+        let long = design(
+            provenance: "model:local series-reuse:" + String(repeating: "9", count: 60))
+        XCTAssertEqual(long.with(.separatorDot, false).choice(.separatorDot), false)
+        // A redesign keeps the choice, and the generation run's comparison ignores it.
+        XCTAssertEqual(generated.keepingChoices(of: both).choice(.separatorDot), true)
+        XCTAssertEqual(generated.keepingChoices(of: both).choice(.coverEdge), false)
+        XCTAssertEqual(both.withChoices(of: generated), generated)
+
+        let folder = FileManager.default.temporaryDirectory
+            .appending(path: "bookworms-dots-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = LocalSpineStore(folder: folder)
+        try await store.save(generated)
+        try await store.saveChoice(.separatorDot, of: generated.with(.separatorDot, false))
+        let saved = try await store.savedDesign(accountID: "42", bookID: 7)
+        XCTAssertEqual(saved?.choice(.separatorDot), false)
+        let redesign = design(
+            provenance: "model:apple/pcc", generatedAt: Date(timeIntervalSince1970: 2_000_000))
+        let kept = try await store.save(redesign, replacing: true)
+        XCTAssertEqual(kept.provenance, "model:apple/pcc reader-no-dot")
+    }
+
+    func testSeriesLooksCarryTheSeparatorDotChoiceAndPick() throws {
+        let key = SeriesLookKey(seriesID: 5, group: "Author")
+        let made = Date(timeIntervalSince1970: 1_500_000)
+        let look = SeriesLookV1(
+            design: design().with(.separatorDot, true), key: key, createdAt: made)
+        XCTAssertEqual(look.choice(.separatorDot), true)
+        XCTAssertEqual(look.design(bookID: 9).choice(.separatorDot), true)
+        XCTAssertEqual(look.upgraded(from: design(), at: made).choice(.separatorDot), true)
+        let edited = SeriesLookEdit.toggle(.separatorDot, false).applied(to: look, at: made)
+        XCTAssertEqual(edited.choice(.separatorDot), false)
+        XCTAssertNil(edited.editedAt)
+
+        // Without a choice, a look's copies take the pick of the look's source book.
+        let unchosen = SeriesLookV1(design: design(), key: key, createdAt: made)
+        for bookID in [9, 10, 11] {
+            XCTAssertEqual(
+                SeparatorDot.isOn(
+                    in: unchosen.design(bookID: bookID).pickingSeparatorDot(seed: 7)),
+                SeparatorDot.isPicked(seed: 7))
+        }
+    }
+
+    func testSeparatorDotPicksAboutOneInFiveAndNeedsALongSolidSpine() {
+        let picked = (1...10_000).count { SeparatorDot.isPicked(seed: $0) }
+        XCTAssertEqual(Double(picked) / 10_000, 0.2, accuracy: 0.02)
+        // The pick depends only on the ID; the Apple TV's test checks the same IDs.
+        XCTAssertEqual(
+            (1...40).filter { SeparatorDot.isPicked(seed: $0) }, [1, 2, 13, 16, 18, 29, 30, 31, 35])
+        // Neighboring IDs don't fall into a pattern of every fifth book.
+        XCTAssertNotEqual(
+            (1...50).filter { SeparatorDot.isPicked(seed: $0) },
+            Array(stride(from: 5, through: 50, by: 5)))
+
+        let ruled = SpineSurface(style: "solidRuled")
+        let edge = SpineSurface(style: "extendedEdge", grid: ["#101010"], columns: 1)
+        XCTAssertTrue(SeparatorDot.isOffered(surface: ruled, pages: SeparatorDot.minimumPages))
+        XCTAssertFalse(
+            SeparatorDot.isOffered(surface: ruled, pages: SeparatorDot.minimumPages - 1))
+        XCTAssertFalse(SeparatorDot.isOffered(surface: ruled, pages: nil))
+        XCTAssertFalse(SeparatorDot.isOffered(surface: edge, pages: 900))
+        XCTAssertFalse(SeparatorDot.isOffered(surface: nil, pages: 900))
+    }
+
+    func testRecoloringKeepsPlainRuledClothButNotACoverEdge() {
+        var ruled = design()
+        ruled.surface = SpineSurface(style: "solidRuled", headBoard: "#202020")
+        XCTAssertEqual(ruled.recolored(reader).surface, ruled.surface)
+        XCTAssertNil(edged().recolored(reader).surface)
+
+        let key = SeriesLookKey(seriesID: 5, group: "Author")
+        let made = Date(timeIntervalSince1970: 1_500_000)
+        let look = SeriesLookV1(design: ruled, key: key, createdAt: made)
+        XCTAssertEqual(look.recolored(reader, at: made).surface, ruled.surface)
+        XCTAssertNil(
+            SeriesLookV1(design: edged(), key: key, createdAt: made)
+                .recolored(reader, at: made).surface)
     }
 
     func testRecoloringRecordsGeneratedColorsAndResetRemovesThem() throws {

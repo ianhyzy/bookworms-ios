@@ -724,23 +724,29 @@ final class SpineSurfaceTests: XCTestCase {
                 p.red, 80, "Authorless spine should not render a center separator dot at x=\(x)")
         }
 
-        // Full titled + authored spine renders both hairline rules and the center dot.
-        let fullBook = CloudBook(
+        // A full titled and authored spine of a long book renders the center dot where it's on,
+        // and leaves it out where the reader turned it off.
+        var fullBook = CloudBook(
             id: 13, title: "Lantern Ward", author: "Soren Lind", coverURL: nil,
             detailCoverURL: nil)
-        let fullLook = SpineLook(book: fullBook, design: ruledDesign, face: nil)
-        let fullImg = try XCTUnwrap(
-            BookFactory.render(
-                SpineView(book: fullBook, look: fullLook).frame(width: 400, height: 40), scale: 1))
-        let hasCenterGoldDot = try (140..<280)
-            .contains { x in
-                let p = try pixel(in: fullImg, x: x, y: 20)
-                return p.red > 140 && p.green > 120 && p.blue < 80
-            }
-        XCTAssertTrue(hasCenterGoldDot, "Full solidRuled spine should render a gold center dot")
+        fullBook.pages = SeparatorDot.minimumPages
+        func hasCenterGoldDot(_ choice: Bool) throws -> Bool {
+            let look = SpineLook(
+                book: fullBook, design: ruledDesign.with(.separatorDot, choice), face: nil)
+            let image = try XCTUnwrap(
+                BookFactory.render(
+                    SpineView(book: fullBook, look: look).frame(width: 400, height: 40), scale: 1))
+            return try (140..<280)
+                .contains { x in
+                    let p = try pixel(in: image, x: x, y: 20)
+                    return p.red > 140 && p.green > 120 && p.blue < 80
+                }
+        }
+        XCTAssertTrue(try hasCenterGoldDot(true), "A solidRuled spine with the dot on draws it")
+        XCTAssertFalse(try hasCenterGoldDot(false), "A spine with the dot off leaves it out")
     }
 
-    @MainActor func testBookDetailRecolorDraftPreviewClearsSurface() throws {
+    @MainActor func testBookDetailRecolorDraftPreviewShowsTheSurfaceTheRecolorSaves() throws {
         let book = CloudBook(
             id: 21, title: "Cinder Atlas", author: "Nadia Vermeer", coverURL: nil,
             detailCoverURL: nil)
@@ -766,6 +772,21 @@ final class SpineSurfaceTests: XCTestCase {
         let preview = look.previewing(editedColors)
         XCTAssertNil(preview.surface)
         XCTAssertEqual(preview.background, editedColors.background)
+
+        // A cover edge drawn solid previews as the recolor saves it: flat, without the rules.
+        let solidLook = SpineLook(book: book, design: design, face: nil, coverEdges: false)
+        XCTAssertEqual(solidLook.surface?.style, "solidRuled")
+        XCTAssertEqual(
+            solidLook.previewing(editedColors).surface, design.recolored(editedColors).surface)
+        XCTAssertNil(solidLook.previewing(editedColors).surface)
+
+        // Plain ruled cloth keeps its rules through a recolor.
+        var ruled = design
+        ruled.surface = SpineSurface(style: "solidRuled", headBoard: "#182A4A")
+        XCTAssertEqual(
+            SpineLook(book: book, design: ruled, face: nil).previewing(editedColors).surface,
+            ruled.recolored(editedColors).surface)
+        XCTAssertNotNil(ruled.recolored(editedColors).surface)
     }
 
     @MainActor func testTitleLeadAndGapWidthInSpineLetteringAndLook() throws {

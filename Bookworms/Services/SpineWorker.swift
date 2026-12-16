@@ -714,10 +714,10 @@ actor SpineWorker {
     }
 
     /// Whether the save of `made` won, given the design `kept` that the store holds after it.
-    /// The store keeps the saved design's surface choices, so `made` won when it matches `kept`
+    /// The store keeps the saved design's reader choices, so `made` won when it matches `kept`
     /// with those choices applied.
     private static func saveWon(_ made: SpineDesignV1, kept: SpineDesignV1) -> Bool {
-        kept == made.withSurfaceChoices(of: kept)
+        kept == made.withChoices(of: kept)
     }
 
     /// Sets the library redesign's counts from the books the run checked.

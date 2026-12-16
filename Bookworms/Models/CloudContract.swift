@@ -650,6 +650,13 @@ struct SpineSurface: Codable, Sendable, Hashable {
     /// turns its edge on (`SpineDesignV1.drawsCoverEdge(coverEdges:)`); `nil` otherwise.
     var patchy: Bool? = nil
 
+    /// The surface a recolored design or look keeps: plain ruled cloth, with its top-board tint,
+    /// since it holds no color checked against the old lettering, so its rules and separator dot
+    /// stay. A cover edge, whose cells were checked against the old lettering, is dropped.
+    var keptThroughRecolor: SpineSurface? {
+        style == "solidRuled" ? SpineSurface(style: style, headBoard: headBoard) : nil
+    }
+
     /// Validates the surface geometry, hex formats, and 3.5:1 WCAG contrast against `foreground`
     /// and `background` (when `grid == nil`) or the sampled title and tail grid zones.
     func isValid(foreground: ColorValue, background: ColorValue) -> Bool {
@@ -935,9 +942,9 @@ struct CoverChoiceV1: Codable, Sendable, Hashable {
 /// reader asks to redesign the series, and set `editedAt`; a redesign also sets `remadeAt`, which
 /// looks remade before the field existed lack. A font the reader chose also adds the
 /// `SpineDesignV1.readerFontToken` to `provenance`, which no design drawn from the look copies.
-/// The reader's cover-edge choice is a `provenance` token too (`SpineDesignV1.readerEdgeToken`,
-/// `SpineDesignV1.readerSolidToken`), which designs drawn from the look and looks made again keep.
-/// A look carries no edge style: each book's own design holds the reader's (`SpineEdgeStyle`).
+/// The reader's choices of the cover edge and the separator dot are `provenance` tokens too
+/// (`SpineToggle`), which designs drawn from the look and looks made again keep. A look carries
+/// no edge style: each book's own design holds the reader's (`SpineEdgeStyle`).
 /// Readers ignore a record that fails `validate()` or names another account or group than its
 /// record name.
 struct SeriesLookV1: Codable, Sendable, Hashable {
@@ -1043,8 +1050,8 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
     /// The look as a design of the book `bookID`, which draws and series reuse treat like a saved
     /// design: the look's colors and type in an allowed upright face
     /// (`SpineDesignV1.withAllowedFont`), `origin` as the generator, the tier tokens and
-    /// cover-edge choice of `provenance` alone (`SpineDesignV1.tierTokens`,
-    /// `SpineDesignV1.coverEdgeChoice`), and the last edit or creation as the
+    /// reader choices of `provenance` alone (`SpineDesignV1.tierTokens`,
+    /// `SpineDesignV1.choice(_:)`), and the last edit or creation as the
     /// design date. The work-item and cover hashes come from `saved`, the book's own saved
     /// design, or are `placeholderHash`. Dropping the other tokens, which any device may have
     /// copied from a design, keeps a copy of the look in the look's own colors.
@@ -1052,8 +1059,9 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
         var design = storedDesign(bookID: bookID, hashesFrom: saved).withAllowedFont
         let tokens = (provenance?.split(separator: " ") ?? [])
             .filter { $0.hasPrefix("model:") || $0 == SpineDesignV1.systemFontToken }
-        design.provenance = tokens.isEmpty ? nil : tokens.joined(separator: " ")
-        return design.withSurfaceChoices(of: storedDesign(bookID: bookID, hashesFrom: saved))
+        design.provenance = SpineDesignV1.provenance(
+            tokens.isEmpty ? nil : tokens.joined(separator: " "), withChoicesIn: provenance)
+        return design
     }
 
     /// `design(bookID:hashesFrom:)` with the stored font, which validation checks.
@@ -1068,27 +1076,28 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
             instanceWeight: instanceWeight, provenance: provenance, surface: surface)
     }
 
-    /// The reader's cover-edge choice for the look (`SpineDesignV1.coverEdgeChoice`), which
-    /// its designs carry and which outlasts the look being made again (`upgraded(from:at:)`).
-    var coverEdgeChoice: Bool? {
-        storedDesign(bookID: sourceBookID, hashesFrom: nil).coverEdgeChoice
+    /// The reader's `toggle` choice for the look (`SpineDesignV1.choice(_:)`), which its
+    /// designs carry and which outlasts the look being made again (`upgraded(from:at:)`).
+    func choice(_ toggle: SpineToggle) -> Bool? {
+        SpineDesignV1.choice(toggle, in: provenance)
     }
 
-    /// Returns the look with the reader's surface `choice`. The choice isn't a reader edit:
+    /// Returns the look with the reader's `toggle` `choice`. A choice isn't a reader edit:
     /// `editedAt` stays, so better tiers still upgrade the look and keep the choice.
-    func with(_ choice: ReaderSurfaceChoice) -> SeriesLookV1 {
+    func with(_ toggle: SpineToggle, _ choice: Bool?) -> SeriesLookV1 {
         var look = self
-        look.provenance = choice.applied(to: provenance)
+        look.provenance = SpineDesignV1.provenance(provenance, setting: toggle, to: choice)
         return look
     }
 
-    /// Returns the look with `colors`, edited at `date`.
+    /// Returns the look with `colors`, edited at `date`. The surface becomes
+    /// `SpineSurface.keptThroughRecolor`.
     func recolored(_ colors: SpineColors, at date: Date) -> SeriesLookV1 {
         var look = self
         look.backgroundHex = colors.background.hex
         look.foregroundHex = colors.foreground.hex
         look.accentHex = colors.accent.hex
-        look.surface = nil
+        look.surface = surface?.keptThroughRecolor
         look.editedAt = date
         return look
     }
@@ -1126,7 +1135,7 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
     /// does, but unedited, so a later upgrade may still replace it.
     func upgraded(from design: SpineDesignV1, at date: Date) -> SeriesLookV1 {
         var look = SeriesLookV1(
-            design: design.keepingSurfaceChoices(
+            design: design.keepingChoices(
                 of: storedDesign(bookID: sourceBookID, hashesFrom: nil)),
             key: key, createdAt: createdAt)
         look.remadeAt = date
@@ -1150,7 +1159,7 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
     }
 }
 
-/// The reader's edit of a series look: new colors, a new font, or a surface choice. A save
+/// The reader's edit of a series look: new colors, a new font, or a toggle's choice. A save
 /// applies only the edit to the look as iCloud holds it (`SpineStore.saveReaderEdit(_:at:to:)`),
 /// so another device's edit of the other fields stays, as with a design's edits
 /// (`SpineStore.saveRecolored(_:)`, `SpineStore.saveRefonted(_:)`).
@@ -1159,8 +1168,8 @@ enum SeriesLookEdit: Hashable, Sendable {
     /// The family's instance `postScriptName`, which weighs `instanceWeight`, with `typeface` as
     /// its system stand-in.
     case font(family: String, postScriptName: String?, instanceWeight: Int?, typeface: String)
-    /// The reader's cover-edge choice or edge style (`ReaderSurfaceChoice`).
-    case surface(ReaderSurfaceChoice)
+    /// The reader's choice for a toggle (`SpineDesignV1.choice(_:)`).
+    case toggle(SpineToggle, Bool?)
 
     /// Returns `look` with this edit, edited at `date`.
     func applied(to look: SeriesLookV1, at date: Date) -> SeriesLookV1 {
@@ -1171,15 +1180,16 @@ enum SeriesLookEdit: Hashable, Sendable {
             look.refonted(
                 family: family, postScriptName: postScriptName, instanceWeight: instanceWeight,
                 typeface: typeface, at: date)
-        case .surface(let choice):
-            look.with(choice)
+        case .toggle(let toggle, let choice):
+            look.with(toggle, choice)
         }
     }
 }
 
 extension SeriesLookV1 {
     /// A look for the group `key`, made from `design`'s colors and type, with `design`'s tier
-    /// tokens (`SpineDesignV1.tierTokens`) and cover-edge choice as its `provenance`. The design's
+    /// tokens (`SpineDesignV1.tierTokens`) and reader choices (`SpineToggle`) as its
+    /// `provenance`. The design's
     /// other tokens describe that book's design alone: a look copies no `series-reuse`,
     /// `generated-colors`, or `reader-font` token. A design the reader recolored or set in another
     /// font (`SpineDesignV1.hasReaderEdits`) gives the look the reader's colors and font, so the
@@ -1194,8 +1204,8 @@ extension SeriesLookV1 {
             accentHex: design.accentHex, typeface: design.typeface, weight: design.weight,
             uppercase: design.uppercase, fontFamily: design.fontFamily,
             fontPostScriptName: design.fontPostScriptName, instanceWeight: design.instanceWeight,
-            provenance: SpineDesignV1.lookChoiceProvenance(
-                design.tierTokens.joined(separator: " "), of: design),
+            provenance: SpineDesignV1.provenance(
+                design.tierTokens.joined(separator: " "), withChoicesIn: design.provenance),
             surface: design.surface)
     }
 }
