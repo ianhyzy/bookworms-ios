@@ -250,7 +250,8 @@ extension SpineDesignV1 {
         while joined().count > 80, let other = tokens.firstIndex(where: { !isProtected($0) }) {
             tokens.remove(at: other)
         }
-        let edge = SpineToggle.coverEdge.tokens, dot = SpineToggle.separatorDot.tokens
+        let edge = SpineToggle.coverEdge.tokens
+        let dot = SpineToggle.separatorDot.tokens
         if joined().count > 80, tokens.contains(edge.off) {
             tokens.removeAll(where: isEdgeStyleToken)
         }
