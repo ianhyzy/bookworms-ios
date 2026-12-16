@@ -39,7 +39,7 @@ final class GenerationController {
     /// Whether a user-started run is in progress.
     private(set) var isGenerating = false
     /// The reader's request to design every spine, or one model's spines, anew with the chosen
-    /// model (`redesignAll(madeBy:)`), until a run checks the whole library. Every run until
+    /// model (`redesignAll(madeBy:)`), until a run checks all its books. Every run until
     /// then continues the request (`SpineWorker.reconcile(mode:redesigning:redesigningLibrary:)`),
     /// so a run that pauses or stops, in the app or in the background, leaves the rest to the
     /// next one, even after a relaunch.
@@ -206,7 +206,7 @@ final class GenerationController {
     }
 
     /// Runs the worker with the library redesign in progress, if any, and ends the redesign once
-    /// a run has checked the whole library, or once the reader chose Apple's models, which never
+    /// a run has checked all its books, or once the reader chose Apple's models, which never
     /// redesign the library.
     private func reconcile(
         mode: RunMode, redesigning: (bookID: Int, remakesLook: Bool)? = nil
