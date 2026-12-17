@@ -261,7 +261,7 @@ final class OneAccountTests: XCTestCase {
         try await database.put(
             SeriesLinkV1(
                 version: 1, accountID: "10", bookID: 1, linkedSeriesID: 6, standsAlone: false,
-                ownLook: false, chosenAt: synced),
+                ownLook: false, matchSeries: true, chosenAt: synced),
             type: "SeriesLinkV1",
             name: CloudContract.seriesLinkRecordName(accountID: "10", bookID: 1))
         // The old account's link puts the book in series 6, whose look is copied too.
@@ -301,6 +301,7 @@ final class OneAccountTests: XCTestCase {
         let link = try await payload(
             CloudContract.seriesLinkRecordName(accountID: "20", bookID: 1))
         XCTAssertEqual(link?["linkedSeriesID"] as? Int, 6)
+        XCTAssertEqual(link?["matchSeries"] as? Bool, true)
         let look = try await payload(
             CloudContract.seriesLookRecordName(accountID: "20", key: linkedKey))
         XCTAssertEqual(look?["accountID"] as? String, "20")

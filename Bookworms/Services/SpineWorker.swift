@@ -421,6 +421,11 @@ actor SpineWorker {
     private let designBook: DesignBook
     /// Waits between a book's retries (`newDesign`); tests pass their own.
     private let sleep: @Sendable (Duration) async throws -> Void
+    /// Reads this device's **Match series spines** default (`AppModel.matchSeriesSpinesKey`).
+    /// Tests pass their own so runs don't depend on user defaults.
+    private let matchSeriesSpines: @Sendable () -> Bool
+    /// The **Match series spines** default captured at the start of the active pass.
+    private var passMatchesSeries = false
     // One session per network policy for the worker's lifetime: a URLSession lives until it is
     // invalidated, so a downloader per run would leak one.
     private let covers: CoverDownloader
@@ -548,11 +553,15 @@ actor SpineWorker {
         ledger: WorkLedger = WorkLedger(), analyzer: BookAnalyzer = BookAnalyzer(),
         covers: CoverDownloader = CoverDownloader(), modelStatus: ModelStatus? = nil,
         fallbackStatus: ModelStatus? = nil, designBook: DesignBook? = nil,
+        matchSeriesSpines: @escaping @Sendable () -> Bool = {
+            UserDefaults.standard.bool(forKey: AppModel.matchSeriesSpinesKey)
+        },
         sleep: @escaping @Sendable (Duration) async throws -> Void = {
             try await Task.sleep(for: $0)
         }
     ) {
         self.sleep = sleep
+        self.matchSeriesSpines = matchSeriesSpines
         self.store = store
         self.ledger = ledger
         self.analyzer = analyzer
@@ -738,14 +747,20 @@ actor SpineWorker {
     /// design, and if so, whether its group's `look` follows (`SeriesLookV1.remade(from:at:)`);
     /// `nil` leaves the book to the tier rule.
     ///
-    /// The request must cover the design and, in a look group, the look
-    /// (`LibraryRedesign.covers(_:)`). A series copy is never designed anew. In a look group only
-    /// the look's source book is, and the group's other books then copy the remade look; a copy
-    /// the reader edited keeps its edits (`BookAnalyzer.refreshedCopy(of:from:book:workItemHash:)`).
+    /// The request must cover the design and, in an active look group, the look
+    /// (`LibraryRedesign.covers(_:)`). In an active look group (`inLookGroup || look != nil`),
+    /// a series copy is never redesigned on its own — even if no `SeriesLookV1` exists yet —
+    /// and when a look exists, only its source book is redesigned so the group's other books
+    /// copy the remade look; a copy the reader edited keeps its edits
+    /// (`BookAnalyzer.refreshedCopy(of:from:book:workItemHash:)`). Outside a look group, any
+    /// covered design — including an earlier series copy — is redesigned on its own.
     static func redesignsAll(
-        _ saved: SpineDesignV1, look: SeriesLookV1?, bookID: Int, for request: LibraryRedesign
+        _ saved: SpineDesignV1, look: SeriesLookV1?, inLookGroup: Bool = false, bookID: Int,
+        for request: LibraryRedesign
     ) -> Bool? {
-        guard request.covers(saved), !saved.isSeriesReuse else { return nil }
+        guard request.covers(saved) else { return nil }
+        guard inLookGroup || look != nil else { return false }
+        guard !saved.isSeriesReuse else { return nil }
         guard let look else { return false }
         guard look.sourceBookID == bookID, request.covers(look) else { return nil }
         return true
@@ -762,6 +777,7 @@ actor SpineWorker {
         checkedBooks = []
         lookGroups = [:]
         looks = [:]
+        passMatchesSeries = matchSeriesSpines()
         publish()
         do {
             guard let context = try await store.loadWork() else {
@@ -774,7 +790,8 @@ actor SpineWorker {
             }
             let accountID = context.accountID
             try await ledger.useCloudUser(context.cloudUserRecordName)
-            lookGroups = SeriesDesigns.lookGroups(context.books)
+            lookGroups = SeriesDesigns.lookGroups(
+                context.books, matchSeriesSpines: passMatchesSeries)
             let books = context.books.filter { !$0.coverCandidates.isEmpty }
             try await ledger.retain(Set(books.map { Self.recordName(accountID, $0) }))
             // The status read sends no model request. It comes before the queue so that a better
@@ -793,7 +810,8 @@ actor SpineWorker {
                     total: request.books.intersection(books.map(\.id)).count)
                 tallyBatch()
             }
-            var queue = SeriesDesigns.sourceFirst(checksAll ? books : work.queue)
+            var queue = SeriesDesigns.sourceFirst(
+                checksAll ? books : work.queue, matchSeriesSpines: passMatchesSeries)
             if let redesign, let book = books.first(where: { $0.id == redesign.bookID }) {
                 queue.removeAll { $0.id == book.id }
                 queue.insert(book, at: 0)
@@ -830,7 +848,7 @@ actor SpineWorker {
             // A look group's books take turns, in the queue's rank order, so the group's first
             // design decides its look (`saveLook`) before the next book reads it.
             let groups = queue.reduce(into: [Int: SeriesLookKey]()) { groups, book in
-                if book.seriesLink?.ownLook != true {
+                if SeriesDesigns.matchesSeries(link: book.seriesLink, default: passMatchesSeries) {
                     groups[book.id] = SeriesDesigns.lookKey(of: book, link: book.seriesLink)
                 }
             }
@@ -1158,10 +1176,13 @@ actor SpineWorker {
         var redesign = redesign
         // A book requeued after a tier change is decided again at the new tier.
         libraryRedesigns[book.id] = nil
+        let inLookGroup =
+            SeriesDesigns.matchesSeries(link: book.seriesLink, default: passMatchesSeries)
+            && SeriesDesigns.lookKey(of: book, link: book.seriesLink) != nil
         if redesign == nil, let request = libraryRedesign, redesignsLibrary(at: runTier),
             let saved,
             let remakesLook = Self.redesignsAll(
-                saved, look: savedLook, bookID: book.id, for: request)
+                saved, look: savedLook, inLookGroup: inLookGroup, bookID: book.id, for: request)
         {
             redesign = (book.id, remakesLook)
             libraryRedesigns[book.id] = remakesLook
@@ -1636,10 +1657,10 @@ actor SpineWorker {
         }
     }
 
-    /// Returns the series look `book` draws: its look group's saved look, unless its link keeps
-    /// its own look.
+    /// Returns the series look `book` draws: its look group's saved look, when `book` matches its
+    /// series' spine (`SeriesDesigns.matchesSeries(link:default:)`).
     private func seriesLook(for book: CloudBook, accountID: String) async throws -> SeriesLookV1? {
-        guard book.seriesLink?.ownLook != true,
+        guard SeriesDesigns.matchesSeries(link: book.seriesLink, default: passMatchesSeries),
             let key = SeriesDesigns.lookKey(of: book, link: book.seriesLink)
         else { return nil }
         if let known = looks[key] { return known }
@@ -1671,8 +1692,8 @@ actor SpineWorker {
         from design: SpineDesignV1, for book: CloudBook, replacing: Bool,
         standIn: SpineDesignV1? = nil
     ) async {
-        // `design(for:...)` looked up the group's look, unless the book keeps its own look.
-        guard book.seriesLink?.ownLook != true,
+        // `design(for:...)` looked up the group's look, when the book matches its series' spine.
+        guard SeriesDesigns.matchesSeries(link: book.seriesLink, default: passMatchesSeries),
             let key = SeriesDesigns.lookKey(of: book, link: book.seriesLink),
             let saved = looks[key]
         else { return }
@@ -1791,7 +1812,7 @@ actor SpineWorker {
     private func storedSeriesDesign(
         for book: CloudBook, context: WorkContext
     ) async throws -> SpineDesignV1? {
-        guard book.seriesLink?.ownLook != true,
+        guard SeriesDesigns.matchesSeries(link: book.seriesLink, default: passMatchesSeries),
             let key = SeriesDesigns.lookKey(of: book, link: book.seriesLink)
         else { return nil }
         // Every earlier book in the group, usable or not, decides which of them are roots.
@@ -1811,7 +1832,10 @@ actor SpineWorker {
                 designs[mate.id] = design
             }
         }
-        let source = SeriesDesigns.sources(of: earlier + [book]) { designs[$0.id] != nil }[book.id]
+        let source =
+            SeriesDesigns.sources(
+                of: earlier + [book], matchSeriesSpines: passMatchesSeries
+            ) { designs[$0.id] != nil }[book.id]
         return source.flatMap { designs[$0] }
     }
 

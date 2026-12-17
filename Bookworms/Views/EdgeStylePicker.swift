@@ -8,8 +8,7 @@ import SwiftUI
 /// check marks the reader's pick, and a pick saves at once (`AppModel.setEdgeStyle(_:for:)`)
 /// and leaves the picker open, as the font picker does. A series' volumes share their automatic
 /// style, so for a book that shares its series' design, Automatic reads "Matches series", and
-/// the styles' footer says a pick applies to this book only, in the words of the card's
-/// **Changes apply to** choice.
+/// the styles' footer says a pick applies to this book only.
 struct EdgeStylePicker: View {
     /// The book as its details showed it. The picker shows the library's current copy, so a saved
     /// pick appears at once.
