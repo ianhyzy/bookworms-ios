@@ -71,7 +71,7 @@ final class AppModelTests: XCTestCase {
         let suite = "bookworms-appmodel-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.set(true, forKey: AppModel.matchSeriesSpinesKey)
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
         return defaults
     }
 

@@ -1104,7 +1104,7 @@ final class SpineColorsTests: XCTestCase {
         } else {
             let suite = "bookworms-series-defaults-\(UUID().uuidString)"
             let created = UserDefaults(suiteName: suite)!
-            addTeardownBlock { created.removePersistentDomain(forName: suite) }
+            addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
             if matchSeriesSpines {
                 created.set(true, forKey: AppModel.matchSeriesSpinesKey)
             }
@@ -1124,7 +1124,7 @@ final class SpineColorsTests: XCTestCase {
     func testSeriesMatchingIsOptInByDefaultAndGlobalToggleRestoresSeriesFirst() async throws {
         let suite = "bookworms-series-toggle-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
 
         let first = seriesBook(1, position: 1)
         let second = seriesBook(2, position: 2)
