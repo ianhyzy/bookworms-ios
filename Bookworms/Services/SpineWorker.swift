@@ -55,6 +55,9 @@ struct WorkerSnapshot: Sendable, Codable {
     /// The library redesign this run continues, counted over the books it covers; `nil` for a
     /// run without one, or one whose redesign waits for its model.
     var batch: RedesignBatch?
+    /// Whether the pass checks books outside the library redesign's batch, such as new books or
+    /// the reader's **Redesign spine** book, so the tally names the book it checks.
+    var checksOtherBooks = false
 
     // The model status is read fresh, and a saved snapshot describes a finished run.
     private enum CodingKeys: String, CodingKey {
@@ -179,8 +182,9 @@ extension WorkerSnapshot {
     /// The run's tally so far, without zero entries: new designs, series copies, designs that
     /// stay, failures, and once the run stops, the books left.
     ///
-    /// A library redesign's tally counts its own books instead (`RedesignBatch`). While it runs,
-    /// it also names the book the pass checks, so a bar that waits on other books shows why.
+    /// A library redesign's tally counts its own books instead (`RedesignBatch`). While it runs
+    /// alongside other books' checks (`checksOtherBooks`), it also names the book the pass
+    /// checks, so a bar that waits on other books shows why.
     var tally: [String] {
         guard startedAt != nil else { return [] }
         let done = completed + failed
@@ -189,7 +193,7 @@ extension WorkerSnapshot {
             !isRunning && queue > 0 ? "\(queue) left" : nil,
         ]
         if let batch {
-            let checking = isRunning && queue > 0
+            let checking = isRunning && checksOtherBooks && queue > 0
             return
                 ([
                     checking ? "Checking \(done + 1) of \(done + queue) books" : nil,
@@ -284,10 +288,8 @@ extension WorkerSnapshot {
             case "redesigning":
                 sample.isRunning = true
                 sample.phase = designingPhase
-                sample.completed = 67
-                sample.designed = 9
-                sample.fromSeries = 3
-                sample.queue = 461
+                sample.completed = 12
+                sample.queue = 211
                 sample.batch?.checked = 12
                 sample.batch?.redesigned = 12
                 sample.durations = Array(repeating: 2, count: 40)
@@ -616,9 +618,11 @@ actor SpineWorker {
     /// for the next run.
     ///
     /// With `redesigningLibrary`, the reader's **Redesign all spines** or one model's redesign
-    /// from **Saved designs**, when the chosen model designs, the run checks every book with a
-    /// cover and designs anew each design the request covers: made before it, by the model it
-    /// names if any, and not customized by the reader (`redesignsAll(_:look:bookID:for:)`).
+    /// from **Saved designs**, when the chosen model designs, the run checks the request's books
+    /// (`LibraryRedesign.books`) still in the library, then the books any run would check, and
+    /// designs anew each design the request covers: made before it, by the model it names if
+    /// any, and not customized by the reader (`redesignsAll(_:look:bookID:for:)`). A book that
+    /// the request didn't list, such as one added since, gets only the ordinary check.
     /// Those books claim their designs as on any run, so two devices redesigning the library
     /// don't both design a book; a design another device made after the date counts as done. When another model designs, the redesign never falls back to
     /// it: the run designs as any other would and says that the redesign waits
@@ -801,22 +805,25 @@ actor SpineWorker {
             let work = await Self.work(
                 books, accountID: accountID, ledger: ledger, tier: model.tier,
                 upgradeTier: upgradeTier)
-            // A library redesign checks every book; `design` decides which it designs anew. Its
-            // progress counts the books it covers in this library.
-            let checksAll = redesignsLibrary(at: model.tier)
-            if checksAll, let request = libraryRedesign {
-                snapshot.batch = RedesignBatch(
-                    madeBy: request.madeBy,
-                    total: request.books.intersection(books.map(\.id)).count)
+            // A library redesign checks its own books first, then the ordinary work, which this
+            // run would otherwise leave for the next one; `design` decides which it designs anew.
+            // Its progress counts its books in this library.
+            var batch: [CloudBook] = []
+            if redesignsLibrary(at: model.tier), let request = libraryRedesign {
+                batch = books.filter { request.books.contains($0.id) }
+                snapshot.batch = RedesignBatch(madeBy: request.madeBy, total: batch.count)
                 tallyBatch()
             }
+            let batchIDs = Set(batch.map(\.id))
             var queue = SeriesDesigns.sourceFirst(
-                checksAll ? books : work.queue, matchSeriesSpines: passMatchesSeries)
+                batch + work.queue.filter { !batchIDs.contains($0.id) },
+                matchSeriesSpines: passMatchesSeries)
             if let redesign, let book = books.first(where: { $0.id == redesign.bookID }) {
                 queue.removeAll { $0.id == book.id }
                 queue.insert(book, at: 0)
             }
             snapshot.queue = queue.count
+            snapshot.checksOtherBooks = queue.contains { !batchIDs.contains($0.id) }
             guard !queue.isEmpty else {
                 // Waiting upgrades keep the model's stop and its retry date, such as the quota
                 // reset, so the charging task runs again then.

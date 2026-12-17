@@ -823,6 +823,10 @@ final class GenerationTests: XCTestCase {
         XCTAssertEqual(run.headline, "Redesigning Google Gemini (gemini-3.8-flash) spines")
         XCTAssertEqual(run.batchProgressText, "18 of 30 spines")
         XCTAssertEqual(
+            run.tally, ["12 redesigned", "6 unchanged", "2 new designs"],
+            "A run of the batch alone names no book count")
+        run.checksOtherBooks = true
+        XCTAssertEqual(
             run.tally,
             ["Checking 21 of 25 books", "12 redesigned", "6 unchanged", "2 new designs"])
 
@@ -2557,6 +2561,89 @@ final class GenerationTests: XCTestCase {
         XCTAssertEqual(stored[7]?.tier, .backup, "The chosen model replaced the old design")
         XCTAssertEqual(stored[8], since, "A design made since the request stays")
         XCTAssertEqual(stored[9], customized, "A customized spine stays")
+    }
+
+    /// A library redesign of one model's spines checks only the books its request lists, not the
+    /// rest of the library, and its progress shows no library count. A book that an ordinary run
+    /// would check joins the run, and the progress then names the book the run checks.
+    func testRedesignChecksOnlyItsBooksAndTheDueOnes() async throws {
+        let books = [7, 8, 9].map { LocalRun.book($0, cover: CoverStub.numbered($0)) }
+        let hash = String(repeating: "c", count: 64)
+        let designs = books.map { LocalRun.design(for: $0, coverHash: hash) }
+        // A run whose ledger checked `books` at the backup tier, so none is due.
+        func checked(_ library: [CloudBook]) async throws -> LocalRun {
+            let run = try LocalRun(books: library, designs: designs)
+            try await run.ledger.useCloudUser("local")
+            for book in books {
+                try await run.ledger.recordSuccess(
+                    recordName: LocalRun.recordName(book.id),
+                    workItemHash: LocalRun.workHash(book), tier: .backup,
+                    defaultCover: book.defaultCover)
+            }
+            return run
+        }
+        let run = try await checked(books)
+        defer { run.remove() }
+        let designBook: SpineWorker.DesignBook = { book, accountID, workItemHash, cover, model in
+            LocalRun.design(
+                of: book, accountID: accountID, workItemHash: workItemHash, cover: cover,
+                model: model)
+        }
+        var redesign = LibraryRedesign(before: Date())
+        redesign.books = [7]
+
+        let worker = run.worker(status: .backupStub, designBook: designBook)
+        let checkedAll = await worker.reconcile(mode: .foreground, redesigningLibrary: redesign)
+        let statuses = await LocalRun.updates(of: worker).statuses
+        XCTAssertTrue(checkedAll, "The run checked every book the request lists")
+        XCTAssertEqual(statuses.last?.completed, 1, "Only the request's book was checked")
+        XCTAssertEqual(
+            statuses.last?.batch,
+            RedesignBatch(madeBy: nil, total: 1, checked: 1, redesigned: 1))
+        XCTAssertFalse(statuses.contains { $0.tally.contains { $0.hasPrefix("Checking") } })
+        let stored = try run.stored()
+        XCTAssertEqual(stored[7]?.tier, .backup, "The request's book was redesigned")
+        XCTAssertEqual(stored[8], designs[1], "A book outside the request stays")
+
+        // Book 9's metadata changed, so any run would check it.
+        let renamed = LocalRun.book(
+            9, title: "The Lantern Keeper Returns", cover: CoverStub.numbered(9))
+        let due = try await checked([books[0], books[1], renamed])
+        defer { due.remove() }
+        let alongside = due.worker(status: .backupStub, designBook: designBook)
+        await alongside.reconcile(mode: .foreground, redesigningLibrary: redesign)
+        let dueStatuses = await LocalRun.updates(of: alongside).statuses
+        XCTAssertEqual(dueStatuses.last?.completed, 2, "The due book joined the run")
+        XCTAssertTrue(dueStatuses.contains { $0.tally.contains("Checking 1 of 2 books") })
+    }
+
+    /// A library redesign that stops before its books are checked reports so, and the same
+    /// request's next run checks them.
+    func testUnfinishedRedesignContinuesInTheNextRun() async throws {
+        let books = [7, 8].map { LocalRun.book($0, cover: CoverStub.numbered($0)) }
+        let hash = String(repeating: "c", count: 64)
+        let run = try LocalRun(
+            books: books, designs: books.map { LocalRun.design(for: $0, coverHash: hash) })
+        defer { run.remove() }
+        var redesign = LibraryRedesign(before: Date())
+        redesign.books = [7, 8]
+        let stopped = run.worker(
+            status: .backupStub, designBook: { _, _, _, _, _ in throw CKError(.zoneBusy) })
+        let stoppedAll = await stopped.reconcile(mode: .foreground, redesigningLibrary: redesign)
+        XCTAssertFalse(stoppedAll, "A stopped run leaves the request for the next run")
+
+        let next = run.worker(
+            status: .backupStub,
+            designBook: { book, accountID, workItemHash, cover, model in
+                LocalRun.design(
+                    of: book, accountID: accountID, workItemHash: workItemHash, cover: cover,
+                    model: model)
+            })
+        let checkedAll = await next.reconcile(mode: .foreground, redesigningLibrary: redesign)
+        let status = await LocalRun.updates(of: next).statuses.last
+        XCTAssertTrue(checkedAll, "The next run finished the request")
+        XCTAssertEqual(
+            status?.batch, RedesignBatch(madeBy: nil, total: 2, checked: 2, redesigned: 2))
     }
 
     /// A library redesign only uses a provider's cloud model, never Apple's: at Private Cloud
