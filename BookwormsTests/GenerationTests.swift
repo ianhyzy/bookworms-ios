@@ -1317,7 +1317,8 @@ final class GenerationTests: XCTestCase {
             let source = LocalRun.design(
                 for: first, coverHash: String(repeating: "d", count: 64),
                 provenance: sourceAwaitsFont ? "model:local font:system" : "model:local")
-            let run = try LocalRun(books: [first, second], designs: [source, awaiting])
+            let run = try LocalRun(
+                books: [first, second], designs: [source, awaiting], matchSeriesSpines: true)
             defer { run.remove() }
             // The source's check is current, so the run checks only the second book.
             try await run.ledger.useCloudUser("local")
@@ -1374,7 +1375,8 @@ final class GenerationTests: XCTestCase {
             oldCopy(books[2], provenance: "series-reuse:7 \(gemini)"),
             LocalRun.design(for: books[3], coverHash: copyCover, provenance: "model:local"),
         ]
-        let run = try LocalRun(books: books, designs: designs, looks: [look])
+        let run = try LocalRun(
+            books: books, designs: designs, looks: [look], matchSeriesSpines: true)
         defer { run.remove() }
         let stub = DesignStub(delay: .zero)
         let (statuses, saved) = await run.run(status: .backupStub, stub: stub)
@@ -1421,7 +1423,8 @@ final class GenerationTests: XCTestCase {
             generatedAt: Date(timeIntervalSince1970: 1_000_000), backgroundHex: "#40FFC0",
             foregroundHex: "#000000", accentHex: "#204080", typeface: "sans", weight: 400,
             uppercase: false, provenance: "series-reuse:7 model:local")
-        let run = try LocalRun(books: books, designs: [source, stale], looks: [look])
+        let run = try LocalRun(
+            books: books, designs: [source, stale], looks: [look], matchSeriesSpines: true)
         defer { run.remove() }
         let local = LocalSpineStore(folder: run.folder)
         let colors = SpineColors(
@@ -1554,7 +1557,8 @@ final class GenerationTests: XCTestCase {
                         coverHash: String(repeating: "c", count: 64),
                         generatedAt: Date(timeIntervalSince1970: 1_000_000)))
             }
-        let run = try LocalRun(books: books, designs: [fontless] + copies, looks: [look])
+        let run = try LocalRun(
+            books: books, designs: [fontless] + copies, looks: [look], matchSeriesSpines: true)
         defer { run.remove() }
         try await run.ledger.useCloudUser("local")
         for copy in copies {
@@ -1603,7 +1607,8 @@ final class GenerationTests: XCTestCase {
                         coverHash: String(repeating: "c", count: 64),
                         generatedAt: Date(timeIntervalSince1970: 1_000_000)))
             }
-        let run = try LocalRun(books: books, designs: [fontless] + copies, looks: [look])
+        let run = try LocalRun(
+            books: books, designs: [fontless] + copies, looks: [look], matchSeriesSpines: true)
         defer { run.remove() }
         // The copies' checks are current, so the run checks only the look's source book.
         try await run.ledger.useCloudUser("local")
@@ -1648,7 +1653,8 @@ final class GenerationTests: XCTestCase {
             design: chosen, key: key, createdAt: Date(timeIntervalSince1970: 1_000_000)
         )
         .with(.coverEdge, true)
-        let run = try LocalRun(books: [book], designs: [chosen], looks: [look])
+        let run = try LocalRun(
+            books: [book], designs: [chosen], looks: [look], matchSeriesSpines: true)
         defer { run.remove() }
         let (statuses, _) = await run.run(status: .backupStub, stub: DesignStub(delay: .zero))
 
@@ -1678,7 +1684,8 @@ final class GenerationTests: XCTestCase {
         let look = SeriesLookV1(
             design: lettered, key: try XCTUnwrap(SeriesDesigns.lookKey(of: source, link: nil)),
             createdAt: Date(timeIntervalSince1970: 1_000_000))
-        let run = try LocalRun(books: [source, later], designs: [lettered], looks: [look])
+        let run = try LocalRun(
+            books: [source, later], designs: [lettered], looks: [look], matchSeriesSpines: true)
         defer { run.remove() }
         let (status, saved) = try await run.run()
 
@@ -1695,7 +1702,7 @@ final class GenerationTests: XCTestCase {
     /// from its own design.
     func testADesignAnotherDeviceSavedFirstIsTheOneTheRunKeeps() async throws {
         let book = LocalRun.book(7, cover: CoverStub.numbered(7), series: 501, position: 1)
-        let run = try LocalRun(books: [book], designs: [])
+        let run = try LocalRun(books: [book], designs: [], matchSeriesSpines: true)
         defer { run.remove() }
         let theirs = LocalRun.design(
             for: book, coverHash: String(repeating: "e", count: 64),
@@ -1756,7 +1763,7 @@ final class GenerationTests: XCTestCase {
         ]
         let stub = DesignStub(
             delay: .milliseconds(150), failures: [5: CompanionError.invalidDesign])
-        let run = try LocalRun(books: books, designs: [])
+        let run = try LocalRun(books: books, designs: [], matchSeriesSpines: true)
         defer { run.remove() }
         let (statuses, saved) = await run.run(status: .backupStub, stub: stub)
 
@@ -2706,6 +2713,100 @@ final class GenerationTests: XCTestCase {
         XCTAssertNil(
             SpineWorker.redesignsAll(saved, look: recoloredAfter, bookID: 7, for: request),
             "The reader's colors after the remake stay")
+        // Outside a look group (Match series spines off), an earlier series-reuse copy is
+        // redesigned on its own; inside a look group, it still copies the remade look.
+        let copy = LocalRun.design(
+            for: book, coverHash: hash, provenance: "series-reuse:7 model:local")
+        XCTAssertEqual(
+            SpineWorker.redesignsAll(copy, look: nil, bookID: 8, for: request), false)
+        XCTAssertNil(
+            SpineWorker.redesignsAll(copy, look: nil, inLookGroup: true, bookID: 8, for: request),
+            "A series copy in an active look group without a saved look is still not redesigned")
+        XCTAssertNil(
+            SpineWorker.redesignsAll(copy, look: look, bookID: 7, for: request))
+    }
+
+    /// With **Match series spines** on, unset siblings share their series look while a book with
+    /// an explicit per-book opt-out (`matchSeries == false, ownLook == true`) still designs from
+    /// its own cover.
+    func testGlobalMatchSeriesSpinesRespectsPerBookOptOut() async throws {
+        let books = [
+            LocalRun.book(
+                30, title: "Series One", cover: CoverStub.numbered(30), series: 503, position: 1),
+            LocalRun.book(
+                31, title: "Opted Out Two", cover: CoverStub.numbered(31), series: 503, position: 2
+            ),
+            LocalRun.book(
+                32, title: "Series Three", cover: CoverStub.numbered(32), series: 503, position: 3),
+        ]
+        let optOut = SeriesLinkV1(
+            version: 1, accountID: LocalRun.accountID, bookID: 31, standsAlone: false,
+            ownLook: true, matchSeries: false, chosenAt: Date(timeIntervalSince1970: 1_000_000))
+        let run = try LocalRun(
+            books: books, designs: [], links: [optOut], matchSeriesSpines: true)
+        defer { run.remove() }
+        let stub = DesignStub(delay: .zero)
+        let (statuses, _) = await run.run(status: .backupStub, stub: stub)
+
+        let status = try XCTUnwrap(statuses.last)
+        XCTAssertEqual(status.failed, 0)
+        XCTAssertEqual(status.designed, 2, "Series One and Opted Out Two design from own covers")
+        XCTAssertEqual(status.fromSeries, 1, "Series Three copies Series One's look")
+        let started = await stub.started
+        XCTAssertEqual(Set(started), [30, 31])
+        let stored = try run.stored()
+        XCTAssertFalse(stored[31]?.isSeriesReuse == true)
+        XCTAssertEqual(stored[32]?.provenance, "series-reuse:30 model:custom/stub")
+    }
+
+    /// By default (**Match series spines** off), series books design from their own covers with
+    /// no series-reuse copying and no created looks, while opted-in books (`matchSeries == true`)
+    /// share a look and existing `series-reuse` designs stay without backfilling.
+    func testDefaultRunsDesignEachBookIndividuallyAndRespectPerBookOptIn() async throws {
+        let books = [
+            LocalRun.book(
+                20, title: "Opted One", cover: CoverStub.numbered(20), series: 501, position: 1),
+            LocalRun.book(
+                21, title: "Opted Two", cover: CoverStub.numbered(21), series: 501, position: 2),
+            LocalRun.book(
+                22, title: "Unset Three", cover: CoverStub.numbered(22), series: 501, position: 3),
+            LocalRun.book(
+                23, title: "Existing Reuse", cover: CoverStub.numbered(23), series: 502, position: 2
+            ),
+        ]
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let links = [20, 21]
+            .map {
+                SeriesLinkV1(
+                    version: 1, accountID: LocalRun.accountID, bookID: $0, standsAlone: false,
+                    ownLook: false, matchSeries: true, chosenAt: now)
+            }
+        let existingReuse = LocalRun.design(
+            for: books[3], coverHash: String(repeating: "c", count: 64),
+            provenance: "series-reuse:99 model:google/gemini-3.8-flash")
+        let run = try LocalRun(books: books, designs: [existingReuse], links: links)
+        defer { run.remove() }
+        let stub = DesignStub(delay: .zero)
+        let (statuses, _) = await run.run(status: .backupStub, stub: stub)
+
+        let status = try XCTUnwrap(statuses.last)
+        XCTAssertEqual(status.failed, 0)
+        XCTAssertEqual(status.completed, 4)
+        XCTAssertEqual(status.designed, 2, "Opted One and Unset Three design from their own covers")
+        XCTAssertEqual(status.fromSeries, 1, "Opted Two copies Opted One's series look")
+        let started = await stub.started
+        XCTAssertEqual(Set(started), [20, 22])
+        let stored = try run.stored()
+        XCTAssertEqual(stored[21]?.provenance, "series-reuse:20 model:custom/stub")
+        XCTAssertFalse(stored[22]?.isSeriesReuse == true)
+        XCTAssertEqual(
+            stored[23], existingReuse, "Existing series-reuse design stays without backfill")
+        let key501 = try XCTUnwrap(SeriesDesigns.lookKey(of: books[0], link: nil))
+        let key502 = try XCTUnwrap(SeriesDesigns.lookKey(of: books[3], link: nil))
+        let savedLooks = try await LocalSpineStore(folder: run.folder)
+            .seriesLooks(accountID: LocalRun.accountID, keys: [key501, key502])
+        XCTAssertNotNil(savedLooks[key501], "Opted-in series creates a look")
+        XCTAssertNil(savedLooks[key502], "Unset series creates no look")
     }
 
     /// **Redesign hand-edited books** makes a library redesign design anew the designs and
@@ -3179,7 +3280,7 @@ final class GenerationTests: XCTestCase {
     func testAStandInsRedoUpgradesTheLookMadeFromIt() async throws {
         let book = LocalRun.book(7, cover: CoverStub.numbered(7), series: 501, position: 1)
         let key = try XCTUnwrap(SeriesDesigns.lookKey(of: book, link: nil))
-        let run = try LocalRun(books: [book], designs: [])
+        let run = try LocalRun(books: [book], designs: [], matchSeriesSpines: true)
         defer { run.remove() }
         let pcc = ModelStatus(
             tier: .privateCloudCompute, isAvailable: true, unavailableReason: nil,
@@ -3206,7 +3307,7 @@ final class GenerationTests: XCTestCase {
         var looks = try await local.seriesLooks(accountID: LocalRun.accountID, keys: [key])
         XCTAssertNil(looks[key], "The stand-in decided no look")
         let caughtUp = SeriesDesigns.missingLooks(
-            books: [book], designs: [7: standIn], looks: [:], now: Date())
+            books: [book], designs: [7: standIn], looks: [:], matchSeriesSpines: true, now: Date())
         XCTAssertEqual(caughtUp.count, 1)
         for look in caughtUp { _ = try await local.createLook(look) }
 
@@ -3223,7 +3324,7 @@ final class GenerationTests: XCTestCase {
     func testAStandInsRedoKeepsALookEditedDuringIt() async throws {
         let book = LocalRun.book(7, cover: CoverStub.numbered(7), series: 501, position: 1)
         let key = try XCTUnwrap(SeriesDesigns.lookKey(of: book, link: nil))
-        let run = try LocalRun(books: [book], designs: [])
+        let run = try LocalRun(books: [book], designs: [], matchSeriesSpines: true)
         defer { run.remove() }
         let pcc = ModelStatus(
             tier: .privateCloudCompute, isAvailable: true, unavailableReason: nil,
@@ -3255,7 +3356,8 @@ final class GenerationTests: XCTestCase {
         let standIn = try XCTUnwrap(try run.stored()[7])
         let caughtUp = try XCTUnwrap(
             SeriesDesigns.missingLooks(
-                books: [book], designs: [7: standIn], looks: [:], now: Date()
+                books: [book], designs: [7: standIn], looks: [:], matchSeriesSpines: true,
+                now: Date()
             )
             .first)
         let look = try await local.createLook(caughtUp)
@@ -3298,7 +3400,7 @@ final class GenerationTests: XCTestCase {
             ),
         ]
         for (name, variant) in variants {
-            let run = try LocalRun(books: [book], designs: [])
+            let run = try LocalRun(books: [book], designs: [], matchSeriesSpines: true)
             defer { run.remove() }
             let local = LocalSpineStore(folder: run.folder)
             func backupRun(reaches: Bool) async -> [ModelTier] {
@@ -3323,7 +3425,8 @@ final class GenerationTests: XCTestCase {
             let standIn = try XCTUnwrap(try run.stored()[7])
             let caughtUp = try XCTUnwrap(
                 SeriesDesigns.missingLooks(
-                    books: [book], designs: [7: standIn], looks: [:], now: Date()
+                    books: [book], designs: [7: standIn], looks: [:], matchSeriesSpines: true,
+                    now: Date()
                 )
                 .first)
             let look = try await local.createLook(variant(caughtUp))
@@ -3345,7 +3448,7 @@ final class GenerationTests: XCTestCase {
         defer { SpineDesigner.forgetRejection() }
         let book = LocalRun.book(7, cover: CoverStub.numbered(7), series: 501, position: 1)
         let key = try XCTUnwrap(SeriesDesigns.lookKey(of: book, link: nil))
-        let run = try LocalRun(books: [book], designs: [])
+        let run = try LocalRun(books: [book], designs: [], matchSeriesSpines: true)
         defer { run.remove() }
         let local = LocalSpineStore(folder: run.folder)
         let pcc = ModelStatus(
@@ -3370,7 +3473,7 @@ final class GenerationTests: XCTestCase {
         let standIn = try XCTUnwrap(try run.stored()[7])
         XCTAssertEqual(standIn.tier, .privateCloudCompute)
         for look in SeriesDesigns.missingLooks(
-            books: [book], designs: [7: standIn], looks: [:], now: Date())
+            books: [book], designs: [7: standIn], looks: [:], matchSeriesSpines: true, now: Date())
         {
             _ = try await local.createLook(look)
         }
@@ -3446,7 +3549,8 @@ final class GenerationTests: XCTestCase {
         let onDeviceDesign = LocalRun.design(
             for: book, coverHash: String(repeating: "a", count: 64),
             provenance: ModelTier.onDeviceToken)
-        let run = try LocalRun(books: [book], designs: [onDeviceDesign])
+        let run = try LocalRun(
+            books: [book], designs: [onDeviceDesign], matchSeriesSpines: true)
         defer { run.remove() }
         let local = LocalSpineStore(folder: run.folder)
         let look = try await local.createLook(
@@ -3517,7 +3621,8 @@ final class GenerationTests: XCTestCase {
         let onDeviceDesign = LocalRun.design(
             for: book, coverHash: String(repeating: "a", count: 64),
             provenance: ModelTier.onDeviceToken)
-        let run = try LocalRun(books: [book], designs: [onDeviceDesign])
+        let run = try LocalRun(
+            books: [book], designs: [onDeviceDesign], matchSeriesSpines: true)
         defer { run.remove() }
         let local = LocalSpineStore(folder: run.folder)
         let look = try await local.createLook(
@@ -3735,7 +3840,8 @@ final class GenerationTests: XCTestCase {
         let key = try XCTUnwrap(SeriesDesigns.lookKey(of: books[0], link: nil))
         let look = SeriesLookV1(
             design: source, key: key, createdAt: Date(timeIntervalSince1970: 1_000_000))
-        let run = try LocalRun(books: books, designs: [source], looks: [look])
+        let run = try LocalRun(
+            books: books, designs: [source], looks: [look], matchSeriesSpines: true)
         defer { run.remove() }
         let pcc = ModelStatus(
             tier: .privateCloudCompute, isAvailable: true, unavailableReason: nil,
@@ -5056,13 +5162,15 @@ private struct LocalRun {
     static let accountID = "42"
     let folder: URL
     let ledger: WorkLedger
+    let matchSeriesSpines: Bool
 
     /// Saves `books` as a Hardcover snapshot, with `designs`, the reader's `chosen` covers by
-    /// book ID, and series `looks`.
+    /// book ID, series `looks`, and series `links`.
     init(
         books: [CloudBook], designs: [SpineDesignV1], chosen: [Int: URL] = [:],
-        looks: [SeriesLookV1] = []
+        looks: [SeriesLookV1] = [], links: [SeriesLinkV1] = [], matchSeriesSpines: Bool = false
     ) throws {
+        self.matchSeriesSpines = matchSeriesSpines
         folder = FileManager.default.temporaryDirectory
             .appending(path: "bookworms-run-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -5096,6 +5204,16 @@ private struct LocalRun {
         }
         try JSONEncoder().encode(Dictionary(uniqueKeysWithValues: named))
             .write(to: folder.appending(path: "series-looks-v1.json"))
+        if !links.isEmpty {
+            let namedLinks = links.map {
+                (
+                    CloudContract.seriesLinkRecordName(
+                        accountID: Self.accountID, bookID: $0.bookID), $0
+                )
+            }
+            try JSONEncoder().encode(Dictionary(uniqueKeysWithValues: namedLinks))
+                .write(to: folder.appending(path: "series-links-v1.json"))
+        }
     }
 
     static func book(
@@ -5172,6 +5290,7 @@ private struct LocalRun {
             covers: CoverDownloader(protocolClasses: [CoverStub.self]), modelStatus: status,
             fallbackStatus: fallbackStatus,
             designBook: designBook ?? stub?.designBook ?? (designsLocally ? local : nil),
+            matchSeriesSpines: { [matchSeriesSpines] in matchSeriesSpines },
             sleep: sleep ?? { try await Task.sleep(for: $0) })
     }
 

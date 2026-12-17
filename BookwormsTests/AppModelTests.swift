@@ -67,13 +67,21 @@ final class AppModelTests: XCTestCase {
         return folder
     }
 
+    private func matchSeriesDefaults() -> UserDefaults {
+        let suite = "bookworms-appmodel-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.set(true, forKey: AppModel.matchSeriesSpinesKey)
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        return defaults
+    }
+
     @MainActor
     func testEditsSavingAroundAReloadStayAndTheNextEditSaves() async throws {
         // Books 1 and 2 draw their series' look, and book 3 draws its own design.
         let books = [book(1, position: 1), book(2, position: 2), book(3, series: nil)]
         let folder = try previewFolder(books: books, designs: books.map { design(for: $0) })
         let store = HeldStore(local: LocalSpineStore(folder: folder))
-        let model = AppModel(previewFolder: folder, store: store)
+        let model = AppModel(previewFolder: folder, store: store, defaults: matchSeriesDefaults())
         await model.reload()
         XCTAssertNotNil(model.drawnLook(of: books[0]))
 
@@ -115,7 +123,8 @@ final class AppModelTests: XCTestCase {
         let books = [book(1, position: 1), book(2, position: 2)]
         let folder = try previewFolder(books: books, designs: books.map { design(for: $0) })
         let local = LocalSpineStore(folder: folder)
-        let model = AppModel(previewFolder: folder, store: HeldStore(local: local))
+        let model = AppModel(
+            previewFolder: folder, store: HeldStore(local: local), defaults: matchSeriesDefaults())
         await model.reload()
         let look = try XCTUnwrap(model.drawnLook(of: books[0]))
 
@@ -312,17 +321,25 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(SeriesDesigns.styleSeries(of: shown, link: nil)?.id, 9001)
 
         try await model.setSeriesLink(
-            for: shown, linkedSeriesID: 9002, standsAlone: false, ownLook: false)
+            for: shown, linkedSeriesID: 9002, standsAlone: false, matchSeries: nil)
         XCTAssertEqual(model.books.first?.seriesLink?.linkedSeriesID, 9002)
         try await model.setSeriesLink(
-            for: shown, linkedSeriesID: 9001, standsAlone: false, ownLook: false)
+            for: shown, linkedSeriesID: 9001, standsAlone: false, matchSeries: nil)
         XCTAssertNil(model.books.first?.seriesLink, "The default series deletes the link")
         try await model.setSeriesLink(
-            for: shown, linkedSeriesID: 9001, standsAlone: false, ownLook: true)
+            for: shown, linkedSeriesID: 9001, standsAlone: false, matchSeries: false)
         await model.reload()
         let link = try XCTUnwrap(model.books.first?.seriesLink)
         XCTAssertNil(link.linkedSeriesID)
         XCTAssertTrue(link.ownLook)
+        XCTAssertEqual(link.matchSeries, false)
+        try await model.setSeriesLink(
+            for: shown, linkedSeriesID: 9001, standsAlone: false, matchSeries: true)
+        await model.reload()
+        let optedIn = try XCTUnwrap(model.books.first?.seriesLink)
+        XCTAssertNil(optedIn.linkedSeriesID)
+        XCTAssertFalse(optedIn.ownLook)
+        XCTAssertEqual(optedIn.matchSeries, true)
     }
 
     /// Each file in `folders` with its contents, to show that nothing wrote to them.
@@ -360,7 +377,7 @@ final class AppModelTests: XCTestCase {
         try await model.recolor(shown, to: colors("#1A2B3C"))
         try await model.chooseCover(nil, for: shown)
         try await model.setSeriesLink(
-            for: shown, linkedSeriesID: nil, standsAlone: true, ownLook: false)
+            for: shown, linkedSeriesID: nil, standsAlone: true, matchSeries: nil)
         model.apply(design(for: shown, accountID: "example").recolored(colors("#2B1A3C")))
         XCTAssertEqual(model.library?.accountID, "example")
         XCTAssertEqual(model.look(for: shown).background, background)

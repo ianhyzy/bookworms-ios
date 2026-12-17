@@ -43,6 +43,7 @@ struct GenerationView: View {
     }
 
     var body: some View {
+        @Bindable var model = model
         @Bindable var generation = generation
         NavigationStack(path: $path) {
             ScrollViewReader { proxy in
@@ -54,8 +55,9 @@ struct GenerationView: View {
                     }
                     designModel
                     Section {
-                        // Each book's **Spine design** card overrides this for that book.
+                        // Each book's **Spine design** card overrides these for that book.
                         Toggle("Solid cover spines", isOn: solidSpines)
+                        Toggle("Match series spines", isOn: $model.matchSeriesSpines)
                     }
                     Section {
                         Toggle(isOn: $generation.generatesWhileCharging) {

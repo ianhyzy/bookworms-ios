@@ -10,14 +10,16 @@ struct SeriesLookKey: Codable, Hashable, Sendable {
     let group: String
 }
 
-/// Decides which books in a series draw alike, so a series looks alike on the shelf: the same
-/// font, colors, case, and weight, with only the title and thickness changing.
+/// Decides which books in a series draw alike, so opted-in series books look alike on the shelf:
+/// the same font, colors, case, and weight, with only the title and thickness changing.
 ///
-/// Books with one look key (`lookKey(of:link:)`) form a look group. A group's first saved look
-/// (`SeriesLookV1`) decides how its books draw; a book whose link sets `ownLook` draws its own
-/// design instead. Before a group has a look, its books draw the design of the best-ranked book
-/// with one made for it as it is now (`sources(ranked:designs:)`). Each book keeps its own saved
-/// design either way.
+/// By default, each book gets and draws its own spine design. A book joins its series' look group
+/// (`lookKey(of:link:)`) only when `matchesSeries(link:default:)` is `true` — either because the
+/// reader opted the book in (`SeriesLinkV1.matchSeries == true`), or because this device's
+/// **Match series spines** setting is on and the book has not opted out. A group's first saved
+/// look (`SeriesLookV1`) decides how its matching books draw; before a group has a look, its
+/// matching books draw the design of the best-ranked matching book with one made for it as it is
+/// now (`sources(ranked:designs:)`). Each book keeps its own saved design either way.
 ///
 /// Books that draw one design share its font. They letter it in its face only when the face has
 /// glyphs for every one of them (`lettering(of:uppercase:)`); otherwise all of them letter it in
@@ -25,11 +27,19 @@ struct SeriesLookKey: Codable, Hashable, Sendable {
 /// its series' design, or takes another book's, because the shared face lacks a glyph.
 ///
 /// Generation follows the same rules (`SpineWorker`), except that it lends only a design whose
-/// stored font is allowed, so a group's books usually save matching designs anyway. The
-/// Apple TV app mirrors `styleSeries`, `lookKey`, and `subseries`; keep them in step, because the
-/// look key names the look's record, and keys that differ between the apps give one group two
-/// looks. It also mirrors `shownSeries(of:link:)`, so both apps name the same series.
+/// stored font is allowed, so a matching group's books usually save matching designs anyway. The
+/// Apple TV app mirrors `matchesSeries`, `styleSeries`, `lookKey`, and `subseries`; keep them in
+/// step, because the look key names the look's record, and keys that differ between the apps give
+/// one group two looks. It also mirrors `shownSeries(of:link:)`, so both apps name the same
+/// series.
 enum SeriesDesigns {
+    /// Whether a book with `link` matches its series' spine when this device's
+    /// **Match series spines** setting is `matchSeriesSpines`: the link's explicit per-book
+    /// choice (`SeriesLinkV1.seriesStyleChoice`), else `matchSeriesSpines`.
+    static func matchesSeries(link: SeriesLinkV1?, default matchSeriesSpines: Bool = false) -> Bool
+    {
+        link?.seriesStyleChoice ?? matchSeriesSpines
+    }
     /// The series whose look `book` draws, with the book's position in it: the series its link
     /// names, else its shortest series, or `nil` for no series.
     ///
@@ -165,11 +175,13 @@ enum SeriesDesigns {
             && (design.fontPostScriptName.map(BookAnalyzer.allowsFamily) ?? true)
     }
 
-    /// Groups `books` by look key, leaving out books without one and books whose link keeps
-    /// their own look.
-    static func lookGroups(_ books: [CloudBook]) -> [SeriesLookKey: [CloudBook]] {
+    /// Groups `books` by look key, leaving out books without one and books that do not match
+    /// their series' spine (`matchesSeries(link:default:)`).
+    static func lookGroups(
+        _ books: [CloudBook], matchSeriesSpines: Bool = false
+    ) -> [SeriesLookKey: [CloudBook]] {
         var groups: [SeriesLookKey: [CloudBook]] = [:]
-        for book in books where book.seriesLink?.ownLook != true {
+        for book in books where matchesSeries(link: book.seriesLink, default: matchSeriesSpines) {
             if let key = lookKey(of: book, link: book.seriesLink) {
                 groups[key, default: []].append(book)
             }
@@ -177,9 +189,15 @@ enum SeriesDesigns {
         return groups
     }
 
-    /// `lookGroups(_:)` with each group's books in rank order (`ranksBefore(_:_:)`).
-    static func rankedLookGroups(_ books: [CloudBook]) -> [SeriesLookKey: [CloudBook]] {
-        lookGroups(books).mapValues { $0.sorted(by: ranksBefore) }
+    /// `lookGroups(_:matchSeriesSpines:)` with each group's books in rank order
+    /// (`ranksBefore(_:_:)`).
+    static func rankedLookGroups(
+        _ books: [CloudBook], matchSeriesSpines: Bool = false
+    ) -> [SeriesLookKey: [CloudBook]] {
+        lookGroups(books, matchSeriesSpines: matchSeriesSpines)
+            .mapValues {
+                $0.sorted(by: ranksBefore)
+            }
     }
 
     /// Maps each book that draws another book's spine design to that book, its source; a
@@ -191,8 +209,12 @@ enum SeriesDesigns {
     /// their own. Recolor, **Change cover**, and **Redesign spine** on a book act on its source,
     /// which always designs from its own cover. The result doesn't depend on the order of
     /// `books`. `lends` runs on each book until one lends.
-    static func sources(of books: [CloudBook], lends: (CloudBook) -> Bool) -> [Int: Int] {
-        sources(ranked: rankedLookGroups(books).values, lends: lends)
+    static func sources(
+        of books: [CloudBook], matchSeriesSpines: Bool = false, lends: (CloudBook) -> Bool
+    ) -> [Int: Int] {
+        sources(
+            ranked: rankedLookGroups(books, matchSeriesSpines: matchSeriesSpines).values,
+            lends: lends)
     }
 
     /// `sources(of:lends:)` for look groups whose books are already in rank order, as
@@ -232,10 +254,13 @@ enum SeriesDesigns {
 
     /// Returns `queue` with each look group's books in rank order, in the places the group's
     /// books already held, so a run designs a group's source before the books that reuse it.
-    static func sourceFirst(_ queue: [CloudBook]) -> [CloudBook] {
+    static func sourceFirst(
+        _ queue: [CloudBook], matchSeriesSpines: Bool = false
+    ) -> [CloudBook] {
         var ordered = queue
         var groups: [SeriesLookKey: [Int]] = [:]
-        for index in queue.indices where queue[index].seriesLink?.ownLook != true {
+        for index in queue.indices
+        where matchesSeries(link: queue[index].seriesLink, default: matchSeriesSpines) {
             if let key = lookKey(of: queue[index], link: queue[index].seriesLink) {
                 groups[key, default: []].append(index)
             }
@@ -257,9 +282,9 @@ enum SeriesDesigns {
     /// (`SeriesLookV1.init(design:key:createdAt:)`).
     static func missingLooks(
         books: [CloudBook], designs: [Int: SpineDesignV1],
-        looks: [SeriesLookKey: SeriesLookV1], now: Date
+        looks: [SeriesLookKey: SeriesLookV1], matchSeriesSpines: Bool = false, now: Date
     ) -> [SeriesLookV1] {
-        lookGroups(books)
+        lookGroups(books, matchSeriesSpines: matchSeriesSpines)
             .compactMap { key, members in
                 guard looks[key] == nil else { return nil }
                 let usable = members.compactMap { book -> SpineDesignV1? in

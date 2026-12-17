@@ -15,11 +15,11 @@ import SwiftUI
 /// paper. A part with nothing to show, such as a review the reader hasn't written, leaves no
 /// note in its place.
 ///
-/// A book that shares its series' spine design changes the series on the design card: the
+/// A book that matches its series' spine design changes the series on the design card: the
 /// series look's or source's colors, and the cover and design of the source book
 /// (`AppModel.designSource(for:)`), from which **Redesign spines** remakes the look. With
-/// **Changes apply to** set to **This book only**, the book keeps its own design and the edits
-/// change only it. Color, series, and cover changes register with the window's undo manager.
+/// **Match series spine** off, the book keeps its own design and the edits change only it. Color,
+/// series, and cover changes register with the window's undo manager.
 ///
 /// With a `HostedBook`, the details draw no book, backdrop, or **Make share image** button of
 /// their own: a transparent stand-in takes the book's place and turns as it would, the host
@@ -1054,20 +1054,14 @@ private func caption(_ title: String, systemImage: String) -> some View {
 }
 
 /// A card's labeled row: the label beside its value when both fit on one line, otherwise the
-/// label above the value, so neither overlaps the other at any text size. When the value doesn't
-/// fit on one line under the label either, `fallback` stands in for it, such as a menu for a
-/// segmented control; by default the value itself, which then wraps.
-private struct CardRow<Value: View, Fallback: View>: View {
+/// label above the value, so neither overlaps the other at any text size.
+private struct CardRow<Value: View>: View {
     let title: String
     let value: Value
-    let fallback: Fallback
 
-    init(
-        _ title: String, @ViewBuilder value: () -> Value, @ViewBuilder fallback: () -> Fallback
-    ) {
+    init(_ title: String, @ViewBuilder value: () -> Value) {
         self.title = title
         self.value = value()
-        self.fallback = fallback()
     }
 
     var body: some View {
@@ -1083,15 +1077,35 @@ private struct CardRow<Value: View, Fallback: View>: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                fallback
+                value
             }
         }
     }
 }
 
-extension CardRow where Fallback == Value {
-    init(_ title: String, @ViewBuilder value: () -> Value) {
-        self.init(title, value: value, fallback: value)
+/// A toggle row shared across **Spine design** rows: a ruled catalog row on note cards, or a
+/// system toggle with an optional trailing divider on glass cards.
+private struct SpineToggleRow: View {
+    let title: String
+    let isOn: Binding<Bool>
+    var showsDivider = true
+
+    @Environment(\.paperType) private var paper
+
+    var body: some View {
+        if paper != nil {
+            CatalogRow(title) {
+                Toggle(title, isOn: isOn)
+                    .labelsHidden()
+                    // A switch has no text, so its bottom sits on the label's baseline, as the
+                    // color wells' do.
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.bottom] - 2 }
+                    .ruledRow()
+            }
+        } else {
+            Toggle(title, isOn: isOn)
+            if showsDivider { Divider() }
+        }
     }
 }
 
@@ -2240,9 +2254,9 @@ private struct SpineDesignCard: View {
 
     @ViewBuilder private func card(shown: SpineColors) -> some View {
         if paper != nil {
-            // The widest names, Solid cover spine and Separator dot, need a wider column than
-            // other cards to stay on one line on iPhone.
-            CatalogCard("Spine design", headingFocus: headingFocus, labelColumn: 120) {
+            // The widest names, Match series spine, Solid cover spine, and Separator dot, need a
+            // wider column than other cards to stay on one line on iPhone.
+            CatalogCard("Spine design", headingFocus: headingFocus, labelColumn: 125) {
                 rows(shown: shown)
             }
         } else {
@@ -2319,7 +2333,7 @@ private struct SpineDesignCard: View {
     /// The card's rows under the spine while no color picker shows.
     @ViewBuilder private func details(shown: SpineColors) -> some View {
         let onPaper = paper != nil
-        SeriesRows(book: book)
+        SeriesRows(book: book, showsTrailingDivider: design != nil)
         if let design {
             let family = design.fontFamily ?? design.typeface.capitalized
             sheetRow("Font", value: family, opens: .font) { look.font(size: $0) }
@@ -2354,11 +2368,11 @@ private struct SpineDesignCard: View {
         if let design {
             if !onPaper { Divider() }
             if let series {
-                // The note shows only with **Whole series**, while the series shares this design.
+                // The note shows only while the book shares a series design with other books.
                 CardNoteText(
                     series.id == book.id
-                        ? "With Whole series, every book in this series gets a spine based on this book's cover."
-                        : "With Whole series, every book in this series gets a spine based on the cover of \(series.spineTitle). Change cover picks that book's cover."
+                        ? "Matching books in this series get a spine based on this book's cover."
+                        : "Matching books in this series get a spine based on the cover of \(series.spineTitle). Change cover picks that book's cover."
                 )
             }
             // A redesigned series look dates from its redesign.
@@ -2458,19 +2472,7 @@ private struct SpineDesignCard: View {
                     }
                 }
             })
-        if paper != nil {
-            CatalogRow(title) {
-                Toggle(title, isOn: binding)
-                    .labelsHidden()
-                    // A switch has no text, so its bottom sits on the label's baseline, as the
-                    // color wells' do.
-                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.bottom] - 2 }
-                    .ruledRow()
-            }
-        } else {
-            Toggle(title, isOn: binding)
-            Divider()
-        }
+        SpineToggleRow(title: title, isOn: binding)
     }
 
     /// A design's creation date as a stamp prints it, in this device's time zone, since it is a
@@ -2698,18 +2700,20 @@ private struct SpineDesignCard: View {
     #endif
 }
 
-/// The **Series** menu and the **Changes apply to** choice of a book's spine design, saved as the book's
-/// `SeriesLinkV1` (`AppModel.setSeriesLink(for:linkedSeriesID:standsAlone:ownLook:)`).
+/// The **Series** menu and the **Match series spine** toggle of a book's spine design, saved as
+/// the book's `SeriesLinkV1` (`AppModel.setSeriesLink(for:linkedSeriesID:standsAlone:matchSeries:)`).
 ///
-/// **Series** chooses the series whose look the book draws and whose name its **Series** card
-/// shows: by default its shortest series (`SeriesDesigns.styleSeries(of:link:)`), or another of
-/// its Hardcover series, or none. It shows when the book has a series or a link. The check
-/// buttons in `SeriesSheet` save the same choice. **Changes apply to** chooses whether
-/// recoloring, including a color's reset, and **Redesign spine** change the series' look or only
-/// this book, which then draws its own design. It shows when the book's look group has a saved look
-/// or another book (`AppModel.choosesEditScope(for:)`). A choice shows at once and stays while it
-/// saves; a failed save shows a toast and the saved choice again. The rows take no other choice
-/// until a save ends, so saves never overlap and the last choice is the one iCloud keeps.
+/// **Series** chooses the series whose look the book draws (when matching its series' spine) and
+/// whose name its **Series** card shows: by default its shortest series
+/// (`SeriesDesigns.styleSeries(of:link:)`), or another of its Hardcover series, or none. It shows
+/// when the book has a series or a link. The check buttons in `SeriesSheet` save the same choice.
+/// **Match series spine** chooses whether this book draws and edits its shared series look or
+/// keeps its own design; without a per-book choice it shows the device's **Match series spines**
+/// setting (`AppModel.matchSeriesSpines`). It shows when the book's look group has a saved look,
+/// another book, or an explicit choice (`AppModel.choosesSeriesStyle(for:)`). A choice shows at
+/// once and stays while it saves; a failed save shows a note and the saved choice again. The rows
+/// take no other choice until a save ends, so saves never overlap and the last choice is the one
+/// iCloud keeps.
 struct SeriesRows: View {
     /// A book's series choice, as the rows show it.
     struct Choice: Equatable {
@@ -2721,7 +2725,10 @@ struct SeriesRows: View {
         }
 
         var series: Series
-        var ownLook: Bool
+        /// The book's explicit **Match series spine** choice: `true` to match its series' spine,
+        /// `false` to keep its own design, or `nil` to follow the device's **Match series spines**
+        /// setting.
+        var matchSeries: Bool?
 
         init(_ link: SeriesLinkV1?) {
             series =
@@ -2732,12 +2739,12 @@ struct SeriesRows: View {
                 } else {
                     .standard
                 }
-            ownLook = link?.ownLook == true
+            matchSeries = link?.seriesStyleChoice
         }
 
         /// `book`'s choice once **Series** picks the series with `seriesID` (`SeriesSheet`): the
         /// book's shortest series restores the default, also for a book **Not in a series**, and
-        /// **Changes apply to** stays.
+        /// **Match series spine** stays.
         static func picking(_ seriesID: Int, for book: CloudBook) -> Choice {
             var choice = Choice(book.seriesLink)
             choice.series =
@@ -2748,11 +2755,13 @@ struct SeriesRows: View {
     }
 
     let book: CloudBook
+    /// Whether glass cards draw a trailing divider under **Match series spine** (true when
+    /// design rows follow it, false when buttons sit directly beneath).
+    var showsTrailingDivider = true
 
     @Environment(AppModel.self) private var model
     @Environment(\.undoManager) private var undoManager
     @Environment(\.paperType) private var paper
-    @Environment(\.dynamicTypeSize) private var typeSize
     /// The choice being saved, shown until the library has it.
     @State private var saving: Choice?
     /// Why the last choice wasn't saved, until a later choice saves.
@@ -2796,35 +2805,19 @@ struct SeriesRows: View {
                 CardRow("Series") { menu }
             }
         }
-        if model.choosesEditScope(for: book) {
-            let ownLook = Binding {
-                choice.ownLook
+        if model.choosesSeriesStyle(for: book) {
+            let matchSeries = Binding {
+                choice.matchSeries ?? model.matchSeriesSpines
             } set: {
                 var new = choice
-                new.ownLook = $0
+                new.matchSeries = $0
                 choose(new)
             }
-            let options = Group {
-                Text("Whole series").tag(false)
-                Text("This book only").tag(true)
-            }
-            if paper != nil {
-                checkboxes(ownLook: ownLook)
-            } else {
-                CardRow("Changes apply to") {
-                    Picker("Changes apply to", selection: ownLook) { options }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .disabled(saving != nil)
-                } fallback: {
-                    // At accessibility text sizes, the segments don't fit beside each other.
-                    menu(
-                        "Changes apply to", selection: ownLook,
-                        title: choice.ownLook ? "This book only" : "Whole series"
-                    ) { options }
-                    .disabled(saving != nil)
-                }
-            }
+            SpineToggleRow(
+                title: "Match series spine", isOn: matchSeries,
+                showsDivider: showsTrailingDivider
+            )
+            .disabled(saving != nil)
         }
         // A note rather than a toast, because a Mac book window shows no toasts.
         if let saveError {
@@ -2836,53 +2829,6 @@ struct SeriesRows: View {
             .foregroundStyle(CardNote())
             .padding(.vertical, paper != nil ? 8 : 0)
         }
-    }
-
-    /// **Changes apply to** on a catalog card: its printed name, then a check box for each
-    /// choice, side by side, or one under the other at accessibility text sizes.
-    private func checkboxes(ownLook: Binding<Bool>) -> some View {
-        let layout =
-            typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 0))
-        return VStack(alignment: .leading, spacing: 0) {
-            Text("Changes apply to")
-                .font(.detailsFieldLabel)
-                .foregroundStyle(Stationery.labelInk)
-                .padding(.top, 10)
-                .accessibilityHidden(true)
-            layout {
-                checkbox("Whole series", isOn: !ownLook.wrappedValue) {
-                    ownLook.wrappedValue = false
-                }
-                checkbox("This book only", isOn: ownLook.wrappedValue) {
-                    ownLook.wrappedValue = true
-                }
-            }
-        }
-        .disabled(saving != nil)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Changes apply to")
-    }
-
-    private func checkbox(_ title: String, isOn: Bool, choose: @escaping () -> Void) -> some View {
-        Button(action: choose) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: isOn ? "checkmark.square" : "square")
-                    .font(.body)
-                    .accessibilityHidden(true)
-                Text(HandText.roomy(title)).handFont(.entry)
-            }
-            .foregroundStyle(Stationery.penInk)
-            .ruled(.entry)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        #if os(macOS)
-            .pointerStyle(.link)
-        #endif
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     /// A menu that chooses `selection` among `options` and shows `title`, the chosen option's
@@ -2962,7 +2908,7 @@ struct SeriesRows: View {
 
     private func choose(_ new: Choice) {
         let old = saving ?? Choice(book.seriesLink)
-        // A choice the book already has, such as its checked box, saves nothing.
+        // A choice the book already has saves nothing.
         guard new != old else { return }
         saving = new
         Task { [model, book, undoManager] in
@@ -2998,7 +2944,7 @@ struct SeriesRows: View {
         if case .linked(let id) = choice.series { linked = id }
         try await model.setSeriesLink(
             for: book, linkedSeriesID: linked, standsAlone: choice.series == .alone,
-            ownLook: choice.ownLook)
+            matchSeries: choice.matchSeries)
     }
 }
 

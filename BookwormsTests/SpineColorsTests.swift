@@ -973,27 +973,34 @@ final class SpineColorsTests: XCTestCase {
         // author. Book 1 ranks first but draws its own design once it has one.
         XCTAssertEqual(
             SeriesDesigns.sources(
-                ranked: SeriesDesigns.rankedLookGroups(books).values,
+                ranked: SeriesDesigns.rankedLookGroups(books, matchSeriesSpines: true).values,
                 designs: current(designs, in: books)),
             [2: 2, 3: 2, 4: 2, 5: 2, 6: 2])
         // Without book 2, book 4 finished before book 3 at the same position, so it leads.
         designs[2] = nil
         XCTAssertEqual(
             SeriesDesigns.sources(
-                ranked: SeriesDesigns.rankedLookGroups(books).values,
+                ranked: SeriesDesigns.rankedLookGroups(books, matchSeriesSpines: true).values,
                 designs: current(designs, in: books)),
             [3: 4, 4: 4, 5: 4, 6: 4])
 
         // Without positions, the earliest finish leads, and a missing finish ranks last.
         let unnumbered = [seriesBook(10), seriesBook(11, finished: "2021-01-01"), seriesBook(9)]
         let unnumberedSources = SeriesDesigns.sources(
-            ranked: SeriesDesigns.rankedLookGroups(unnumbered).values,
+            ranked: SeriesDesigns.rankedLookGroups(unnumbered, matchSeriesSpines: true).values,
             designs: current(
                 [9: design(for: 9), 10: design(for: 10), 11: design(for: 11)], in: unnumbered))
         XCTAssertEqual(unnumberedSources, [9: 11, 10: 11, 11: 11])
         XCTAssertEqual(
-            SeriesDesigns.sourceFirst(unnumbered + [seriesBook(12, series: nil)]).map(\.id),
+            SeriesDesigns.sourceFirst(
+                unnumbered + [seriesBook(12, series: nil)], matchSeriesSpines: true
+            )
+            .map(\.id),
             [11, 9, 10, 12])
+        // With Match series spines off (default), queue order is untouched for unset books.
+        XCTAssertEqual(
+            SeriesDesigns.sourceFirst(unnumbered + [seriesBook(12, series: nil)]).map(\.id),
+            [10, 11, 9, 12])
     }
 
     func testSeriesSourcesGroupByFirstAuthorInAnyBookOrder() {
@@ -1008,7 +1015,11 @@ final class SpineColorsTests: XCTestCase {
         for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
             XCTAssertEqual(
                 SeriesDesigns.sources(
-                    ranked: SeriesDesigns.rankedLookGroups(order.map { books[$0] }).values,
+                    ranked:
+                        SeriesDesigns.rankedLookGroups(
+                            order.map { books[$0] }, matchSeriesSpines: true
+                        )
+                        .values,
                     designs: designs),
                 [1: 1, 2: 1], "\(order)")
         }
@@ -1023,7 +1034,8 @@ final class SpineColorsTests: XCTestCase {
         ]
         let designs = current([1: design(for: 1), 2: design(for: 2), 3: design(for: 3)], in: books)
         let sources = SeriesDesigns.sources(
-            ranked: SeriesDesigns.rankedLookGroups(books).values, designs: designs)
+            ranked: SeriesDesigns.rankedLookGroups(books, matchSeriesSpines: true).values,
+            designs: designs)
         XCTAssertEqual(sources, [1: 1, 2: 1, 3: 1])
     }
 
@@ -1037,7 +1049,8 @@ final class SpineColorsTests: XCTestCase {
         designs[1] = design(for: 1)
         XCTAssertEqual(
             SeriesDesigns.sources(
-                ranked: SeriesDesigns.rankedLookGroups(books).values, designs: designs),
+                ranked: SeriesDesigns.rankedLookGroups(books, matchSeriesSpines: true).values,
+                designs: designs),
             [2: 2, 3: 2])
     }
 
@@ -1048,7 +1061,7 @@ final class SpineColorsTests: XCTestCase {
     @MainActor
     private func previewModel(
         books: [CloudBook], designs: [SpineDesignV1], looks: [SeriesLookV1] = [],
-        fonts: SpineFonts? = nil
+        fonts: SpineFonts? = nil, matchSeriesSpines: Bool = true, defaults: UserDefaults? = nil
     ) async throws -> (model: AppModel, folder: URL) {
         let folder = FileManager.default.temporaryDirectory
             .appending(path: "bookworms-series-\(UUID().uuidString)")
@@ -1085,9 +1098,120 @@ final class SpineColorsTests: XCTestCase {
                     })
             )
             .write(to: folder.appending(path: "series-looks-v1.json"))
-        let model = AppModel(previewFolder: folder, fonts: fonts ?? SpineFonts())
+        let settingsDefaults: UserDefaults
+        if let defaults {
+            settingsDefaults = defaults
+        } else {
+            let suite = "bookworms-series-defaults-\(UUID().uuidString)"
+            let created = UserDefaults(suiteName: suite)!
+            addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+            if matchSeriesSpines {
+                created.set(true, forKey: AppModel.matchSeriesSpinesKey)
+            }
+            settingsDefaults = created
+        }
+        let model = AppModel(
+            previewFolder: folder, fonts: fonts ?? SpineFonts(), defaults: settingsDefaults)
         await model.reload()
         return (model, folder)
+    }
+
+    /// By default (**Match series spines** off), series books draw their own designs and seed no
+    /// series looks; opting a book in shares the series look, and turning the global setting on
+    /// persists to `UserDefaults`, groups unset books, creates missing looks, and respects
+    /// per-book opt-outs.
+    @MainActor
+    func testSeriesMatchingIsOptInByDefaultAndGlobalToggleRestoresSeriesFirst() async throws {
+        let suite = "bookworms-series-toggle-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+
+        let first = seriesBook(1, position: 1)
+        let second = seriesBook(2, position: 2)
+        let third = seriesBook(3, position: 3)
+        let fourth = seriesBook(4, series: 20, position: 1)
+        let fifth = seriesBook(5, series: 20, position: 2)
+        let solo = seriesBook(6, series: 30, position: 1)
+        let saved = [
+            design(for: 1, background: "#202020"),
+            design(for: 2, background: "#404040").movedBack(),
+            design(for: 3, background: "#606060"),
+            design(for: 4, background: "#102030"),
+            design(for: 5, background: "#304050"),
+            design(for: 6, background: "#223344"),
+        ]
+        let (model, folder) = try await previewModel(
+            books: [first, second, third, fourth, fifth, solo], designs: saved,
+            matchSeriesSpines: false, defaults: defaults)
+        XCTAssertFalse(model.matchSeriesSpines, "Defaults off with fresh UserDefaults")
+        let key = try XCTUnwrap(SeriesDesigns.lookKey(of: first, link: nil))
+        let secondSeriesKey = try XCTUnwrap(SeriesDesigns.lookKey(of: fourth, link: nil))
+        XCTAssertTrue(model.library?.looks.isEmpty == true, "Unset books seed no look")
+        XCTAssertEqual(model.design(for: first)?.backgroundHex, "#202020")
+        XCTAssertEqual(model.design(for: second)?.backgroundHex, "#404040")
+        XCTAssertEqual(model.design(for: third)?.backgroundHex, "#606060")
+        XCTAssertFalse(model.sharesSeriesDesign(first))
+        XCTAssertTrue(model.choosesSeriesStyle(for: first))
+        XCTAssertFalse(model.choosesSeriesStyle(for: solo))
+
+        // Opting a solo series book in makes its toggle stay visible even with no sibling or look.
+        try await model.setSeriesLink(
+            for: solo, linkedSeriesID: nil, standsAlone: false, matchSeries: false)
+        let updatedSolo = try XCTUnwrap(model.books.first { $0.id == 6 })
+        XCTAssertTrue(model.choosesSeriesStyle(for: updatedSolo))
+
+        // Opting book 1 and book 2 in creates and shares the look while book 3 keeps its own.
+        try await model.setSeriesLink(
+            for: first, linkedSeriesID: nil, standsAlone: false, matchSeries: true)
+        try await model.setSeriesLink(
+            for: second, linkedSeriesID: nil, standsAlone: false, matchSeries: true)
+        XCTAssertEqual(model.library?.looks[key]?.sourceBookID, 1)
+        XCTAssertEqual(model.design(for: first)?.backgroundHex, "#202020")
+        XCTAssertEqual(model.design(for: second)?.backgroundHex, "#202020")
+        XCTAssertEqual(model.design(for: third)?.backgroundHex, "#606060")
+        XCTAssertTrue(model.sharesSeriesDesign(second))
+        XCTAssertFalse(model.sharesSeriesDesign(third))
+
+        // Turning book 2 off explicitly saves ownLook + matchSeries = false so global toggle keeps
+        // it on its own design while picking up unset book 3 and creating series 20's missing look.
+        try await model.setSeriesLink(
+            for: second, linkedSeriesID: nil, standsAlone: false, matchSeries: false)
+        XCTAssertEqual(model.design(for: second)?.backgroundHex, "#404040")
+        model.matchSeriesSpines = true
+        XCTAssertTrue(defaults.bool(forKey: AppModel.matchSeriesSpinesKey))
+        XCTAssertEqual(model.design(for: first)?.backgroundHex, "#202020")
+        XCTAssertEqual(model.design(for: second)?.backgroundHex, "#404040")
+        XCTAssertEqual(model.design(for: third)?.backgroundHex, "#202020")
+        for _ in 0..<50 where model.library?.looks[secondSeriesKey] == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(
+            model.library?.looks[secondSeriesKey]?.sourceBookID, 4,
+            "Toggling Match series spines on creates missing looks for newly active groups")
+
+        // A relaunched model reading the same defaults starts with Match series spines on.
+        let relaunched = AppModel(previewFolder: folder, defaults: defaults)
+        XCTAssertTrue(relaunched.matchSeriesSpines)
+
+        // Turning global off persists and returns unset book 3 to its own design while opted-in
+        // book 1 keeps the look.
+        model.matchSeriesSpines = false
+        XCTAssertFalse(defaults.bool(forKey: AppModel.matchSeriesSpinesKey))
+        XCTAssertEqual(model.design(for: first)?.backgroundHex, "#202020")
+        XCTAssertNotNil(model.drawnLook(of: first))
+        XCTAssertEqual(model.design(for: third)?.backgroundHex, "#606060")
+        XCTAssertNil(model.drawnLook(of: third))
+
+        // Links survive reload.
+        await model.reload()
+        XCTAssertEqual(model.books.first { $0.id == 1 }?.seriesLink?.matchSeries, true)
+        XCTAssertEqual(model.books.first { $0.id == 2 }?.seriesLink?.matchSeries, false)
+        XCTAssertEqual(model.books.first { $0.id == 2 }?.seriesLink?.ownLook, true)
+        let savedLooks = try await LocalSpineStore(folder: folder)
+            .seriesLooks(
+                accountID: "42", keys: [key, secondSeriesKey])
+        XCTAssertEqual(savedLooks[key]?.sourceBookID, 1)
+        XCTAssertEqual(savedLooks[secondSeriesKey]?.sourceBookID, 4)
     }
 
     @MainActor
@@ -1103,7 +1227,7 @@ final class SpineColorsTests: XCTestCase {
         let current = design(for: 1).current(for: books[0])
         model.apply(current)
         try await model.setSeriesLink(
-            for: books[0], linkedSeriesID: nil, standsAlone: false, ownLook: false)
+            for: books[0], linkedSeriesID: nil, standsAlone: false, matchSeries: nil)
         let key = try XCTUnwrap(SeriesDesigns.lookKey(of: books[0], link: nil))
         let store = LocalSpineStore(folder: folder)
         let unseeded = try await store.seriesLooks(accountID: "42", keys: [key])
@@ -1259,9 +1383,9 @@ final class SpineColorsTests: XCTestCase {
         // Keeping book 2's own look draws its own design, and recoloring it leaves the look.
         books[1].seriesLink = SeriesLinkV1(
             version: 1, accountID: "42", bookID: 2, standsAlone: false, ownLook: true,
-            chosenAt: .now)
+            matchSeries: false, chosenAt: .now)
         try await model.setSeriesLink(
-            for: books[1], linkedSeriesID: nil, standsAlone: false, ownLook: true)
+            for: books[1], linkedSeriesID: nil, standsAlone: false, matchSeries: false)
         XCTAssertEqual(model.design(for: books[1])?.backgroundHex, "#404040")
         XCTAssertFalse(model.sharesSeriesDesign(books[1]))
         try await model.recolor(books[1], to: reader)
@@ -1272,8 +1396,9 @@ final class SpineColorsTests: XCTestCase {
         // The link survives a reload, and a choice that changes nothing deletes it.
         await model.reload()
         XCTAssertEqual(model.books.first { $0.id == 2 }?.seriesLink?.ownLook, true)
+        XCTAssertEqual(model.books.first { $0.id == 2 }?.seriesLink?.matchSeries, false)
         try await model.setSeriesLink(
-            for: books[1], linkedSeriesID: nil, standsAlone: false, ownLook: false)
+            for: books[1], linkedSeriesID: nil, standsAlone: false, matchSeries: nil)
         await model.reload()
         XCTAssertNil(model.books.first { $0.id == 2 }?.seriesLink)
         XCTAssertEqual(model.design(for: books[1])?.backgroundHex, "#102030")
@@ -1316,8 +1441,8 @@ final class SpineColorsTests: XCTestCase {
         ]
         let (model, _) = try await previewModel(books: books, designs: saved)
         XCTAssertEqual(model.designSource(for: books[0]).id, 2)
-        XCTAssertTrue(model.choosesEditScope(for: books[0]))
-        XCTAssertFalse(model.choosesEditScope(for: books[2]), "Book 3 is alone in its series")
+        XCTAssertTrue(model.choosesSeriesStyle(for: books[0]))
+        XCTAssertFalse(model.choosesSeriesStyle(for: books[2]), "Book 3 is alone in its series")
 
         // The color resets restore the colors of the design the look was made from.
         try await model.recolor(books[0], to: reader)
@@ -1327,13 +1452,13 @@ final class SpineColorsTests: XCTestCase {
         // Once the source keeps its own look, edits to book 1 act on book 1, which still draws
         // the look, and book 2 can still return to the series.
         try await model.setSeriesLink(
-            for: books[1], linkedSeriesID: nil, standsAlone: false, ownLook: true)
+            for: books[1], linkedSeriesID: nil, standsAlone: false, matchSeries: false)
         XCTAssertEqual(model.designSource(for: books[0]).id, 1)
         XCTAssertEqual(model.look(for: books[0]).background, reader.background)
         XCTAssertNotNil(model.lookDesigns[1])
         XCTAssertFalse(model.sharesSeriesDesign(books[0]), "Book 1 shares its look with no one")
         let second = try XCTUnwrap(model.books.first { $0.id == 2 })
-        XCTAssertTrue(model.choosesEditScope(for: second))
+        XCTAssertTrue(model.choosesSeriesStyle(for: second))
         XCTAssertEqual(model.generatedColors(for: second)?.background.hex, "#404040")
     }
 

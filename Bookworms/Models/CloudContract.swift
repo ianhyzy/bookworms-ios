@@ -1217,34 +1217,52 @@ extension SeriesLookV1 {
 /// `CloudContract.seriesLinkRecordName(accountID:bookID:)`, holds this JSON in its `payload` Bytes
 /// field; `chosenAt` uses `JSONEncoder`'s default date encoding. `linkedSeriesID` names the series
 /// whose look the book draws, and whose name its details show, instead of its shortest one,
-/// `standsAlone` takes the book out of every series, and `ownLook` keeps the book's own design
-/// instead of its series' look. A save changes only the choices the reader changed, so a choice
-/// another device saved meanwhile stays (`merged(over:changing:)`), and a link that then sets
-/// none of them deletes the record. Readers ignore a record that fails `validate()` or names
-/// another account or book than its record name.
+/// `standsAlone` takes the book out of every series, and `matchSeries` records the reader's
+/// explicit **Match series spine** choice: `true` to draw and edit its series' look, `false` to
+/// keep its own design (also mirrored in `ownLook` for older builds), or `nil` to follow each
+/// device's **Match series spines** setting. Records saved before `matchSeries` existed omit it:
+/// `ownLook == true` reads as `false` (own design) and `ownLook == false` reads as `nil`
+/// (`seriesStyleChoice`). A save changes only the choices the reader changed, so a choice another
+/// device saved meanwhile stays (`merged(over:changing:)`), and a link that then sets none of
+/// them deletes the record. Readers ignore a record that fails `validate()` or names another
+/// account or book than its record name.
 struct SeriesLinkV1: Codable, Sendable, Hashable {
     let version: Int
     let accountID: String
     let bookID: Int
     var linkedSeriesID: Int? = nil
     var standsAlone: Bool
+    /// Legacy flag kept in sync with `matchSeries == false` so older builds decode and respect
+    /// per-book opt-outs.
     var ownLook: Bool
+    /// Explicit per-book **Match series spine** override: `true` to match the series' spine,
+    /// `false` to keep the book's own design, or `nil` to follow the device's
+    /// **Match series spines** setting.
+    var matchSeries: Bool? = nil
     let chosenAt: Date
 
+    /// The reader's explicit per-book choice: `true` to match its series' spine, `false` to keep
+    /// its own design, or `nil` to follow the device's **Match series spines** setting.
+    var seriesStyleChoice: Bool? { matchSeries ?? (ownLook ? false : nil) }
+
     /// Whether the link leaves the book as it is without one, so it is deleted, not saved.
-    var changesNothing: Bool { linkedSeriesID == nil && !standsAlone && !ownLook }
+    var changesNothing: Bool {
+        linkedSeriesID == nil && !standsAlone && !ownLook && matchSeries == nil
+    }
 
     func validate() throws {
         guard version == 1, !accountID.isEmpty, accountID.count <= 512, bookID > 0,
-            linkedSeriesID.map({ $0 > 0 }) ?? true, chosenAt.timeIntervalSince1970.isFinite
+            linkedSeriesID.map({ $0 > 0 }) ?? true, !(ownLook && matchSeries == true),
+            chosenAt.timeIntervalSince1970.isFinite
         else { throw CompanionError.invalidCloudData }
     }
 
     /// The link the book keeps when this link, the reader's change of `base`, the link the
     /// device showed, is saved over `saved`, the record's link: `saved`'s choices, with the
-    /// series (`linkedSeriesID` and `standsAlone`) and `ownLook` each replaced only where this
-    /// link differs from `base`, chosen at `chosenAt`. A missing `base` or `saved`, or a `saved`
-    /// link that fails `validate()` or names another account or book, chooses nothing.
+    /// series (`linkedSeriesID` and `standsAlone`) and `seriesStyleChoice` (`ownLook` and
+    /// `matchSeries`) each replaced only where this link differs from `base`, chosen at
+    /// `chosenAt`. A missing `base` or `saved`, or a `saved` link that fails `validate()` or
+    /// names another account or book, chooses nothing.
     func merged(over saved: SeriesLinkV1?, changing base: SeriesLinkV1?) -> SeriesLinkV1 {
         let saved = saved.flatMap { stored in
             stored.accountID == accountID && stored.bookID == bookID
@@ -1255,7 +1273,10 @@ struct SeriesLinkV1: Codable, Sendable, Hashable {
             link.linkedSeriesID = saved?.linkedSeriesID
             link.standsAlone = saved?.standsAlone ?? false
         }
-        if ownLook == (base?.ownLook ?? false) { link.ownLook = saved?.ownLook ?? false }
+        if seriesStyleChoice == base?.seriesStyleChoice {
+            link.ownLook = saved?.ownLook ?? false
+            link.matchSeries = saved?.matchSeries
+        }
         return link
     }
 

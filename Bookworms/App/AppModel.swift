@@ -159,9 +159,11 @@ final class AppModel {
     @ObservationIgnored private var persistTask: Task<Void, Never>?
     /// Glyph checks by face and lettering, so each runs once rather than on every library change.
     @ObservationIgnored private var coverage: [String: Bool] = [:]
-    /// The library's look groups, each in rank order (`SeriesDesigns.rankedLookGroups(_:)`).
-    /// Recomputed when the library's books change rather than each time a face loads.
+    /// The library's look groups, each in rank order (`SeriesDesigns.rankedLookGroups(_:matchSeriesSpines:)`).
+    /// Recomputed when the library's books or `matchSeriesSpines` change rather than each time a face loads.
     @ObservationIgnored private var lookGroups: [SeriesLookKey: [CloudBook]] = [:]
+    /// Where device-local spine preferences such as `matchSeriesSpines` persist.
+    @ObservationIgnored private let settingsDefaults: UserDefaults
 
     private convenience init() {
         self.init(
@@ -175,14 +177,18 @@ final class AppModel {
     /// Creates a model that reads `previewFolder` instead of iCloud when one is given. The app
     /// uses `shared`; tests make their own model with a preview folder, and can pass a `store`
     /// that reads the folder in place of `LocalSpineStore`, `fonts` that download from a folder
-    /// of their own, and `pinDefaults` that keep the Top Five pins apart from the app's.
+    /// of their own, `pinDefaults` that keep the Top Five pins apart from the app's, and
+    /// `defaults` to keep device-local preferences such as `matchSeriesSpines` apart from
+    /// `UserDefaults.standard`.
     init(
         previewFolder: URL?, store: (any SpineStore)? = nil, fonts: SpineFonts = SpineFonts(),
-        pinDefaults: UserDefaults? = nil
+        pinDefaults: UserDefaults? = nil, defaults: UserDefaults? = nil
     ) {
         self.fonts = fonts
         self.pinDefaults = pinDefaults ?? .standard
+        self.settingsDefaults = defaults ?? .standard
         syncsPins = pinDefaults != nil || previewFolder == nil
+        self.matchSeriesSpines = self.settingsDefaults.bool(forKey: AppModel.matchSeriesSpinesKey)
         if let folder = previewFolder {
             self.store = store ?? LocalSpineStore(folder: folder)
             isPreview = true
@@ -298,6 +304,36 @@ final class AppModel {
         didSet { UserDefaults.standard.set(coverEdges, forKey: Self.coverEdgesKey) }
     }
 
+    /// The `UserDefaults` key of `matchSeriesSpines`.
+    nonisolated static let matchSeriesSpinesKey = "BookwormsMatchSeriesSpines"
+
+    /// Whether books in a series match their series' spine by default on this device: off by
+    /// default, and on where the **Match series spines** setting is on. Per-book choices in
+    /// `SeriesLinkV1` override this (`SeriesDesigns.matchesSeries(link:default:)`).
+    var matchSeriesSpines: Bool {
+        didSet {
+            guard matchSeriesSpines != oldValue else { return }
+            settingsDefaults.set(matchSeriesSpines, forKey: Self.matchSeriesSpinesKey)
+            if let library {
+                lookGroups = SeriesDesigns.rankedLookGroups(
+                    library.books, matchSeriesSpines: matchSeriesSpines)
+            }
+            alignSeries()
+            loadLookFonts()
+            if showsLoadedLibrary, matchSeriesSpines {
+                Task { await createMissingLooks() }
+            }
+        }
+    }
+
+    /// Loads Google Fonts for any active series looks whose faces haven't loaded yet, such as
+    /// when turning **Match series spines** or per-book **Match series spine** on activates an
+    /// existing look that `reload()` skipped.
+    private func loadLookFonts() {
+        let looks = Array(lookDesigns.values)
+        if !looks.isEmpty { Task { await fonts.load(looks) } }
+    }
+
     /// The design `book` draws with: its series look, or its series source's design when it
     /// shares one (see `SeriesDesigns`), otherwise its own, in an allowed upright face
     /// (`SpineDesignV1.withAllowedFont`).
@@ -344,20 +380,20 @@ final class AppModel {
     /// design changes theirs too.
     func sharesSeriesDesign(_ book: CloudBook) -> Bool { seriesSources[book.id] != nil }
 
-    /// Whether the details' **Spine design** card lets the reader choose whether edits to `book`
-    /// change its series' look or only the book (`SeriesLinkV1.ownLook`): its look group has a
-    /// saved look or another library book, counting books that keep their own look.
-    func choosesEditScope(for book: CloudBook) -> Bool {
+    /// Whether the details' **Spine design** card shows the **Match series spine** toggle for
+    /// `book`: it belongs to a look group that has a saved look, another library book (counting
+    /// books that keep their own design), or an explicit per-book choice on this book.
+    func choosesSeriesStyle(for book: CloudBook) -> Bool {
         guard let library, let key = SeriesDesigns.lookKey(of: book, link: book.seriesLink) else {
             return false
         }
+        if book.seriesLink?.seriesStyleChoice != nil || library.looks[key] != nil { return true }
         // The series check skips the slower author and title keys of most books.
-        return library.looks[key] != nil
-            || library.books.contains {
-                $0.id != book.id
-                    && SeriesDesigns.styleSeries(of: $0, link: $0.seriesLink)?.id == key.seriesID
-                    && SeriesDesigns.lookKey(of: $0, link: $0.seriesLink) == key
-            }
+        return library.books.contains {
+            $0.id != book.id
+                && SeriesDesigns.styleSeries(of: $0, link: $0.seriesLink)?.id == key.seriesID
+                && SeriesDesigns.lookKey(of: $0, link: $0.seriesLink) == key
+        }
     }
 
     /// The colors that the **Spine design** card's resets restore on the spine `book` draws, or
@@ -881,7 +917,8 @@ final class AppModel {
         guard showsLoadedLibrary, let library else { return }
         var saved: [SeriesLookV1] = []
         for look in SeriesDesigns.missingLooks(
-            books: library.books, designs: library.designs, looks: library.looks, now: .now)
+            books: library.books, designs: library.designs, looks: library.looks,
+            matchSeriesSpines: matchSeriesSpines, now: .now)
         {
             if let kept = try? await store.createLook(look) { saved.append(kept) }
         }
@@ -1163,8 +1200,9 @@ final class AppModel {
     /// choice changes nothing (`SeriesLinkV1.changesNothing`), then shows the result without a
     /// reload. `linkedSeriesID` names the series whose look the book draws; the book's shortest
     /// series is its default, so naming it links no series, as the **Series** sheet and the Apple
-    /// TV save it. `standsAlone` takes the book out of every series, and `ownLook` keeps its own
-    /// design instead of its series' look.
+    /// TV save it. `standsAlone` takes the book out of every series, and `matchSeries` records the
+    /// reader's explicit **Match series spine** choice (`true` to match its series' look, `false`
+    /// to keep its own design, or `nil` to follow each device's **Match series spines** setting).
     ///
     /// The choice goes to iCloud, so other devices and generation runs use it too. A look group
     /// that the book joins and that has no look yet gets one when a member has a usable, current
@@ -1173,7 +1211,7 @@ final class AppModel {
     /// changes. Throws `CompanionError.bookNotInLibrary` unless the shown library includes
     /// `book`.
     func setSeriesLink(
-        for book: CloudBook, linkedSeriesID: Int?, standsAlone: Bool, ownLook: Bool
+        for book: CloudBook, linkedSeriesID: Int?, standsAlone: Bool, matchSeries: Bool?
     ) async throws {
         guard !isExample else { return }
         guard let shown = library, shown.books.contains(where: { $0.id == book.id }) else {
@@ -1184,7 +1222,8 @@ final class AppModel {
         let chosen = SeriesLinkV1(
             version: 1, accountID: accountID, bookID: book.id,
             linkedSeriesID: linkedSeriesID == standard ? nil : linkedSeriesID,
-            standsAlone: standsAlone, ownLook: ownLook, chosenAt: .now)
+            standsAlone: standsAlone, ownLook: matchSeries == false, matchSeries: matchSeries,
+            chosenAt: .now)
         // Only the choices that differ from the shown link replace the saved ones, so a choice
         // another device saved meanwhile stays.
         let link = try await store.save(
@@ -1193,6 +1232,7 @@ final class AppModel {
         guard var library, library.accountID == accountID else { return }
         library.setSeriesLink(link, bookID: book.id)
         setLibrary(library)
+        loadLookFonts()
         persist()
         await createMissingLooks()
     }
@@ -1220,7 +1260,8 @@ final class AppModel {
         claimTopFivePins(for: snapshot.accountID)
         designRevision += 1
         if previousBooks != snapshot.books {
-            lookGroups = SeriesDesigns.rankedLookGroups(snapshot.books)
+            lookGroups = SeriesDesigns.rankedLookGroups(
+                snapshot.books, matchSeriesSpines: matchSeriesSpines)
         }
         if previousDesigns != snapshot.designs {
             allowedDesigns = snapshot.designs.mapValues(\.withAllowedFont)

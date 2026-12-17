@@ -30,11 +30,13 @@ final class SeriesLookTests: XCTestCase {
     }
 
     private func link(
-        _ bookID: Int, series: Int? = nil, standsAlone: Bool = false, ownLook: Bool = false
+        _ bookID: Int, series: Int? = nil, standsAlone: Bool = false, ownLook: Bool = false,
+        matchSeries: Bool? = nil
     ) -> SeriesLinkV1 {
         SeriesLinkV1(
             version: 1, accountID: "42", bookID: bookID, linkedSeriesID: series,
-            standsAlone: standsAlone, ownLook: ownLook, chosenAt: created)
+            standsAlone: standsAlone, ownLook: ownLook, matchSeries: matchSeries,
+            chosenAt: created)
     }
 
     private func design(
@@ -64,16 +66,20 @@ final class SeriesLookTests: XCTestCase {
         let watch = membership(2001, size: 8, position: 1)
         var linked = book(1, series: 1018, memberships: [discworld, watch])
         linked.seriesLink = link(1, series: 1018, ownLook: true)
-        // The shortest series restores the default, and **Changes apply to** stays.
+        // The shortest series restores the default, and **Match series spine** stays.
         let shortest = SeriesRows.Choice.picking(2001, for: linked)
         XCTAssertEqual(shortest.series, .standard)
-        XCTAssertTrue(shortest.ownLook)
+        XCTAssertEqual(shortest.matchSeries, false)
         XCTAssertEqual(
             SeriesRows.Choice.picking(1018, for: linked), SeriesRows.Choice(linked.seriesLink))
-        // Another series links the book.
+        // An explicit opt-in stays too.
+        var optedIn = book(4, series: 1018, memberships: [discworld, watch])
+        optedIn.seriesLink = link(4, series: 1018, matchSeries: true)
+        XCTAssertEqual(SeriesRows.Choice.picking(2001, for: optedIn).matchSeries, true)
+        // Another series links the book, leaving an unset match choice unset.
         let plain = book(2, series: 1018, memberships: [discworld, watch])
         XCTAssertEqual(SeriesRows.Choice.picking(1018, for: plain).series, .linked(1018))
-        XCTAssertFalse(SeriesRows.Choice.picking(1018, for: plain).ownLook)
+        XCTAssertNil(SeriesRows.Choice.picking(1018, for: plain).matchSeries)
         // A book not in a series takes its shortest series again by default.
         var alone = book(3, memberships: [discworld, watch])
         alone.seriesLink = link(3, standsAlone: true)
@@ -307,6 +313,28 @@ final class SeriesLookTests: XCTestCase {
                 "version", "accountID", "bookID", "linkedSeriesID", "standsAlone", "ownLook",
                 "chosenAt",
             ])
+        XCTAssertEqual(
+            try keys(link(123, matchSeries: true)),
+            [
+                "version", "accountID", "bookID", "standsAlone", "ownLook", "matchSeries",
+                "chosenAt",
+            ])
+        // Legacy records without `matchSeries` decode with `ownLook == true` as opt-out and
+        // `ownLook == false` as unset.
+        let legacyOwn = try JSONDecoder()
+            .decode(
+                SeriesLinkV1.self,
+                from: Data(
+                    #"{"version":1,"accountID":"42","bookID":7,"standsAlone":false,"ownLook":true,"chosenAt":0}"#
+                        .utf8))
+        XCTAssertEqual(legacyOwn.seriesStyleChoice, false)
+        let legacySeries = try JSONDecoder()
+            .decode(
+                SeriesLinkV1.self,
+                from: Data(
+                    #"{"version":1,"accountID":"42","bookID":7,"linkedSeriesID":9,"standsAlone":false,"ownLook":false,"chosenAt":0}"#
+                        .utf8))
+        XCTAssertNil(legacySeries.seriesStyleChoice)
 
         var edited = look()
         edited.editedAt = created.addingTimeInterval(60)
@@ -358,6 +386,15 @@ final class SeriesLookTests: XCTestCase {
         XCTAssertEqual(
             link(7, ownLook: true).merged(over: link(8, series: 2001), changing: nil),
             link(7, ownLook: true))
+        // Another device's explicit opt-in stays when this device only changes the series.
+        let optedIn = link(7, matchSeries: true)
+        XCTAssertEqual(
+            link(7, series: 3001).merged(over: optedIn, changing: nil),
+            link(7, series: 3001, matchSeries: true))
+        // Toggling opt-in on a device that had no link keeps the other device's series pick.
+        XCTAssertEqual(
+            optedIn.merged(over: television, changing: nil),
+            link(7, series: 2001, matchSeries: true))
     }
 
     func testLookValidationAppliesTheDesignRules() {
@@ -377,8 +414,12 @@ final class SeriesLookTests: XCTestCase {
         rejects({ $0 = $0.withOrigin("ios-pcc-v2\nx") }, "Origin with a line break")
         XCTAssertNoThrow(try look().withGroup(String(repeating: "g", count: 200)).validate())
         XCTAssertThrowsError(try link(0).validate())
+        XCTAssertThrowsError(try link(1, ownLook: true, matchSeries: true).validate())
+        XCTAssertNoThrow(try link(1, matchSeries: true).validate())
+        XCTAssertNoThrow(try link(1, ownLook: true, matchSeries: false).validate())
         XCTAssertTrue(link(1).changesNothing)
         XCTAssertFalse(link(1, ownLook: true).changesNothing)
+        XCTAssertFalse(link(1, matchSeries: true).changesNothing)
     }
 
     func testLookDesignDrawsTheLookAsTheBooksOwnDesign() throws {
@@ -564,7 +605,8 @@ final class SeriesLookTests: XCTestCase {
                 accent: ColorValue(hex: "#FF0000")!))
         let seeded = try XCTUnwrap(
             SeriesDesigns.missingLooks(
-                books: [member], designs: [7: recolored], looks: [:], now: created
+                books: [member], designs: [7: recolored], looks: [:], matchSeriesSpines: true,
+                now: created
             )
             .first)
         XCTAssertEqual(seeded.editedAt, created)
@@ -719,9 +761,22 @@ final class SeriesLookTests: XCTestCase {
             5: design(5, at: 5),
             7: design(7, at: 10, workItemHash: current(7)),
         ]
+        // With the new default (Match series spines off), unset books seed no looks; only
+        // opted-in books do.
+        XCTAssertTrue(
+            SeriesDesigns.missingLooks(books: books, designs: designs, looks: [:], now: created)
+                .isEmpty)
+        var optedInBooks = books
+        optedInBooks[1].seriesLink = link(2, matchSeries: true)
+        XCTAssertEqual(
+            SeriesDesigns.missingLooks(
+                books: optedInBooks, designs: designs, looks: [:], now: created
+            )
+            .map(\.sourceBookID), [2])
+
         let made =
             SeriesDesigns.missingLooks(
-                books: books, designs: designs, looks: [:], now: created
+                books: books, designs: designs, looks: [:], matchSeriesSpines: true, now: created
             )
             .sorted { $0.group < $1.group }
         XCTAssertEqual(made.map(\.group), ["|annauthor", "|anotherwriter"])
@@ -736,7 +791,8 @@ final class SeriesLookTests: XCTestCase {
         let existing = try XCTUnwrap(made.first)
         XCTAssertEqual(
             SeriesDesigns.missingLooks(
-                books: books, designs: designs, looks: [existing.key: existing], now: created
+                books: books, designs: designs, looks: [existing.key: existing],
+                matchSeriesSpines: true, now: created
             )
             .map(\.group), ["|anotherwriter"], "A group with a look keeps it")
     }
