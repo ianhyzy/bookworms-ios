@@ -349,12 +349,19 @@ struct PileVideoSheet: View {
 }
 
 #if os(macOS)
-    /// The clip's MP4, which **Save Video…** copies where the reader chooses.
+    /// The clip's MP4, which **Save Video…** copies where the reader chooses, named like the
+    /// file, such as "Desk 2025".
+    ///
+    /// The export needs `suggestedFileName`: without one, SwiftUI gives the file's wrapper an
+    /// empty name, and `NSFileWrapper` raises, ending the app.
     private struct MovieFile: Transferable {
         let url: URL
 
+        var name: String { url.deletingPathExtension().lastPathComponent }
+
         static var transferRepresentation: some TransferRepresentation {
             FileRepresentation(exportedContentType: .mpeg4Movie) { SentTransferredFile($0.url) }
+                .suggestedFileName { $0.name }
         }
     }
 #endif
