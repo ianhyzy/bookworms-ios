@@ -133,9 +133,29 @@ final class ThreeDTests: XCTestCase {
         XCTAssertEqual(pageTop(.paperback), 2.25 / 2, accuracy: 0.0001)
     }
 
+    func testHardcoversStayFlatUpThrough28mmAndRoundAbove() {
+        let flat = BookShape(size: [1.5, 2.25, 0.28], binding: .hardcover)
+        XCTAssertFalse(flat.hasRoundedSpine)
+        XCTAssertEqual(flat.spineDepth, 0.28 * 0.08, accuracy: 0.0001)
+        XCTAssertEqual(flat.spineExponent, 4, accuracy: 0.0001)
+
+        let rounded = BookShape(size: [1.5, 2.25, 0.32], binding: .hardcover)
+        XCTAssertTrue(rounded.hasRoundedSpine)
+        XCTAssertEqual(rounded.spineDepth, 0.32 * 0.18, accuracy: 0.0001)
+        XCTAssertEqual(rounded.spineExponent, 2.1, accuracy: 0.0001)
+
+        let thickPaperback = BookShape(size: [1.5, 2.25, 0.48], binding: .paperback)
+        XCTAssertFalse(thickPaperback.hasRoundedSpine)
+        XCTAssertEqual(thickPaperback.spineDepth, 0.48 * 0.08, accuracy: 0.0001)
+        XCTAssertEqual(thickPaperback.spineExponent, 4, accuracy: 0.0001)
+    }
+
     func testSpineImageKeepsOneScaleAcrossTheCurve() {
-        for binding in [BookBinding.hardcover, .paperback] {
-            let shape = BookShape(size: [1.5, 2.25, 0.18], binding: binding)
+        for shape in [
+            BookShape(size: [1.5, 2.25, 0.18], binding: .hardcover),
+            BookShape(size: [1.5, 2.25, 0.48], binding: .hardcover),
+            BookShape(size: [1.5, 2.25, 0.18], binding: .paperback),
+        ] {
             let mesh = BookGeometry.book(shape)
             // The spine face's corners along its tail edge, in order around the curve.
             let tail = -shape.size.y / 2 + shape.bevel
@@ -157,7 +177,7 @@ final class ThreeDTests: XCTestCase {
             for (index, length) in lengths.enumerated() {
                 XCTAssertEqual(
                     corners[index + 1].v - corners[index].v, length / total, accuracy: 0.002,
-                    "\(binding) segment \(index)")
+                    "\(shape.binding) \(shape.size.z) segment \(index)")
             }
         }
     }
@@ -185,7 +205,7 @@ final class ThreeDTests: XCTestCase {
     }
 
     func testSpineProfileMeetsTheCoversSquare() {
-        for exponent: Float in [2, 4] {
+        for exponent: Float in [2, 2.1, 4] {
             let profile = BookGeometry.spineProfile(
                 x: -0.6, depth: 0.04, half: 0.09, exponent: exponent, segments: 14)
             XCTAssertEqual(profile.first?.point.y ?? 0, -0.09, accuracy: 0.0001)
