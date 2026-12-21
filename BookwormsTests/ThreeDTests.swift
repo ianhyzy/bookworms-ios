@@ -150,6 +150,27 @@ final class ThreeDTests: XCTestCase {
         XCTAssertEqual(thickPaperback.spineExponent, 4, accuracy: 0.0001)
     }
 
+    func testBoundBookCurvesOnlyThickHardcoversWhenSpineCurveIsNonzero() {
+        let thick = book(1, pages: 900)
+        let thin = book(2, pages: 350)
+        let look = SpineLook(book: thick, design: nil, face: nil)
+
+        let curved = BoundBookModel(
+            book: thick, look: look, coverAspect: 2 / 3, height: 340, thickness: 90,
+            yaw: 0.45, pitch: -0.12, lighting: 1, spineCurve: 1)
+        XCTAssertTrue(curved.usesCurvedSpine)
+
+        let flatOnShelf = BoundBookModel(
+            book: thick, look: look, coverAspect: 2 / 3, height: 340, thickness: 90,
+            yaw: .pi / 2, pitch: 0, lighting: 0, spineCurve: 0)
+        XCTAssertFalse(flatOnShelf.usesCurvedSpine)
+
+        let thinAtRest = BoundBookModel(
+            book: thin, look: look, coverAspect: 2 / 3, height: 340, thickness: 50,
+            yaw: 0.45, pitch: -0.12, lighting: 1, spineCurve: 1)
+        XCTAssertFalse(thinAtRest.usesCurvedSpine)
+    }
+
     func testSpineImageKeepsOneScaleAcrossTheCurve() {
         for shape in [
             BookShape(size: [1.5, 2.25, 0.18], binding: .hardcover),
