@@ -1080,44 +1080,30 @@ extension ColorValue {
 /// `CGImage.cropping(to:)` during pull-out flight and interactive book turns.
 @MainActor
 private enum SpineSliceCache {
+    /// Everything the image shows: the book's text, its look, its cover's edge, and its size.
     private final class Key: NSObject {
-        let bookID: CloudBook.ID
+        let book: CloudBook
         let look: SpineLook
-        let ratioKey: Int
-        let lightKey: Int
-        let edgeCount: Int
-        let scaleKey: Int
+        let edge: [ColorValue]
+        let numbers: [Int]
 
         init(
-            bookID: CloudBook.ID, look: SpineLook, ratio: CGFloat, lighting: Double,
-            edgeCount: Int, scale: CGFloat
+            book: CloudBook, look: SpineLook, ratio: CGFloat, lighting: Double,
+            edge: [ColorValue], scale: CGFloat
         ) {
-            self.bookID = bookID
+            self.book = book
             self.look = look
-            self.ratioKey = Int((ratio * 1000).rounded())
-            self.lightKey = Int((lighting * 20).rounded())
-            self.edgeCount = edgeCount
-            self.scaleKey = Int((scale * 10).rounded())
+            self.edge = edge
+            numbers = [Double(ratio) * 1000, lighting * 20, Double(scale) * 10]
+                .map { Int($0.rounded()) }
         }
 
-        override var hash: Int {
-            var h = Hasher()
-            h.combine(bookID)
-            h.combine(look.background.hex)
-            h.combine(look.foreground.hex)
-            h.combine(look.accent.hex)
-            h.combine(look.surface?.style)
-            h.combine(ratioKey)
-            h.combine(lightKey)
-            h.combine(edgeCount)
-            h.combine(scaleKey)
-            return h.finalize()
-        }
+        override var hash: Int { book.id.hashValue }
 
         override func isEqual(_ object: Any?) -> Bool {
-            guard let o = object as? Key else { return false }
-            return bookID == o.bookID && look == o.look && ratioKey == o.ratioKey
-                && lightKey == o.lightKey && edgeCount == o.edgeCount && scaleKey == o.scaleKey
+            guard let other = object as? Key else { return false }
+            return numbers == other.numbers && look == other.look && edge == other.edge
+                && book == other.book
         }
     }
 
@@ -1137,8 +1123,8 @@ private enum SpineSliceCache {
         spineReach: Double, edge: [ColorValue], scale: CGFloat
     ) -> CGImage? {
         let key = Key(
-            bookID: book.id, look: look, ratio: thicknessRatio, lighting: lighting,
-            edgeCount: edge.count, scale: scale)
+            book: book, look: look, ratio: thicknessRatio, lighting: lighting, edge: edge,
+            scale: scale)
         if let hit = cache.object(forKey: key) { return hit.image }
         let refHeight: CGFloat = 440
         let size = CGSize(width: refHeight, height: refHeight * thicknessRatio)
