@@ -693,7 +693,7 @@ def main():
     (bundle / "REVIEW.md").write_text(review_brief(manifest))
     print(f"Bundle: {bundle}")
     report_gaps(manifest)
-    print(f"NEXT have a Sonnet agent follow {bundle / 'REVIEW.md'} and report; when its last line is "
+    print(f"NEXT have a fresh Opus agent follow {bundle / 'REVIEW.md'} and report; when its last line is "
           f"VERDICT: pass, run python3 {SCRIPTS}/visual-check.py --record pass")
 
 
