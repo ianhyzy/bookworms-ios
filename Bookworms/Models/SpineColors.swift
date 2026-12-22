@@ -244,17 +244,18 @@ extension SpineDesignV1 {
     ///
     /// 1. Tokens that are neither the reader's nor the tier's (`tierTokens`), such as
     ///    `series-reuse`.
-    /// 2. The reader's choices that draw nothing on `surface`: an edge style without a drawn cover
-    ///    edge, then a separator dot off solid cloth, then the cover-edge choice without a cover
-    ///    edge. A recolored cover edge keeps no surface, so none of the three draws. A redesign
-    ///    no longer finds a choice that went, so the one that changes a new spine most goes last.
-    /// 3. `readerFontToken` beside `generatedColorsPrefix`'s token, which alone keeps the design
-    ///    through runs, when the model token can't shorten. Resetting the colors then leaves the
-    ///    font to a better tier's run.
+    /// 2. The reader's choices that draw nothing: a separator dot off solid cloth, then the
+    ///    cover-edge choice without a cover edge, then an edge style on an edge the reader turned
+    ///    off. A recolored cover edge keeps no surface, so it draws neither toggle. A redesign no
+    ///    longer finds a choice that went.
+    /// 3. The end of a backup model's token, never past its provider, so it still names a backup
+    ///    model. The tokens of local defaults and Apple's on-device model stay whole, because a
+    ///    shortened one would name another tier (`tier`).
     ///
-    /// A backup model's token shortens last, never past its provider, so it still names a backup
-    /// model. The tokens of local defaults and Apple's on-device model stay whole, because a
-    /// shortened one would name another tier (`tier`).
+    /// When the model token can't shorten enough, `readerFontToken` goes first if
+    /// `generatedColorsPrefix`'s token already keeps the design through runs. Resetting the colors
+    /// then leaves the font to a better tier's run. The edge style goes last: even without a cover
+    /// edge of its own, a book may paint its series look's edge in it (`edgeStyleChoice`).
     private static func fitted(_ tokens: [String], on surface: SpineSurface?) -> String? {
         var tokens = tokens.filter { !$0.isEmpty }
         func excess() -> Int { tokens.joined(separator: " ").count - 80 }
@@ -269,30 +270,34 @@ extension SpineDesignV1 {
 
         let edge = SpineToggle.coverEdge.tokens
         let dot = SpineToggle.separatorDot.tokens
-        // Without a choice, each device's setting decides whether a cover edge or cloth draws.
         let hasEdge = surface?.isCoverEdge == true
-        let mayDrawEdge = hasEdge && !tokens.contains(edge.off)
+        // Without a choice, each device's setting decides whether a cover edge or cloth draws.
         let mayDrawCloth =
             hasEdge ? !tokens.contains(edge.on) : surface?.style == "solidRuled"
-        let isModelFixed =
-            tokens.contains(ModelTier.localToken) || tokens.contains(ModelTier.onDeviceToken)
-        let isRecolored = tokens.contains { $0.hasPrefix(generatedColorsPrefix) }
-        let spares: [(String) -> Bool] = [
-            { !mayDrawEdge && isEdgeStyleToken($0) },
+        let isEdgeOff = hasEdge && tokens.contains(edge.off)
+        let unused: [(String) -> Bool] = [
             { !mayDrawCloth && ($0 == dot.on || $0 == dot.off) },
             { !hasEdge && ($0 == edge.on || $0 == edge.off) },
-            { isModelFixed && isRecolored && $0 == readerFontToken },
+            { isEdgeOff && isEdgeStyleToken($0) },
         ]
-        for isSpare in spares where excess() > 0 {
-            tokens.removeAll(where: isSpare)
+        for isUnused in unused where excess() > 0 {
+            tokens.removeAll(where: isUnused)
         }
 
-        if excess() > 0, !isModelFixed,
-            let index = tokens.firstIndex(where: { $0.hasPrefix("model:") })
-        {
-            let model = tokens[index]
-            let provider = model.firstIndex(of: "/").map { model[...$0] } ?? "model:"
-            tokens[index] = String(model.prefix(max(model.count - excess(), provider.count)))
+        let model = tokens.first { $0.hasPrefix("model:") } ?? ""
+        let isFixed = model == ModelTier.localToken || model == ModelTier.onDeviceToken
+        let provider =
+            model.firstIndex(of: "/").map { model[...$0] } ?? model.prefix("model:".count)
+        let spareable = isFixed ? 0 : model.count - provider.count
+        let isRecolored = tokens.contains { $0.hasPrefix(generatedColorsPrefix) }
+        let lastResorts: [(String) -> Bool] = [
+            { isRecolored && $0 == readerFontToken }, isEdgeStyleToken,
+        ]
+        for isLastResort in lastResorts where excess() > spareable {
+            tokens.removeAll(where: isLastResort)
+        }
+        if excess() > 0, let index = tokens.firstIndex(of: model) {
+            tokens[index] = String(model.dropLast(min(excess(), spareable)))
         }
         return tokens.isEmpty ? nil : tokens.joined(separator: " ")
     }

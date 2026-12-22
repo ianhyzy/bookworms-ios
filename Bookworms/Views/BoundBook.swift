@@ -107,8 +107,7 @@ struct BoundBook: View {
         case .back:
             look.background.color
         case .spine:
-            let hasEdgeSurface =
-                look.surface?.style == "extendedEdge" || look.surface?.style == "bandedEdge"
+            let hasEdgeSurface = look.surface?.isCoverEdge == true
             // The cloth squares `SpineView`'s corners as the shading fades in.
             SpineView(book: book, look: look)
                 .background(

@@ -87,7 +87,8 @@ final class SpineColorsTests: XCTestCase {
 
     /// However the reader's edits combine, and in whatever order they are made, the design keeps
     /// the model token of local defaults or Apple's on-device model whole, and so its tier, and
-    /// loses no choice that its spine draws.
+    /// loses no choice that a spine may draw. Only `reader-font`, which draws nothing itself, gives
+    /// way where cloth draws every other token and they don't fit.
     func testReaderEditsInAnyOrderKeepTheModelToken() throws {
         typealias Edit = (SpineDesignV1) -> SpineDesignV1
         func orders(_ edits: [Edit]) -> [[Edit]] {
@@ -118,8 +119,12 @@ final class SpineColorsTests: XCTestCase {
                         XCTAssertEqual(edited.modelToken, token, provenance)
                         XCTAssertEqual(edited.tier, tier, provenance)
                         XCTAssertEqual(edited.generatedColors, generated.colors, provenance)
+                        XCTAssertEqual(edited.edgeStyleChoice, .halftone, provenance)
+                        XCTAssertEqual(edited.fontFamily, picked.family, provenance)
                         if surface == cloth {
                             XCTAssertEqual(edited.choice(.separatorDot), dot, provenance)
+                            XCTAssertEqual(
+                                edited.hasReaderFont, tier == .local && dot, provenance)
                         } else {
                             XCTAssertTrue(edited.hasReaderFont, provenance)
                         }
@@ -154,6 +159,13 @@ final class SpineColorsTests: XCTestCase {
             .with(.separatorDot, false).recolored(reader)
         XCTAssertEqual(awaiting.tier, .local)
         XCTAssertTrue(awaiting.awaitsFont)
+        var ruled = design(provenance: "model:local font:system")
+        ruled.surface = SpineSurface(style: "solidRuled")
+        let styled = ruled.with(.separatorDot, false).recolored(reader).withEdgeStyle(.halftone)
+        XCTAssertNoThrow(try styled.validate())
+        XCTAssertEqual(styled.tier, .local)
+        XCTAssertTrue(styled.awaitsFont)
+        XCTAssertEqual(styled.choice(.separatorDot), false)
     }
 
     /// A backup model's token shortens beside every reader token, but never past its provider.
@@ -167,6 +179,20 @@ final class SpineColorsTests: XCTestCase {
         XCTAssertEqual(edited.modelToken?.hasPrefix("model:anthropic/"), true)
         XCTAssertEqual(edited.choice(.separatorDot), false)
         XCTAssertTrue(edited.hasReaderFont)
+
+        // A recolored cover edge keeps no surface, but the book may draw its series look's edge
+        // in its own style, so a pick stays, and beside every other token the provider does too.
+        let gemini = refonted(
+            edged(provenance: "model:google/gemini-3.8-flash").recolored(reader)
+        )
+        .withEdgeStyle(.halftone)
+        XCTAssertEqual(gemini.edgeStyleChoice, .halftone)
+        XCTAssertTrue(gemini.hasReaderFont)
+        XCTAssertEqual(gemini.modelToken, "model:google/gemini-3.8")
+        let full = edited.withEdgeStyle(.halftone)
+        XCTAssertNoThrow(try full.validate())
+        XCTAssertEqual(full.edgeStyleChoice, .halftone)
+        XCTAssertEqual(full.modelToken?.hasPrefix("model:anthropic/"), true)
     }
 
     func testDrawnSurfaceFollowsTheChoiceThenTheSetting() throws {
