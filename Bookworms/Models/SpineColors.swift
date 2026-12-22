@@ -85,7 +85,7 @@ extension SpineDesignV1 {
     /// becomes `SpineSurface.keptThroughRecolor`.
     ///
     /// The result fails `validate()` when `colors` is not readable. The provenance stays within
-    /// 80 characters as `fitted(_:)` describes.
+    /// 80 characters as `fitted(_:on:)` describes.
     func recolored(_ colors: SpineColors) -> SpineDesignV1 {
         let kept =
             provenance?.split(separator: " ").map(String.init)
@@ -97,9 +97,10 @@ extension SpineDesignV1 {
                 + [generated.background, generated.foreground, generated.accent]
                 .map { $0.hex.dropFirst() }.joined(separator: ",")
         }
+        let surface = surface?.keptThroughRecolor
         return rebuilt(
             workItemHash: workItemHash, coverHash: coverHash, colors: colors,
-            provenance: Self.fitted(kept + [token]), surface: surface?.keptThroughRecolor)
+            provenance: Self.fitted(kept + [token], on: surface), surface: surface)
     }
 
     /// Returns this design set in `family`, the reader's choice: its instance `postScriptName`,
@@ -107,7 +108,7 @@ extension SpineDesignV1 {
     /// every other field, including `generatedAt`.
     ///
     /// The provenance gains `readerFontToken` and loses `systemFontToken`, since the design no
-    /// longer awaits a font, and stays within 80 characters as `fitted(_:)` describes.
+    /// longer awaits a font, and stays within 80 characters as `fitted(_:on:)` describes.
     func refonted(
         family: String, postScriptName: String?, instanceWeight: Int?, typeface: String
     ) -> SpineDesignV1 {
@@ -116,16 +117,17 @@ extension SpineDesignV1 {
         design.fontPostScriptName = postScriptName
         design.instanceWeight = instanceWeight
         design.typeface = typeface
-        design.provenance = Self.readerFontProvenance(provenance)
+        design.provenance = Self.readerFontProvenance(provenance, on: surface)
         return design
     }
 
     /// `provenance` with `readerFontToken` in place of any `systemFontToken`, as a font the
-    /// reader chose leaves it (`refonted(family:postScriptName:instanceWeight:typeface:)`).
-    static func readerFontProvenance(_ provenance: String?) -> String? {
+    /// reader chose leaves it on a design or look with `surface`
+    /// (`refonted(family:postScriptName:instanceWeight:typeface:)`).
+    static func readerFontProvenance(_ provenance: String?, on surface: SpineSurface?) -> String? {
         let kept = (provenance?.split(separator: " ").map(String.init) ?? [])
             .filter { $0 != systemFontToken && $0 != readerFontToken }
-        return fitted(kept + [readerFontToken])
+        return fitted(kept + [readerFontToken], on: surface)
     }
 
     // MARK: Reader toggles
@@ -145,7 +147,7 @@ extension SpineDesignV1 {
     /// Returns this design with the reader's `toggle` `choice`, or with none for `nil`.
     func with(_ toggle: SpineToggle, _ choice: Bool?) -> SpineDesignV1 {
         var design = self
-        design.provenance = Self.provenance(provenance, setting: toggle, to: choice)
+        design.provenance = Self.provenance(provenance, setting: toggle, to: choice, on: surface)
         return design
     }
 
@@ -153,7 +155,8 @@ extension SpineDesignV1 {
     /// style.
     func withChoices(of other: SpineDesignV1) -> SpineDesignV1 {
         var design = withEdgeStyle(other.edgeStyleChoice)
-        design.provenance = Self.provenance(design.provenance, withChoicesIn: other.provenance)
+        design.provenance = Self.provenance(
+            design.provenance, withChoicesIn: other.provenance, on: surface)
         return design
     }
 
@@ -171,20 +174,25 @@ extension SpineDesignV1 {
         }
     }
 
-    /// `provenance` with `choice`'s token for `toggle` in place of any earlier one.
+    /// `provenance`, of a design or look with `surface`, with `choice`'s token for `toggle` in
+    /// place of any earlier one.
     static func provenance(
-        _ provenance: String?, setting toggle: SpineToggle, to choice: Bool?
+        _ provenance: String?, setting toggle: SpineToggle, to choice: Bool?,
+        on surface: SpineSurface?
     ) -> String? {
         let kept = (provenance?.split(separator: " ").map(String.init) ?? [])
             .filter { $0 != toggle.tokens.on && $0 != toggle.tokens.off }
         let token = choice.map { $0 ? toggle.tokens.on : toggle.tokens.off }
-        return fitted(kept + [token].compactMap { $0 })
+        return fitted(kept + [token].compactMap { $0 }, on: surface)
     }
 
-    /// `provenance` with the choices `source` records, or lack of them, for every toggle.
-    static func provenance(_ provenance: String?, withChoicesIn source: String?) -> String? {
+    /// `provenance`, of a design or look with `surface`, with the choices `source` records, or
+    /// lack of them, for every toggle.
+    static func provenance(
+        _ provenance: String?, withChoicesIn source: String?, on surface: SpineSurface?
+    ) -> String? {
         SpineToggle.allCases.reduce(provenance) {
-            Self.provenance($0, setting: $1, to: choice($1, in: source))
+            Self.provenance($0, setting: $1, to: choice($1, in: source), on: surface)
         }
     }
 
@@ -200,7 +208,7 @@ extension SpineDesignV1 {
         var design = self
         let kept = (provenance?.split(separator: " ").map(String.init) ?? [])
             .filter { !Self.isEdgeStyleToken($0) }
-        design.provenance = Self.fitted(kept + [style?.token].compactMap { $0 })
+        design.provenance = Self.fitted(kept + [style?.token].compactMap { $0 }, on: surface)
         return design
     }
 
@@ -211,9 +219,7 @@ extension SpineDesignV1 {
     // MARK: Cover edge
 
     /// Whether the design's surface is a cover edge, which the reader can turn off.
-    var hasCoverEdge: Bool {
-        surface.map { $0.style == "extendedEdge" || $0.style == "bandedEdge" } ?? false
-    }
+    var hasCoverEdge: Bool { surface?.isCoverEdge == true }
 
     /// Whether a cover edge draws: the reader's choice (`SpineToggle.coverEdge`), else
     /// `coverEdges`, the device's setting, which a patchy edge (`SpineSurface.patchy`) doesn't
@@ -233,35 +239,62 @@ extension SpineDesignV1 {
         return SpineSurface(style: "solidRuled", headBoard: surface.headBoard)
     }
 
-    /// `tokens` as a `provenance` of at most 80 characters, or `nil` without a token. To fit,
-    /// the reader's tokens (`generatedColorsPrefix`, `readerFontToken`, `SpineToggle`'s tokens,
-    /// the edge style) stay, other tokens such as `series-reuse` go first, then a choice that
-    /// draws nothing (an edge style on solid cloth, a separator dot on a drawn cover edge), and
-    /// the model token is shortened last, so the design keeps its tier (`tier`): a shortened
-    /// token still names a backup model.
-    private static func fitted(_ tokens: [String]) -> String? {
+    /// `tokens` as the `provenance` of a design or look with `surface`, in at most 80 characters,
+    /// or `nil` without a token. To fit, tokens go in this order:
+    ///
+    /// 1. Tokens that are neither the reader's nor the tier's (`tierTokens`), such as
+    ///    `series-reuse`.
+    /// 2. The reader's choices that draw nothing on `surface`: an edge style without a drawn cover
+    ///    edge, then a separator dot off solid cloth, then the cover-edge choice without a cover
+    ///    edge. A recolored cover edge keeps no surface, so none of the three draws. A redesign
+    ///    no longer finds a choice that went, so the one that changes a new spine most goes last.
+    /// 3. `readerFontToken` beside `generatedColorsPrefix`'s token, which alone keeps the design
+    ///    through runs, when the model token can't shorten. Resetting the colors then leaves the
+    ///    font to a better tier's run.
+    ///
+    /// A backup model's token shortens last, never past its provider, so it still names a backup
+    /// model. The tokens of local defaults and Apple's on-device model stay whole, because a
+    /// shortened one would name another tier (`tier`).
+    private static func fitted(_ tokens: [String], on surface: SpineSurface?) -> String? {
         var tokens = tokens.filter { !$0.isEmpty }
-        func joined() -> String { tokens.joined(separator: " ") }
+        func excess() -> Int { tokens.joined(separator: " ").count - 80 }
         func isProtected(_ token: String) -> Bool {
-            token.hasPrefix("model:") || token.hasPrefix(generatedColorsPrefix)
-                || token == readerFontToken || SpineToggle.allTokens.contains(token)
-                || isEdgeStyleToken(token)
+            token.hasPrefix("model:") || token == systemFontToken
+                || token.hasPrefix(generatedColorsPrefix) || token == readerFontToken
+                || SpineToggle.allTokens.contains(token) || isEdgeStyleToken(token)
         }
-        while joined().count > 80, let other = tokens.firstIndex(where: { !isProtected($0) }) {
+        while excess() > 0, let other = tokens.firstIndex(where: { !isProtected($0) }) {
             tokens.remove(at: other)
         }
+
         let edge = SpineToggle.coverEdge.tokens
         let dot = SpineToggle.separatorDot.tokens
-        if joined().count > 80, tokens.contains(edge.off) {
-            tokens.removeAll(where: isEdgeStyleToken)
+        // Without a choice, each device's setting decides whether a cover edge or cloth draws.
+        let hasEdge = surface?.isCoverEdge == true
+        let mayDrawEdge = hasEdge && !tokens.contains(edge.off)
+        let mayDrawCloth =
+            hasEdge ? !tokens.contains(edge.on) : surface?.style == "solidRuled"
+        let isModelFixed =
+            tokens.contains(ModelTier.localToken) || tokens.contains(ModelTier.onDeviceToken)
+        let isRecolored = tokens.contains { $0.hasPrefix(generatedColorsPrefix) }
+        let spares: [(String) -> Bool] = [
+            { !mayDrawEdge && isEdgeStyleToken($0) },
+            { !mayDrawCloth && ($0 == dot.on || $0 == dot.off) },
+            { !hasEdge && ($0 == edge.on || $0 == edge.off) },
+            { isModelFixed && isRecolored && $0 == readerFontToken },
+        ]
+        for isSpare in spares where excess() > 0 {
+            tokens.removeAll(where: isSpare)
         }
-        if joined().count > 80, tokens.contains(edge.on) {
-            tokens.removeAll { $0 == dot.on || $0 == dot.off }
+
+        if excess() > 0, !isModelFixed,
+            let index = tokens.firstIndex(where: { $0.hasPrefix("model:") })
+        {
+            let model = tokens[index]
+            let provider = model.firstIndex(of: "/").map { model[...$0] } ?? "model:"
+            tokens[index] = String(model.prefix(max(model.count - excess(), provider.count)))
         }
-        if joined().count > 80, let model = tokens.firstIndex(where: { $0.hasPrefix("model:") }) {
-            tokens[model] = String(tokens[model].dropLast(joined().count - 80))
-        }
-        return tokens.isEmpty ? nil : joined()
+        return tokens.isEmpty ? nil : tokens.joined(separator: " ")
     }
 
     /// Whether saving `design` leaves this saved design of the same book in place: `design` doesn't
@@ -505,7 +538,8 @@ enum SpineToggle: CaseIterable, Sendable {
         }
     }
 
-    /// Every toggle's tokens, which `provenance` keeps when it must shorten.
+    /// Every toggle's tokens, which `provenance` keeps when it must shorten while the spine draws
+    /// them (`SpineDesignV1.fitted(_:on:)`).
     static let allTokens = Set(allCases.flatMap { [$0.tokens.on, $0.tokens.off] })
 }
 
@@ -545,7 +579,7 @@ extension SpineDesignV1 {
     /// This design with the separator dot's default pick for `seed` recorded as its choice,
     /// unless the reader chose: a series look's copy for one book, drawn but never saved, which
     /// takes the look's source book as `seed` so every book in the series agrees. The token is
-    /// appended without `fitted(_:)`, so the copy keeps the look's whole model token.
+    /// appended without `fitted(_:on:)`, so the copy keeps the look's whole model token.
     func pickingSeparatorDot(seed: Int) -> SpineDesignV1 {
         guard choice(.separatorDot) == nil else { return self }
         var design = self

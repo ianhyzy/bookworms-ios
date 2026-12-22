@@ -85,6 +85,90 @@ final class SpineColorsTests: XCTestCase {
         XCTAssertTrue(solid.hasReaderFont)
     }
 
+    /// However the reader's edits combine, and in whatever order they are made, the design keeps
+    /// the model token of local defaults or Apple's on-device model whole, and so its tier, and
+    /// loses no choice that its spine draws.
+    func testReaderEditsInAnyOrderKeepTheModelToken() throws {
+        typealias Edit = (SpineDesignV1) -> SpineDesignV1
+        func orders(_ edits: [Edit]) -> [[Edit]] {
+            guard edits.count > 1 else { return [edits] }
+            return edits.indices.flatMap { index in
+                var rest = edits
+                let first = rest.remove(at: index)
+                return orders(rest).map { [first] + $0 }
+            }
+        }
+        let cloth = SpineSurface(style: "solidRuled", headBoard: "#202020")
+        for (token, tier) in [
+            (ModelTier.localToken, ModelTier.local), (ModelTier.onDeviceToken, .onDevice),
+        ] {
+            for surface in [edged().surface, cloth] {
+                for (edge, dot) in [(false, false), (false, true), (true, false), (true, true)] {
+                    var generated = design(provenance: token)
+                    generated.surface = surface
+                    let edits: [Edit] = [
+                        { $0.recolored(self.reader) }, { self.refonted($0) },
+                        { $0.with(.coverEdge, edge) }, { $0.with(.separatorDot, dot) },
+                        { $0.withEdgeStyle(.halftone) },
+                    ]
+                    for order in orders(edits) {
+                        let edited = order.reduce(generated) { $1($0) }
+                        let provenance = edited.provenance ?? ""
+                        XCTAssertNoThrow(try edited.validate(), provenance)
+                        XCTAssertEqual(edited.modelToken, token, provenance)
+                        XCTAssertEqual(edited.tier, tier, provenance)
+                        XCTAssertEqual(edited.generatedColors, generated.colors, provenance)
+                        if surface == cloth {
+                            XCTAssertEqual(edited.choice(.separatorDot), dot, provenance)
+                        } else {
+                            XCTAssertTrue(edited.hasReaderFont, provenance)
+                        }
+                        let reset = edited.recolored(try XCTUnwrap(generated.colors))
+                        XCTAssertEqual(reset.tier, tier, "Resetting \(provenance)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The choices of a recolored cover edge draw nothing, so they give way to the model token,
+    /// the separator dot's first: a redesign's new edge still follows the reader's choice.
+    func testChoicesThatDrawNothingGiveWayToTheModelToken() {
+        let solid = edged(provenance: "model:local").with(.coverEdge, false)
+            .with(.separatorDot, false)
+        let local = refonted(solid.recolored(reader))
+        XCTAssertEqual(
+            local.provenance,
+            "model:local reader-solid generated-colors:000000,FFFFFF,FF0000 reader-font")
+        XCTAssertEqual(edged().keepingChoices(of: local).choice(.coverEdge), false)
+
+        // Without a font choice, the on-device model's token still needs the room.
+        let onDevice = edged(provenance: ModelTier.onDeviceToken).with(.coverEdge, false)
+            .with(.separatorDot, false).recolored(reader)
+        XCTAssertEqual(onDevice.madeBy, "Apple on-device model")
+        XCTAssertEqual(onDevice.choice(.coverEdge), false)
+
+        // A design that awaits its font still does, so a later run replaces it once the colors
+        // are reset.
+        let awaiting = edged(provenance: "model:local font:system").with(.coverEdge, false)
+            .with(.separatorDot, false).recolored(reader)
+        XCTAssertEqual(awaiting.tier, .local)
+        XCTAssertTrue(awaiting.awaitsFont)
+    }
+
+    /// A backup model's token shortens beside every reader token, but never past its provider.
+    func testAShortenedModelTokenKeepsItsProvider() {
+        var generated = design(provenance: "model:anthropic/claude-haiku-5-5")
+        generated.surface = SpineSurface(style: "solidRuled")
+        let edited = refonted(generated.with(.coverEdge, false).with(.separatorDot, false))
+            .recolored(reader)
+        XCTAssertNoThrow(try edited.validate())
+        XCTAssertEqual(edited.tier, .backup)
+        XCTAssertEqual(edited.modelToken?.hasPrefix("model:anthropic/"), true)
+        XCTAssertEqual(edited.choice(.separatorDot), false)
+        XCTAssertTrue(edited.hasReaderFont)
+    }
+
     func testDrawnSurfaceFollowsTheChoiceThenTheSetting() throws {
         let generated = edged()
         let solidRuled = SpineSurface(style: "solidRuled", headBoard: "#202020")
