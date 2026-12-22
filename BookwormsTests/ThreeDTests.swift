@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 import simd
 
@@ -169,6 +170,32 @@ final class ThreeDTests: XCTestCase {
             book: thin, look: look, coverAspect: 2 / 3, height: 340, thickness: 50,
             yaw: 0.45, pitch: -0.12, lighting: 1, spineCurve: 1)
         XCTAssertFalse(thinAtRest.usesCurvedSpine)
+    }
+
+    /// The spine changes from one flat face to curved strips partway through a pull, so the two
+    /// must look alike there, or the book flickers.
+    @MainActor
+    func testSpineKeepsItsBrightnessAsItStartsToCurve() throws {
+        let thick = book(1, pages: 900)
+        let look = SpineLook(book: thick, design: nil, face: nil)
+        func brightness(curve: Double) throws -> Double {
+            let renderer = ImageRenderer(
+                content: BoundBook(
+                    book: thick, look: look, cover: nil, height: 340, yaw: .pi / 2, pitch: 0,
+                    thicknessRatio: 0.26, lighting: 1, spineCurve: curve))
+            let image = try XCTUnwrap(renderer.cgImage)
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let context = try XCTUnwrap(
+                CGContext(
+                    data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return Double(pixel[0]) + Double(pixel[1]) + Double(pixel[2])
+        }
+        let flat = try brightness(curve: 0)
+        XCTAssertEqual(try brightness(curve: 0.03), flat, accuracy: flat * 0.03)
     }
 
     func testSpineImageKeepsOneScaleAcrossTheCurve() {

@@ -672,8 +672,9 @@ struct BoundBookModel {
                 let nA = SIMD3(a.nx, 0, a.nz)
                 let nB = SIMD3(b.nx, 0, b.nz)
                 let segNormal = simd_normalize(nA + nB)
-                let shadeA = camera.shade(nA) - camera.gloss(nA)
-                let shadeB = camera.shade(nB) - camera.gloss(nB)
+                // The flat spine has no highlight, so it fades in with the curve.
+                let shadeA = camera.shade(nA) - camera.gloss(nA) * clampedCurve
+                let shadeB = camera.shade(nB) - camera.gloss(nB) * clampedCurve
                 let mid = SIMD3((a.x + b.x) / 2, 0, (a.z + b.z) / 2)
                 let depth = (camera.rotation * mid).z
                 let sheet = Sheet(
