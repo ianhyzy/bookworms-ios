@@ -158,17 +158,17 @@ final class ThreeDTests: XCTestCase {
 
         let curved = BoundBookModel(
             book: thick, look: look, coverAspect: 2 / 3, height: 340, thickness: 90,
-            yaw: 0.45, pitch: -0.12, lighting: 1, spineCurve: 1)
+            yaw: 0.45, pitch: -0.12, lighting: 1, bindingRelief: 1)
         XCTAssertTrue(curved.usesCurvedSpine)
 
         let flatOnShelf = BoundBookModel(
             book: thick, look: look, coverAspect: 2 / 3, height: 340, thickness: 90,
-            yaw: .pi / 2, pitch: 0, lighting: 0, spineCurve: 0)
+            yaw: .pi / 2, pitch: 0, lighting: 0, bindingRelief: 0)
         XCTAssertFalse(flatOnShelf.usesCurvedSpine)
 
         let thinAtRest = BoundBookModel(
             book: thin, look: look, coverAspect: 2 / 3, height: 340, thickness: 50,
-            yaw: 0.45, pitch: -0.12, lighting: 1, spineCurve: 1)
+            yaw: 0.45, pitch: -0.12, lighting: 1, bindingRelief: 1)
         XCTAssertFalse(thinAtRest.usesCurvedSpine)
     }
 
@@ -182,7 +182,7 @@ final class ThreeDTests: XCTestCase {
             let renderer = ImageRenderer(
                 content: BoundBook(
                     book: thick, look: look, cover: nil, height: 340, yaw: .pi / 2, pitch: 0,
-                    thicknessRatio: 0.26, lighting: 1, spineCurve: curve))
+                    thicknessRatio: 0.26, lighting: 1, bindingRelief: curve))
             let image = try XCTUnwrap(renderer.cgImage)
             var pixel = [UInt8](repeating: 0, count: 4)
             let context = try XCTUnwrap(
@@ -196,6 +196,37 @@ final class ThreeDTests: XCTestCase {
         }
         let flat = try brightness(curve: 0)
         XCTAssertEqual(try brightness(curve: 0.03), flat, accuracy: flat * 0.03)
+    }
+
+    /// A pulled book takes over from the stack's plain box, so its page edges must fill as much of
+    /// its head as the box's do, or the book seems to lose half its depth in one frame.
+    @MainActor
+    func testPulledBookKeepsTheStackBoxsPageEdges() throws {
+        let thick = book(1, pages: 900)
+        let look = SpineLook(book: thick, design: nil, face: nil)
+        func pageArea(bound: Bool, bindingRelief: Double) throws -> Double {
+            let renderer = ImageRenderer(
+                content: Book3DView(
+                    book: thick, look: look, cover: nil, height: 340, yaw: .pi / 2, pitch: 0.3,
+                    thicknessRatio: 0.26, lighting: 0, bindingRelief: bindingRelief, bound: bound))
+            let image = try XCTUnwrap(renderer.cgImage)
+            var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            let context = try XCTUnwrap(
+                CGContext(
+                    data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8,
+                    bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(
+                image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            // The paper's color, with its leaves' lines.
+            return Double(
+                stride(from: 0, to: pixels.count, by: 4)
+                    .count { pixels[$0] > 200 && pixels[$0 + 1] > 190 && pixels[$0 + 2] > 165 })
+        }
+        let box = try pageArea(bound: false, bindingRelief: 0)
+        XCTAssertGreaterThan(box, 0)
+        XCTAssertEqual(try pageArea(bound: true, bindingRelief: 0), box, accuracy: box * 0.1)
+        XCTAssertEqual(try pageArea(bound: true, bindingRelief: 0.02), box, accuracy: box * 0.1)
     }
 
     func testSpineImageKeepsOneScaleAcrossTheCurve() {

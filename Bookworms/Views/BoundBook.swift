@@ -31,9 +31,8 @@ struct BoundBook: View {
     var shadesCover = true
     var thicknessRatio: CGFloat?
     var lighting: Double
-    /// How far a rounded hardcover's spine curves, from 0 (flat on the shelf or in the stack) to
-    /// 1 (full 18% curve in Book Details and share cards).
-    var spineCurve: Double = 1
+    /// `Book3DView.bindingRelief`.
+    var bindingRelief: Double = 1
     /// `BookProjection`'s camera distance and eye, and the turn that the caller gives the drawn
     /// book in the screen's plane (`Book3DView.roll`).
     var distance: Double? = nil
@@ -48,7 +47,7 @@ struct BoundBook: View {
             book: book, look: look, coverAspect: Book3DView.aspect(of: cover),
             height: Double(height),
             thickness: Double(height * ratio),
-            yaw: yaw, pitch: pitch, lighting: lighting, spineCurve: spineCurve,
+            yaw: yaw, pitch: pitch, lighting: lighting, bindingRelief: bindingRelief,
             distance: distance, eye: eye, roll: roll)
         let edge = cover?.spineEdgeColors ?? []
         let cachedSpine: CGImage? =
@@ -316,7 +315,7 @@ struct BoundBookModel {
 
     init(
         book: CloudBook, look: SpineLook, coverAspect: CGFloat, height: Double,
-        thickness: Double, yaw: Double, pitch: Double, lighting: Double, spineCurve: Double = 1,
+        thickness: Double, yaw: Double, pitch: Double, lighting: Double, bindingRelief: Double = 1,
         distance: Double? = nil, eye: SIMD2<Double> = .zero, roll: Double = 0
     ) {
         let (bigX, bigY, bigZ) = (height * Double(coverAspect) / 2, height / 2, thickness / 2)
@@ -328,9 +327,11 @@ struct BoundBookModel {
         let hard = shape.binding == .hardcover
         let mm = height / Double(shape.size.y) / 100
 
-        let board = min(hard ? 2.8 * mm : 0.8 * mm, thickness * (hard ? 0.18 : 0.1))
-        // How far a hardcover's boards overhang the page block.
-        let square = hard ? 3.5 * mm : 0
+        let board = Self.boardThickness(of: shape, height: height, thickness: thickness)
+        let bindingRelief = min(1, max(0, bindingRelief))
+        // How far a hardcover's boards overhang the page block, and its headbands' height.
+        let square = hard ? 3.5 * mm * bindingRelief : 0
+        let headband = 1.6 * mm * bindingRelief
         let bevel = max(1, 1.2 * mm)
         let cloth = look.background
         let headBoard = look.surface?.headBoard.flatMap(ColorValue.init(hex:)) ?? cloth
@@ -338,9 +339,8 @@ struct BoundBookModel {
         coverReach = 3 * mm
         let style = BindingStyle(of: book)
 
-        let clampedCurve = min(1, max(0, spineCurve))
-        let roundedSpine = shape.hasRoundedSpine && clampedCurve > 0
-        let spineDepth = roundedSpine ? thickness * 0.18 * clampedCurve : 0
+        let roundedSpine = shape.hasRoundedSpine && bindingRelief > 0
+        let spineDepth = roundedSpine ? thickness * 0.18 * bindingRelief : 0
         let spineX = -bigX + spineDepth
         let curveSegments = 12
         usesCurvedSpine = spineDepth >= 0.35
@@ -464,7 +464,7 @@ struct BoundBookModel {
             let (head, tail, fore) = (-bigY + square, bigY - square, bigX - square)
             // A rounded hardcover's fore edge curves in as its spine rounds out: a parabola
             // that meets the boards at `fore` and sits `hollow` deep at the middle.
-            let hollow = roundedSpine ? min(2.5 * mm, half * 0.3) * clampedCurve : 0
+            let hollow = roundedSpine ? min(2.5 * mm, half * 0.3) * bindingRelief : 0
             func curveX(_ z: Double) -> Double { fore - hollow * (1 - (z / half) * (z / half)) }
             // A deckle edge: each bundle of leaves, about 1.25 points thick, stands a little in
             // or out, up to 0.45 mm behind the trimmed line, with soft steps between them.
@@ -505,7 +505,7 @@ struct BoundBookModel {
                             path: camera.path(band),
                             paint: .gradient(
                                 Gradient(colors: [
-                                    .black.opacity((square > 0 ? 0.3 : 0.2) * lighting), .clear,
+                                    .black.opacity((hard ? 0.2 + 0.1 * bindingRelief : 0.2) * lighting), .clear,
                                 ]), camera.point(mid), camera.point((band[2] + band[3]) / 2))))
                 }
             }
@@ -534,12 +534,12 @@ struct BoundBookModel {
                     if usesCurvedSpine {
                         marks += Self.curvedHeadband(
                             along: innerProfile.map { SIMD2($0.x, $0.z) },
-                            y: y + (y < 0 ? -0.8 * mm : 0.8 * mm), width: 1.6 * mm, normal: normal,
+                            y: y + (y < 0 ? -headband : headband) / 2, width: headband, normal: normal,
                             look: look, camera: camera)
                     } else {
                         marks += Self.headband(
                             from: [spineX, half], to: [spineX, -half],
-                            y: y + (y < 0 ? -0.8 * mm : 0.8 * mm), width: 1.6 * mm, normal: normal,
+                            y: y + (y < 0 ? -headband : headband) / 2, width: headband, normal: normal,
                             look: look, camera: camera)
                     }
                 }
@@ -672,8 +672,8 @@ struct BoundBookModel {
                 let nB = SIMD3(b.nx, 0, b.nz)
                 let segNormal = simd_normalize(nA + nB)
                 // The flat spine has no highlight, so it fades in with the curve.
-                let shadeA = camera.shade(nA) - camera.gloss(nA) * clampedCurve
-                let shadeB = camera.shade(nB) - camera.gloss(nB) * clampedCurve
+                let shadeA = camera.shade(nA) - camera.gloss(nA) * bindingRelief
+                let shadeB = camera.shade(nB) - camera.gloss(nB) * bindingRelief
                 let mid = SIMD3((a.x + b.x) / 2, 0, (a.z + b.z) / 2)
                 let depth = (camera.rotation * mid).z
                 let sheet = Sheet(
@@ -742,7 +742,8 @@ struct BoundBookModel {
         } else if eye.z < -(bigZ - board) {
             stack = front + spineInner + block + back
         } else {
-            stack = spineInner + block + back + front
+            // Between the boards, the eye sees their insides only past the pages.
+            stack = back + front + spineInner + block
         }
         let spine = spinePart()
         stack = eye.x < spineX ? stack + spine : spine + stack
@@ -757,6 +758,13 @@ struct BoundBookModel {
     }
 
     // MARK: Helpers
+
+    /// How thick each cover board of a book drawn `height` tall and `thickness` thick is.
+    static func boardThickness(of shape: BookShape, height: Double, thickness: Double) -> Double {
+        let hard = shape.binding == .hardcover
+        let mm = height / Double(shape.size.y) / 100
+        return min(hard ? 2.8 * mm : 0.8 * mm, thickness * (hard ? 0.18 : 0.1))
+    }
 
     /// Relative shading across a rounded edge `width` wide, from the edge inward: the normal
     /// turns from halfway to `toward` back to the face's.
