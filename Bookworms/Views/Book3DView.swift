@@ -26,9 +26,11 @@ struct Book3DView: View {
     /// How much of the light's shading the faces show, from 0, every face evenly lit as a flat
     /// spine on the shelf is, to 1. A book pulled off the shelf starts unshaded, as its spine.
     var lighting: Double = 1
-    /// How much of a thick hardcover's rounded spine curve shows, from 0 (flat on the shelf or in
-    /// the stack) to 1 (full 18% curve in Book Details and share cards).
-    var spineCurve: Double = 1
+    /// How much of a hardcover's binding stands out from a plain box, from 0 (a flat spine, and
+    /// pages flush with the boards, as the plain boxes of **Stack** draw them) to 1 (a thick
+    /// book's full 18% spine curve, and boards that overhang the pages, as in the details). A
+    /// book that takes over from a box starts at 0 and eases to 1, so nothing on it jumps.
+    var bindingRelief: Double = 1
     /// Whether a bound book's front cover takes the light's shading. Share images leave it
     /// unshaded, so a 3D cover shows the same colors as a flat one, while the spine, edges, and
     /// boards keep theirs. A plain box (`bound` off) always shades it.
@@ -56,7 +58,8 @@ struct Book3DView: View {
                 BoundBook(
                     book: book, look: look, cover: cover, height: height, yaw: yaw, pitch: pitch,
                     shadesCover: shadesCover,
-                    thicknessRatio: thicknessRatio, lighting: lighting, spineCurve: spineCurve,
+                    thicknessRatio: thicknessRatio, lighting: lighting,
+                    bindingRelief: bindingRelief,
                     distance: distance.map(Double.init), eye: eye, roll: roll)
             } else {
                 box
@@ -118,6 +121,13 @@ struct Book3DView: View {
             aspects.upperBound, max(aspects.lowerBound, cover.size.width / cover.size.height))
     }
 
+    /// The thickness of the boards that frame a box's page edge, as the bound book draws them.
+    /// `across` is the book's thickness.
+    private func boardThickness(across: CGFloat) -> CGFloat {
+        BoundBookModel.boardThickness(
+            of: BookShape(of: book, coverAspect: coverAspect), height: height, thickness: across)
+    }
+
     @ViewBuilder
     private func content(for kind: BookProjection.FaceKind, size: CGSize) -> some View {
         switch kind {
@@ -136,11 +146,15 @@ struct Book3DView: View {
             PageEdgeView(
                 board: (look.surface?.headBoard.flatMap(ColorValue.init(hex:)) ?? look.background)
                     .color,
-                linesRunHorizontally: true)
+                boardThickness: boardThickness(across: size.height), linesRunHorizontally: true)
         case .bottom:
-            PageEdgeView(board: look.background.color, linesRunHorizontally: true)
+            PageEdgeView(
+                board: look.background.color,
+                boardThickness: boardThickness(across: size.height), linesRunHorizontally: true)
         case .foreEdge:
-            PageEdgeView(board: look.background.color, linesRunHorizontally: false)
+            PageEdgeView(
+                board: look.background.color,
+                boardThickness: boardThickness(across: size.width), linesRunHorizontally: false)
         }
     }
 }
@@ -169,6 +183,7 @@ struct BookFrontPlaceholder: View {
 /// Paper leaves seen edge on, framed by the cover boards.
 private struct PageEdgeView: View {
     let board: Color
+    let boardThickness: CGFloat
     /// Whether the leaves run along the view's width (head and tail) or its height (fore edge).
     let linesRunHorizontally: Bool
 
@@ -194,7 +209,7 @@ private struct PageEdgeView: View {
                 position += 1.25
             }
             // The boards: the covers' edges at the front and back of the page block.
-            let board = max(1, across * 0.07)
+            let board = max(1, boardThickness)
             let edges =
                 linesRunHorizontally
                 ? [
