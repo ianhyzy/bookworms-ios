@@ -596,9 +596,8 @@ private struct ShelfPullOutLayer: View {
                 book: book,
                 thicknessRatio: book.librarySpineRatio(upright: pullOut.upright),
                 hostedBook: HostedBook(
-                    // The return flies from the stage where **Back** found the book. On the
-                    // iPhone, the bar hides then, which moves the details' layout up and would
-                    // otherwise carry the book with it.
+                    // The return flies from the stage where **Back** found the book, even if
+                    // the details' layout moves while they fade out.
                     place: { [pullOut] in if !pullOut.isReturning { pullOut.stage = $0 } },
                     float: { [pullOut] in if !pullOut.isReturning { pullOut.float = $0 } },
                     // The return starts from the pose on screen and ignores the rest of a coast,

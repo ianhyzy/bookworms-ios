@@ -441,12 +441,13 @@ private struct PulledBookCentering: ViewModifier {
 /// Library's bar: its title, or, while a book's details show over the shelf, **Back** and the
 /// book's **Share**.
 ///
-/// On the iPhone, the bar hides while `LibraryFooter` names the library under the books, which
-/// run up to the screen's top edge, and shows for a book's details and for the screens without
-/// a library or read books. A time without books keeps the footer, for **View options**. On the
-/// Mac, the toolbar keeps the title, with the sync status as its subtitle, the time and the
-/// number of books in its middle (`LibraryTimeChip`), and **View as**, the search field
-/// (`LibrarySearch`), and **View options** at its trailing end.
+/// On the iPhone, the bar hides while `LibraryFooter` names the library under the books, which run
+/// up to the screen's top edge, and shows for a book's details and for the screens without a
+/// library or read books. It stays, empty, until a returning book is back in its place, because
+/// hiding it moves the details' layout up, and they are still fading out. A time without books
+/// keeps the footer, for **View options**. On the Mac, the toolbar keeps the title, with the sync
+/// status as its subtitle, the time and the number of books in its middle (`LibraryTimeChip`), and
+/// **View as**, the search field (`LibrarySearch`), and **View options** at its trailing end.
 ///
 /// A modifier of its own, so a book's pull-out and return, and a sync, update only the bar, not
 /// the library's body.
@@ -469,12 +470,14 @@ private struct LibraryBar: ViewModifier {
             #else
                 // Details over the shelf show no title, as pushed details do. Hidden, the title
                 // still names Library for the back button of details that push.
-                .navigationTitle(details == nil ? "Library" : "")
+                .navigationTitle(pullOut.book == nil ? "Library" : "")
             #endif
             .navigationBarTitleDisplayMode(.inline)
             #if os(iOS)
+                // Automatic visibility would hide the bar once **Back** takes its buttons away.
                 .toolbarVisibility(
-                    options != nil && details == nil ? .hidden : .automatic, for: .navigationBar)
+                    pullOut.book != nil ? .visible : options != nil ? .hidden : .automatic,
+                    for: .navigationBar)
             #endif
             .focusedSceneValue(
                 \.goBack, details == nil ? nil : SceneAction(perform: pullOut.putBack),
