@@ -650,6 +650,10 @@ struct SpineSurface: Codable, Sendable, Hashable {
     /// turns its edge on (`SpineDesignV1.drawsCoverEdge(coverEdges:)`); `nil` otherwise.
     var patchy: Bool? = nil
 
+    /// Whether the surface is a cover edge, which the reader can turn off
+    /// (`SpineToggle.coverEdge`).
+    var isCoverEdge: Bool { style == "extendedEdge" || style == "bandedEdge" }
+
     /// The surface a recolored design or look keeps: plain ruled cloth, with its top-board tint,
     /// since it holds no color checked against the old lettering, so its rules and separator dot
     /// stay. A cover edge, whose cells were checked against the old lettering, is dropped.
@@ -796,8 +800,9 @@ struct SpineDesignV1: Codable, Sendable, Hashable {
     /// Records saved before it have none, and neither do series copies or designs drawn from a
     /// series look.
     var choice: SpineChoice? = nil
-    /// Optional cover-matched cloth surface (`SpineSurface`). Records saved before it have none,
-    /// and reader recolors clear it (`recolored(_:)`).
+    /// Optional cover-matched cloth surface (`SpineSurface`). Records saved before it have none.
+    /// A reader's recolor keeps plain ruled cloth and clears a cover edge
+    /// (`SpineSurface.keptThroughRecolor`).
     var surface: SpineSurface? = nil
 
     func validate() throws {
@@ -975,8 +980,8 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
     /// When a redesign or an upgrade last made the look again from a new design of a book in its
     /// group (`remade(from:at:)`, `upgraded(from:at:)`); absent until then and in older records.
     var remadeAt: Date? = nil
-    /// Optional cover-matched cloth surface copied from the source design (`SpineSurface`);
-    /// cleared when the look is recolored (`recolored(_:at:)`).
+    /// Optional cover-matched cloth surface copied from the source design (`SpineSurface`). A
+    /// recolor keeps plain ruled cloth and clears a cover edge (`recolored(_:at:)`).
     var surface: SpineSurface? = nil
 
     var key: SeriesLookKey { SeriesLookKey(seriesID: seriesID, group: group) }
@@ -1060,7 +1065,8 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
         let tokens = (provenance?.split(separator: " ") ?? [])
             .filter { $0.hasPrefix("model:") || $0 == SpineDesignV1.systemFontToken }
         design.provenance = SpineDesignV1.provenance(
-            tokens.isEmpty ? nil : tokens.joined(separator: " "), withChoicesIn: provenance)
+            tokens.isEmpty ? nil : tokens.joined(separator: " "), withChoicesIn: provenance,
+            on: surface)
         return design
     }
 
@@ -1086,7 +1092,8 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
     /// `editedAt` stays, so better tiers still upgrade the look and keep the choice.
     func with(_ toggle: SpineToggle, _ choice: Bool?) -> SeriesLookV1 {
         var look = self
-        look.provenance = SpineDesignV1.provenance(provenance, setting: toggle, to: choice)
+        look.provenance = SpineDesignV1.provenance(
+            provenance, setting: toggle, to: choice, on: surface)
         return look
     }
 
@@ -1115,7 +1122,7 @@ struct SeriesLookV1: Codable, Sendable, Hashable {
         look.fontPostScriptName = postScriptName
         look.instanceWeight = instanceWeight
         look.typeface = typeface
-        look.provenance = SpineDesignV1.readerFontProvenance(provenance)
+        look.provenance = SpineDesignV1.readerFontProvenance(provenance, on: surface)
         look.editedAt = date
         return look
     }
@@ -1205,7 +1212,8 @@ extension SeriesLookV1 {
             uppercase: design.uppercase, fontFamily: design.fontFamily,
             fontPostScriptName: design.fontPostScriptName, instanceWeight: design.instanceWeight,
             provenance: SpineDesignV1.provenance(
-                design.tierTokens.joined(separator: " "), withChoicesIn: design.provenance),
+                design.tierTokens.joined(separator: " "), withChoicesIn: design.provenance,
+                on: design.surface),
             surface: design.surface)
     }
 }
