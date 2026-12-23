@@ -1573,6 +1573,7 @@ final class ShelfLogicTests: XCTestCase {
             if progress <= PullOutPath.turnStart {
                 XCTAssertEqual(pose.yaw, .pi / 2, accuracy: 0.0001)
                 XCTAssertEqual(pose.pitch, 0, accuracy: 0.0001)
+                XCTAssertEqual(pose.spineCurve, 0, accuracy: 0.0001)
             }
             if progress <= PullOutPath.veilStart { XCTAssertEqual(pose.lift, 0) }
         }
@@ -1580,7 +1581,10 @@ final class ShelfLogicTests: XCTestCase {
         let turning = path.pose(at: PullOutPath.turnStart)
         XCTAssertGreaterThan(turning.scale / path.pose(at: 0).scale, 1.1)
         XCTAssertEqual(turning.lighting, 1, accuracy: 0.0001)
+        XCTAssertEqual(turning.spineCurve, 0, accuracy: 0.0001)
         XCTAssertLessThan(path.pose(at: PullOutPath.turnStart + 0.05).yaw, .pi / 2)
+        XCTAssertGreaterThan(path.pose(at: PullOutPath.turnStart + 0.05).spineCurve, 0)
+        XCTAssertEqual(path.pose(at: 1).spineCurve, 1, accuracy: 0.0001)
     }
 
     func testPulledBookMovesSmoothlyWithoutStopping() {

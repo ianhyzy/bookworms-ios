@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 import simd
 
@@ -133,9 +134,76 @@ final class ThreeDTests: XCTestCase {
         XCTAssertEqual(pageTop(.paperback), 2.25 / 2, accuracy: 0.0001)
     }
 
+    func testHardcoversStayFlatUpThrough28mmAndRoundAbove() {
+        let flat = BookShape(size: [1.5, 2.25, 0.28], binding: .hardcover)
+        XCTAssertFalse(flat.hasRoundedSpine)
+        XCTAssertEqual(flat.spineDepth, 0.28 * 0.08, accuracy: 0.0001)
+        XCTAssertEqual(flat.spineExponent, 4, accuracy: 0.0001)
+
+        let rounded = BookShape(size: [1.5, 2.25, 0.32], binding: .hardcover)
+        XCTAssertTrue(rounded.hasRoundedSpine)
+        XCTAssertEqual(rounded.spineDepth, 0.32 * 0.18, accuracy: 0.0001)
+        XCTAssertEqual(rounded.spineExponent, 2.1, accuracy: 0.0001)
+
+        let thickPaperback = BookShape(size: [1.5, 2.25, 0.48], binding: .paperback)
+        XCTAssertFalse(thickPaperback.hasRoundedSpine)
+        XCTAssertEqual(thickPaperback.spineDepth, 0.48 * 0.08, accuracy: 0.0001)
+        XCTAssertEqual(thickPaperback.spineExponent, 4, accuracy: 0.0001)
+    }
+
+    func testBoundBookCurvesOnlyThickHardcoversWhenSpineCurveIsNonzero() {
+        let thick = book(1, pages: 900)
+        let thin = book(2, pages: 350)
+        let look = SpineLook(book: thick, design: nil, face: nil)
+
+        let curved = BoundBookModel(
+            book: thick, look: look, coverAspect: 2 / 3, height: 340, thickness: 90,
+            yaw: 0.45, pitch: -0.12, lighting: 1, spineCurve: 1)
+        XCTAssertTrue(curved.usesCurvedSpine)
+
+        let flatOnShelf = BoundBookModel(
+            book: thick, look: look, coverAspect: 2 / 3, height: 340, thickness: 90,
+            yaw: .pi / 2, pitch: 0, lighting: 0, spineCurve: 0)
+        XCTAssertFalse(flatOnShelf.usesCurvedSpine)
+
+        let thinAtRest = BoundBookModel(
+            book: thin, look: look, coverAspect: 2 / 3, height: 340, thickness: 50,
+            yaw: 0.45, pitch: -0.12, lighting: 1, spineCurve: 1)
+        XCTAssertFalse(thinAtRest.usesCurvedSpine)
+    }
+
+    /// The spine changes from one flat face to curved strips partway through a pull, so the two
+    /// must look alike there, or the book flickers.
+    @MainActor
+    func testSpineKeepsItsBrightnessAsItStartsToCurve() throws {
+        let thick = book(1, pages: 900)
+        let look = SpineLook(book: thick, design: nil, face: nil)
+        func brightness(curve: Double) throws -> Double {
+            let renderer = ImageRenderer(
+                content: BoundBook(
+                    book: thick, look: look, cover: nil, height: 340, yaw: .pi / 2, pitch: 0,
+                    thicknessRatio: 0.26, lighting: 1, spineCurve: curve))
+            let image = try XCTUnwrap(renderer.cgImage)
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let context = try XCTUnwrap(
+                CGContext(
+                    data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return Double(pixel[0]) + Double(pixel[1]) + Double(pixel[2])
+        }
+        let flat = try brightness(curve: 0)
+        XCTAssertEqual(try brightness(curve: 0.03), flat, accuracy: flat * 0.03)
+    }
+
     func testSpineImageKeepsOneScaleAcrossTheCurve() {
-        for binding in [BookBinding.hardcover, .paperback] {
-            let shape = BookShape(size: [1.5, 2.25, 0.18], binding: binding)
+        for shape in [
+            BookShape(size: [1.5, 2.25, 0.18], binding: .hardcover),
+            BookShape(size: [1.5, 2.25, 0.48], binding: .hardcover),
+            BookShape(size: [1.5, 2.25, 0.18], binding: .paperback),
+        ] {
             let mesh = BookGeometry.book(shape)
             // The spine face's corners along its tail edge, in order around the curve.
             let tail = -shape.size.y / 2 + shape.bevel
@@ -157,7 +225,7 @@ final class ThreeDTests: XCTestCase {
             for (index, length) in lengths.enumerated() {
                 XCTAssertEqual(
                     corners[index + 1].v - corners[index].v, length / total, accuracy: 0.002,
-                    "\(binding) segment \(index)")
+                    "\(shape.binding) \(shape.size.z) segment \(index)")
             }
         }
     }
@@ -185,7 +253,7 @@ final class ThreeDTests: XCTestCase {
     }
 
     func testSpineProfileMeetsTheCoversSquare() {
-        for exponent: Float in [2, 4] {
+        for exponent: Float in [2, 2.1, 4] {
             let profile = BookGeometry.spineProfile(
                 x: -0.6, depth: 0.04, half: 0.09, exponent: exponent, segments: 14)
             XCTAssertEqual(profile.first?.point.y ?? 0, -0.09, accuracy: 0.0001)

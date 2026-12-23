@@ -314,6 +314,9 @@ struct PullOutPath {
         var roll: Double
         /// `Book3DView.lighting`: `Rest.lighting` in the book's place, 0 for an unshaded spine.
         var lighting: Double
+        /// `Book3DView.spineCurve`: 0 while sliding out of the shelf or stack, growing to 1 as
+        /// the book turns toward the viewer.
+        var spineCurve: Double
         /// The opacity of the book's shadow on the shelf behind it.
         var shadow: Double
         /// How far the shelf has dimmed behind the book, 0...1, which also lights the stage.
@@ -470,6 +473,7 @@ struct PullOutPath {
                 Self.phase(
                     progress, from: outStart,
                     to: rest.slidesInStack ? Self.veilStart : Self.turnStart, .easeInOut)),
+            spineCurve: turn,
             shadow: Self.phase(progress, from: outStart, to: outStart + Self.pullEnd, .easeInOut)
                 * (1 - lift),
             lift: lift)
@@ -715,6 +719,7 @@ private struct PullOutFlight: View, Animatable {
         Book3DView(
             book: book, look: look, cover: cover, height: pose.height, yaw: pose.yaw,
             pitch: pose.pitch, thicknessRatio: pose.thicknessRatio, lighting: pose.lighting,
+            spineCurve: pose.spineCurve,
             distance: pose.distance, eye: pose.eye, roll: pose.roll
         )
         .modifier(PullOutFloat(pullOut: pullOut, projection: projection, share: pose.lift))

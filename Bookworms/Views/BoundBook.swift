@@ -31,20 +31,33 @@ struct BoundBook: View {
     var shadesCover = true
     var thicknessRatio: CGFloat?
     var lighting: Double
+    /// How far a rounded hardcover's spine curves, from 0 (flat on the shelf or in the stack) to
+    /// 1 (full 18% curve in Book Details and share cards).
+    var spineCurve: Double = 1
     /// `BookProjection`'s camera distance and eye, and the turn that the caller gives the drawn
     /// book in the screen's plane (`Book3DView.roll`).
     var distance: Double? = nil
     var eye = SIMD2<Double>.zero
     var roll = 0.0
 
+    @Environment(\.displayScale) private var displayScale
+
     var body: some View {
+        let ratio = thicknessRatio ?? Book3DView.thicknessRatio(of: book, cover: cover)
         let model = BoundBookModel(
             book: book, look: look, coverAspect: Book3DView.aspect(of: cover),
             height: Double(height),
-            thickness: Double(
-                height * (thicknessRatio ?? Book3DView.thicknessRatio(of: book, cover: cover))),
-            yaw: yaw, pitch: pitch, lighting: lighting, distance: distance, eye: eye, roll: roll)
+            thickness: Double(height * ratio),
+            yaw: yaw, pitch: pitch, lighting: lighting, spineCurve: spineCurve,
+            distance: distance, eye: eye, roll: roll)
         let edge = cover?.spineEdgeColors ?? []
+        let cachedSpine: CGImage? =
+            model.usesCurvedSpine
+            ? SpineSliceCache.image(
+                book: book, look: look, thicknessRatio: ratio, lighting: lighting,
+                spineReach: model.spineReach / Double(max(1, height)), edge: edge,
+                scale: displayScale)
+            : nil
         ZStack(alignment: .topLeading) {
             ForEach(model.items.indices, id: \.self) { index in
                 switch model.items[index] {
@@ -54,7 +67,7 @@ struct BoundBook: View {
                     }
                     .frame(width: model.bounds.width, height: model.bounds.height)
                 case .sheet(let sheet):
-                    sheetView(sheet, model, edge: edge)
+                    sheetView(sheet, model, edge: edge, cachedSpine: cachedSpine)
                 }
             }
         }
@@ -62,11 +75,12 @@ struct BoundBook: View {
     }
 
     private func sheetView(
-        _ sheet: BoundBookModel.Sheet, _ model: BoundBookModel, edge: [ColorValue]
+        _ sheet: BoundBookModel.Sheet, _ model: BoundBookModel, edge: [ColorValue],
+        cachedSpine: CGImage?
     )
         -> some View
     {
-        content(sheet, model, edge: edge)
+        content(sheet, model, edge: edge, cachedSpine: cachedSpine)
             .frame(width: sheet.size.width, height: sheet.size.height)
             .overlay(Color.black.opacity(sheet.content == .front && !shadesCover ? 0 : sheet.base))
             .overlay {
@@ -88,7 +102,10 @@ struct BoundBook: View {
     }
 
     @ViewBuilder
-    private func content(_ sheet: BoundBookModel.Sheet, _ model: BoundBookModel, edge: [ColorValue])
+    private func content(
+        _ sheet: BoundBookModel.Sheet, _ model: BoundBookModel, edge: [ColorValue],
+        cachedSpine: CGImage?
+    )
         -> some View
     {
         switch sheet.content {
@@ -107,31 +124,56 @@ struct BoundBook: View {
         case .back:
             look.background.color
         case .spine:
-            let hasEdgeSurface =
-                look.surface?.style == "extendedEdge" || look.surface?.style == "bandedEdge"
-            // The cloth squares `SpineView`'s corners as the shading fades in.
-            SpineView(book: book, look: look)
-                .background(
-                    RoundedRectangle(
-                        cornerRadius: SpineView.cornerRadius(thickness: sheet.size.height)
-                            * (1 - lighting)
-                    )
-                    .fill(look.background.color)
+            Self.spineFace(
+                book: book, look: look, size: sheet.size, lighting: lighting,
+                spineReach: model.spineReach, edge: edge)
+        case .spineSlice(let vStart, let vEnd, let fullThickness):
+            if let cachedSpine,
+                let slice = SpineSliceCache.crop(cachedSpine, vStart: vStart, vEnd: vEnd)
+            {
+                Image(decorative: slice, scale: displayScale)
+                    .resizable()
+                    .frame(width: sheet.size.width, height: sheet.size.height)
+            } else {
+                let fullSize = CGSize(width: sheet.size.width, height: fullThickness)
+                Self.spineFace(
+                    book: book, look: look, size: fullSize, lighting: lighting,
+                    spineReach: model.spineReach, edge: edge
                 )
-                .overlay(alignment: .top) {
-                    if !edge.isEmpty, !hasEdgeSurface {
-                        LinearGradient(
-                            colors: edge.map(\.color), startPoint: .leading, endPoint: .trailing
-                        )
-                        .mask(
-                            Self.fade(
-                                0.5, reach: model.spineReach, length: sheet.size.height,
-                                from: .top, to: .bottom)
-                        )
-                        .opacity(lighting)
-                    }
-                }
+                .frame(width: fullSize.width, height: fullSize.height, alignment: .topLeading)
+                .offset(y: -vStart * fullThickness)
+                .frame(width: sheet.size.width, height: sheet.size.height, alignment: .topLeading)
+                .clipped()
+            }
         }
+    }
+
+    /// The book's spine view with squared corners and the cover-to-spine fold at `lighting`.
+    static func spineFace(
+        book: CloudBook, look: SpineLook, size: CGSize, lighting: Double, spineReach: Double,
+        edge: [ColorValue]
+    ) -> some View {
+        let hasEdgeSurface = look.surface?.isCoverEdge == true
+        // The cloth squares `SpineView`'s corners as the shading fades in.
+        return SpineView(book: book, look: look)
+            .background(
+                RoundedRectangle(
+                    cornerRadius: SpineView.cornerRadius(thickness: size.height) * (1 - lighting)
+                )
+                .fill(look.background.color)
+            )
+            .overlay(alignment: .top) {
+                if !edge.isEmpty, !hasEdgeSurface {
+                    LinearGradient(
+                        colors: edge.map(\.color), startPoint: .leading, endPoint: .trailing
+                    )
+                    .mask(
+                        Self.fade(
+                            0.5, reach: spineReach, length: size.height, from: .top, to: .bottom)
+                    )
+                    .opacity(lighting)
+                }
+            }
     }
 
     /// The fold onto the front board: the cover's edge colors, then the cloth at half
@@ -240,7 +282,10 @@ struct BoundBookModel {
         }
     }
 
-    enum Content { case front, back, spine }
+    enum Content: Equatable {
+        case front, back, spine
+        case spineSlice(vStart: Double, vEnd: Double, fullThickness: Double)
+    }
 
     /// A face drawn as a view and mapped onto the book by `transform`.
     struct Sheet {
@@ -265,10 +310,13 @@ struct BoundBookModel {
     /// in points.
     let spineReach: Double
     let coverReach: Double
+    /// Whether the spine draws as curved strips following `BookGeometry.spineProfile` rather than
+    /// a single flat face.
+    let usesCurvedSpine: Bool
 
     init(
         book: CloudBook, look: SpineLook, coverAspect: CGFloat, height: Double,
-        thickness: Double, yaw: Double, pitch: Double, lighting: Double,
+        thickness: Double, yaw: Double, pitch: Double, lighting: Double, spineCurve: Double = 1,
         distance: Double? = nil, eye: SIMD2<Double> = .zero, roll: Double = 0
     ) {
         let (bigX, bigY, bigZ) = (height * Double(coverAspect) / 2, height / 2, thickness / 2)
@@ -290,6 +338,35 @@ struct BoundBookModel {
         coverReach = 3 * mm
         let style = BindingStyle(of: book)
 
+        let clampedCurve = min(1, max(0, spineCurve))
+        let roundedSpine = shape.hasRoundedSpine && clampedCurve > 0
+        let spineDepth = roundedSpine ? thickness * 0.18 * clampedCurve : 0
+        let spineX = -bigX + spineDepth
+        let curveSegments = 12
+        usesCurvedSpine = spineDepth >= 0.35
+        let outerProfile: [(x: Double, z: Double, nx: Double, nz: Double)] =
+            usesCurvedSpine
+            ? BookGeometry.spineProfile(
+                x: Float(spineX), depth: Float(spineDepth), half: Float(bigZ),
+                exponent: shape.spineExponent, segments: curveSegments
+            )
+            .reversed()
+            .map {
+                (Double($0.point.x), Double($0.point.y), Double($0.normal.x), Double($0.normal.y))
+            }
+            : []
+        let innerProfile: [(x: Double, z: Double, nx: Double, nz: Double)] =
+            usesCurvedSpine
+            ? BookGeometry.spineProfile(
+                x: Float(spineX), depth: Float(max(0.001, spineDepth - board)),
+                half: Float(bigZ - board), exponent: shape.spineExponent, segments: curveSegments
+            )
+            .reversed()
+            .map {
+                (Double($0.point.x), Double($0.point.y), Double($0.normal.x), Double($0.normal.y))
+            }
+            : []
+
         // MARK: Boards
 
         func boardPart(front: Bool) -> [Item] {
@@ -297,10 +374,10 @@ struct BoundBookModel {
             let (outside, inside) = (side * bigZ, side * (bigZ - board))
             let face = SIMD3<Double>(0, 0, side)
             var items: [Item] = []
-            let width = 2 * bigX
+            let width = bigX - spineX
             if camera.sees([0, 0, outside], facing: face) {
                 let origin: SIMD3<Double> =
-                    front ? [-bigX, -bigY, outside] : [bigX, -bigY, outside]
+                    front ? [spineX, -bigY, outside] : [bigX, -bigY, outside]
                 let u: SIMD3<Double> = [front ? width : -width, 0, 0]
                 let v: SIMD3<Double> = [0, height, 0]
                 // Along the width: the joint and the fold by the spine, and the fore edge's
@@ -351,8 +428,8 @@ struct BoundBookModel {
                 rim(
                     [0, y.sign == .minus ? -1 : 1, 0],
                     [
-                        [-bigX, y, outside], [bigX, y, outside], [bigX, y, inside],
-                        [-bigX, y, inside],
+                        [spineX, y, outside], [bigX, y, outside], [bigX, y, inside],
+                        [spineX, y, inside],
                     ],
                     tint: y < 0 ? headBoard : cloth
                 )
@@ -366,8 +443,8 @@ struct BoundBookModel {
             // The board's inside, which shows where it overhangs the pages.
             if square > 0, camera.sees([0, 0, inside], facing: -face) {
                 let outline: [SIMD3<Double>] = [
-                    [-bigX, -bigY, inside], [bigX, -bigY, inside], [bigX, bigY, inside],
-                    [-bigX, bigY, inside],
+                    [spineX, -bigY, inside], [bigX, -bigY, inside], [bigX, bigY, inside],
+                    [spineX, bigY, inside],
                 ]
                 marks.append(
                     Mark(
@@ -387,7 +464,7 @@ struct BoundBookModel {
             let (head, tail, fore) = (-bigY + square, bigY - square, bigX - square)
             // A rounded hardcover's fore edge curves in as its spine rounds out: a parabola
             // that meets the boards at `fore` and sits `hollow` deep at the middle.
-            let hollow = hard ? min(2.5 * mm, half * 0.3) : 0
+            let hollow = roundedSpine ? min(2.5 * mm, half * 0.3) * clampedCurve : 0
             func curveX(_ z: Double) -> Double { fore - hollow * (1 - (z / half) * (z / half)) }
             // A deckle edge: each bundle of leaves, about 1.25 points thick, stands a little in
             // or out, up to 0.45 mm behind the trimmed line, with soft steps between them.
@@ -444,18 +521,27 @@ struct BoundBookModel {
                 return true
             }
             for (y, normal) in [(head, SIMD3<Double>(0, -1, 0)), (tail, SIMD3<Double>(0, 1, 0))] {
-                let face =
-                    curve.reversed().map { SIMD3(foreX($0), y, $0) }
-                    + [[-bigX, y, -half], [-bigX, y, half]]
+                let spineBack: [SIMD3<Double>] =
+                    usesCurvedSpine
+                    ? innerProfile.reversed().map { SIMD3($0.x, y, $0.z) }
+                    : [[spineX, y, -half], [spineX, y, half]]
+                let face = curve.reversed().map { SIMD3(foreX($0), y, $0) } + spineBack
                 if pages(normal, face) {
                     marks += Self.leaves(in: face, half: half, camera: camera)
                     contactShadows(face)
                 }
                 if square > 0 {
-                    marks += Self.headband(
-                        from: [-bigX, half], to: [-bigX, -half],
-                        y: y + (y < 0 ? -0.8 * mm : 0.8 * mm), width: 1.6 * mm, normal: normal,
-                        look: look, camera: camera)
+                    if usesCurvedSpine {
+                        marks += Self.curvedHeadband(
+                            along: innerProfile.map { SIMD2($0.x, $0.z) },
+                            y: y + (y < 0 ? -0.8 * mm : 0.8 * mm), width: 1.6 * mm, normal: normal,
+                            look: look, camera: camera)
+                    } else {
+                        marks += Self.headband(
+                            from: [spineX, half], to: [spineX, -half],
+                            y: y + (y < 0 ? -0.8 * mm : 0.8 * mm), width: 1.6 * mm, normal: normal,
+                            look: look, camera: camera)
+                    }
                 }
             }
             // The fore edge, strip by strip across the curve, then its leaves and contact shadows
@@ -486,34 +572,161 @@ struct BoundBookModel {
 
         // MARK: Spine
 
+        func spineInnerPart() -> [Item] {
+            guard usesCurvedSpine, square > 0 else { return [] }
+            var marks: [Mark] = []
+            for (y0, y1) in [(-bigY, -bigY + square), (bigY - square, bigY)] {
+                for index in 0..<curveSegments {
+                    let (e, f) = (innerProfile[index], innerProfile[index + 1])
+                    let mid = SIMD3((e.x + f.x) / 2, (y0 + y1) / 2, (e.z + f.z) / 2)
+                    let inNormal = simd_normalize(SIMD3(-(e.nx + f.nx), 0, -(e.nz + f.nz)))
+                    guard camera.sees(mid, facing: inNormal) else { continue }
+                    marks.append(
+                        Mark(
+                            path: camera.path([
+                                [e.x, y0, e.z], [f.x, y0, f.z], [f.x, y1, f.z], [e.x, y1, e.z],
+                            ]),
+                            paint: .color(
+                                cloth.shaded(min(0.65, camera.shade(inNormal) + 0.12 * lighting)))))
+                }
+            }
+            return marks.isEmpty ? [] : [.marks(marks)]
+        }
+
         func spinePart() -> [Item] {
-            let normal = SIMD3<Double>(-1, 0, 0)
-            guard camera.sees([-bigX, 0, 0], facing: normal) else { return [] }
-            let size = CGSize(width: height, height: thickness)
-            return [
-                .sheet(
-                    Sheet(
-                        content: .spine, size: size,
-                        transform: camera.transform(
-                            origin: [-bigX, -bigY, bigZ], u: [0, height, 0],
-                            v: [0, 0, -thickness], size: size),
-                        base: 0,
-                        // The head's and tail's rounding.
-                        across: Self.stops(
-                            length: height,
-                            start: Self.bevel(
-                                camera: camera, face: normal, toward: [0, -1, 0], width: bevel),
-                            end: Self.bevel(
-                                camera: camera, face: normal, toward: [0, 1, 0], width: bevel)),
-                        // The folds into the covers, over the face's own shade.
-                        along: Self.stops(
-                            length: thickness,
-                            start: Self.bevel(
-                                camera: camera, face: normal, toward: [0, 0, 1], width: bevel),
-                            end: Self.bevel(
-                                camera: camera, face: normal, toward: [0, 0, -1], width: bevel),
-                            base: camera.shade(normal))))
-            ]
+            if !usesCurvedSpine {
+                let normal = SIMD3<Double>(-1, 0, 0)
+                guard camera.sees([spineX, 0, 0], facing: normal) else { return [] }
+                let size = CGSize(width: height, height: thickness)
+                return [
+                    .sheet(
+                        Sheet(
+                            content: .spine, size: size,
+                            transform: camera.transform(
+                                origin: [spineX, -bigY, bigZ], u: [0, height, 0],
+                                v: [0, 0, -thickness], size: size),
+                            base: 0,
+                            // The head's and tail's rounding.
+                            across: Self.stops(
+                                length: height,
+                                start: Self.bevel(
+                                    camera: camera, face: normal, toward: [0, -1, 0], width: bevel),
+                                end: Self.bevel(
+                                    camera: camera, face: normal, toward: [0, 1, 0], width: bevel)),
+                            // The folds into the covers, over the face's own shade.
+                            along: Self.stops(
+                                length: thickness,
+                                start: Self.bevel(
+                                    camera: camera, face: normal, toward: [0, 0, 1], width: bevel),
+                                end: Self.bevel(
+                                    camera: camera, face: normal, toward: [0, 0, -1], width: bevel),
+                                base: camera.shade(normal))))
+                ]
+            }
+
+            var along: [Double] = [0]
+            for index in 1..<outerProfile.count {
+                let dx = outerProfile[index].x - outerProfile[index - 1].x
+                let dz = outerProfile[index].z - outerProfile[index - 1].z
+                along.append(along[index - 1] + hypot(dx, dz))
+            }
+            let totalArc = max(0.001, along.last ?? 1)
+            along = along.map { $0 / totalArc }
+
+            let visible: [Bool] = (0..<curveSegments)
+                .map { index in
+                    let (a, b) = (outerProfile[index], outerProfile[index + 1])
+                    let mid = SIMD3((a.x + b.x) / 2, 0, (a.z + b.z) / 2)
+                    let chordNormal = simd_normalize(SIMD3(-(a.z - b.z), 0, a.x - b.x))
+                    return camera.sees(mid, facing: chordNormal)
+                }
+
+            func shadeColor(_ value: Double) -> Color {
+                value >= 0 ? Color.black.opacity(value) : .white.opacity(-value)
+            }
+
+            var strips: [(depth: Double, sheet: Sheet)] = []
+            for index in 0..<curveSegments where visible[index] {
+                let (a, b) = (outerProfile[index], outerProfile[index + 1])
+                let v0 = along[index]
+                let v1 = along[index + 1]
+                let chord = hypot(b.x - a.x, b.z - a.z)
+                // Extend interior edges on both sides by ~0.6 pt so whichever adjacent strip draws
+                // on top blends its antialiased edge onto identical spine pixels, never the
+                // backdrop.
+                let padStart =
+                    (index > 0 && visible[index - 1]) ? min(0.25, 0.6 / max(1, chord)) : 0
+                let padEnd =
+                    (index + 1 < curveSegments && visible[index + 1])
+                    ? min(0.25, 0.6 / max(1, chord)) : 0
+                let vStart = max(0, v0 - (v1 - v0) * padStart)
+                let vEnd = min(1, v1 + (v1 - v0) * padEnd)
+                let dx = b.x - a.x
+                let dz = b.z - a.z
+                let ox = a.x - dx * padStart
+                let oz = a.z - dz * padStart
+                let vx = dx * (1 + padStart + padEnd)
+                let vz = dz * (1 + padStart + padEnd)
+                let sliceSize = CGSize(width: height, height: thickness * (vEnd - vStart))
+                let nA = SIMD3(a.nx, 0, a.nz)
+                let nB = SIMD3(b.nx, 0, b.nz)
+                let segNormal = simd_normalize(nA + nB)
+                // The flat spine has no highlight, so it fades in with the curve.
+                let shadeA = camera.shade(nA) - camera.gloss(nA) * clampedCurve
+                let shadeB = camera.shade(nB) - camera.gloss(nB) * clampedCurve
+                let mid = SIMD3((a.x + b.x) / 2, 0, (a.z + b.z) / 2)
+                let depth = (camera.rotation * mid).z
+                let sheet = Sheet(
+                    content: .spineSlice(vStart: vStart, vEnd: vEnd, fullThickness: thickness),
+                    size: sliceSize,
+                    transform: camera.transform(
+                        origin: [ox, -bigY, oz], u: [0, height, 0], v: [vx, 0, vz],
+                        size: sliceSize),
+                    base: 0,
+                    across: Self.stops(
+                        length: height,
+                        start: Self.bevel(
+                            camera: camera, face: segNormal, toward: [0, -1, 0], width: bevel),
+                        end: Self.bevel(
+                            camera: camera, face: segNormal, toward: [0, 1, 0], width: bevel)),
+                    along: [
+                        .init(color: shadeColor(shadeA), location: 0),
+                        .init(color: shadeColor(shadeB), location: 1),
+                    ])
+                strips.append((depth, sheet))
+            }
+            strips.sort { $0.depth < $1.depth }
+
+            var capMarks: [Mark] = []
+            for (y, normal) in [(-bigY, SIMD3<Double>(0, -1, 0)), (bigY, SIMD3<Double>(0, 1, 0))] {
+                guard camera.sees([spineX - spineDepth / 2, y, 0], facing: normal) else { continue }
+                let tint = y < 0 ? headBoard : cloth
+                for index in 0..<curveSegments {
+                    let (a, b) = (outerProfile[index], outerProfile[index + 1])
+                    let (e, f) = (innerProfile[index], innerProfile[index + 1])
+                    let outNormal = simd_normalize(
+                        normal + SIMD3((a.nx + b.nx) / 2, 0, (a.nz + b.nz) / 2))
+                    let inNormal = simd_normalize(
+                        normal - SIMD3((a.nx + b.nx) / 2, 0, (a.nz + b.nz) / 2))
+                    let shades = [outNormal, normal, normal, inNormal].map(camera.shade)
+                    let gradient = Gradient(
+                        stops: zip(shades, [0, 0.35, 0.65, 1])
+                            .map { .init(color: tint.shaded($0), location: $1) })
+                    let corners: [SIMD3<Double>] = [
+                        [a.x, y, a.z], [b.x, y, b.z], [f.x, y, f.z], [e.x, y, e.z],
+                    ]
+                    capMarks.append(
+                        Mark(
+                            path: camera.path(corners),
+                            paint: .gradient(
+                                gradient, camera.point((corners[0] + corners[1]) / 2),
+                                camera.point((corners[2] + corners[3]) / 2))))
+                }
+            }
+
+            var out = strips.map { Item.sheet($0.sheet) }
+            if !capMarks.isEmpty { out.append(.marks(capMarks)) }
+            return out
         }
 
         // MARK: Order
@@ -521,17 +734,18 @@ struct BoundBookModel {
         let eye = camera.eye
         let front = boardPart(front: true)
         let back = boardPart(front: false)
+        let spineInner = spineInnerPart()
         let block = blockPart()
         var stack: [Item]
         if eye.z > bigZ - board {
-            stack = back + block + front
+            stack = back + spineInner + block + front
         } else if eye.z < -(bigZ - board) {
-            stack = front + block + back
+            stack = front + spineInner + block + back
         } else {
-            stack = block + back + front
+            stack = spineInner + block + back + front
         }
         let spine = spinePart()
-        stack = eye.x < -bigX ? stack + spine : spine + stack
+        stack = eye.x < spineX ? stack + spine : spine + stack
         // Adjacent canvases merge into one.
         for item in stack {
             if case .marks(let marks) = item, case .marks(let previous)? = items.last {
@@ -627,6 +841,44 @@ struct BoundBookModel {
             z += 1.25
         }
         return marks
+    }
+
+    /// A curved hardcover's headband following `curve` in the x–z plane.
+    static func curvedHeadband(
+        along curve: [SIMD2<Double>], y: Double, width: Double,
+        normal: SIMD3<Double>, look: SpineLook, camera: BookCamera
+    ) -> [Mark] {
+        guard let mid = curve.dropFirst(curve.count / 2).first,
+            camera.sees([mid.x, y, mid.y], facing: normal)
+        else { return [] }
+        let shade = camera.shade(normal)
+        let bandColor = SpineSurface.headbandColor(accent: look.accent, cloth: look.background)
+        let colors = [bandColor.shaded(shade), look.foreground.shaded(shade)]
+        var arc: [Double] = [0]
+        for i in 1..<curve.count {
+            arc.append(arc[i - 1] + simd_distance(curve[i - 1], curve[i]))
+        }
+        let total = arc.last ?? 0
+        guard total > 0.1 else { return [] }
+        func sample(_ s: Double) -> SIMD2<Double> {
+            let target = s * total
+            for i in 1..<arc.count where arc[i] >= target {
+                let span = max(0.0001, arc[i] - arc[i - 1])
+                let t = (target - arc[i - 1]) / span
+                return curve[i - 1] + (curve[i] - curve[i - 1]) * t
+            }
+            return curve.last ?? .zero
+        }
+        let pieces = max(1, Int((total / 1.4).rounded()))
+        return (0..<pieces)
+            .map { piece in
+                let p = sample(Double(piece) / Double(pieces))
+                let q = sample(Double(piece + 1) / Double(pieces))
+                let band: [SIMD2<Double>] = [p, q, q + [width, 0], p + [width, 0]]
+                return Mark(
+                    path: camera.path(band.map { [$0.x, y, $0.y] }),
+                    paint: .color(colors[piece % 2]))
+            }
     }
 
     /// A hardcover's headband: a striped cord along the page block's spine side, from `start`
@@ -820,5 +1072,79 @@ extension ColorValue {
         return Color(
             red: Double(red) / 255 * light, green: Double(green) / 255 * light,
             blue: Double(blue) / 255 * light)
+    }
+}
+
+/// Caches one rasterized spine image per book so curved-spine strips slice it with zero-copy
+/// `CGImage.cropping(to:)` during pull-out flight and interactive book turns.
+@MainActor
+private enum SpineSliceCache {
+    /// Everything the image shows: the book's text, its look, its cover's edge, and its size.
+    private final class Key: NSObject {
+        let book: CloudBook
+        let look: SpineLook
+        let edge: [ColorValue]
+        let numbers: [Int]
+
+        init(
+            book: CloudBook, look: SpineLook, ratio: CGFloat, lighting: Double,
+            edge: [ColorValue], scale: CGFloat
+        ) {
+            self.book = book
+            self.look = look
+            self.edge = edge
+            numbers = [Double(ratio) * 1000, lighting * 20, Double(scale) * 10]
+                .map { Int($0.rounded()) }
+        }
+
+        override var hash: Int { book.id.hashValue }
+
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? Key else { return false }
+            return numbers == other.numbers && look == other.look && edge == other.edge
+                && book == other.book
+        }
+    }
+
+    private final class Entry {
+        let image: CGImage
+        init(_ image: CGImage) { self.image = image }
+    }
+
+    private static let cache: NSCache<Key, Entry> = {
+        let c = NSCache<Key, Entry>()
+        c.countLimit = 16
+        return c
+    }()
+
+    static func image(
+        book: CloudBook, look: SpineLook, thicknessRatio: CGFloat, lighting: Double,
+        spineReach: Double, edge: [ColorValue], scale: CGFloat
+    ) -> CGImage? {
+        let key = Key(
+            book: book, look: look, ratio: thicknessRatio, lighting: lighting, edge: edge,
+            scale: scale)
+        if let hit = cache.object(forKey: key) { return hit.image }
+        let refHeight: CGFloat = 440
+        let size = CGSize(width: refHeight, height: refHeight * thicknessRatio)
+        let view =
+            BoundBook.spineFace(
+                book: book, look: look, size: size, lighting: lighting,
+                spineReach: spineReach * Double(refHeight), edge: edge
+            )
+            .frame(width: size.width, height: size.height)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = max(2, scale)
+        renderer.isOpaque = true
+        guard let cg = renderer.cgImage else { return nil }
+        cache.setObject(Entry(cg), forKey: key)
+        return cg
+    }
+
+    static func crop(_ image: CGImage, vStart: Double, vEnd: Double) -> CGImage? {
+        let h = Double(image.height)
+        let y0 = max(0, min(h - 1, floor(vStart * h)))
+        let y1 = max(y0 + 1, min(h, ceil(vEnd * h)))
+        return image.cropping(to: CGRect(x: 0, y: y0, width: Double(image.width), height: y1 - y0))
     }
 }

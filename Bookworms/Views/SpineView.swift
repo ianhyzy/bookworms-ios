@@ -305,9 +305,10 @@ extension CloudBook {
 }
 
 /// A spine's painted cover edge. In the app's windows (`paintsEdgesInBackground`), a bitmap not
-/// yet painted paints in a background task while the spine shows its plain cloth, and swaps in
-/// once, so a shelf of new spines doesn't hold up the main thread. Elsewhere, such as in
-/// `ImageRenderer`, which renders in one pass, it paints at once.
+/// yet painted paints in a background task and swaps in once, so a shelf of new spines doesn't
+/// hold up the main thread. Until then the spine stretches the last bitmap it showed, so a book
+/// that changes size as it flies off the shelf keeps its edge, or shows its plain cloth if it has
+/// shown none. Elsewhere, such as in `ImageRenderer`, which renders in one pass, it paints at once.
 private struct SpineEdgeImage: View {
     let paint: SpineEdgePaint
     let width: Int
@@ -321,14 +322,14 @@ private struct SpineEdgeImage: View {
         let height: Int
     }
 
-    @State private var painted: (request: Request, image: CGImage?)?
+    /// The last bitmap this spine showed, at whatever size it had then.
+    @State private var painted: CGImage?
 
     var body: some View {
         let request = Request(paint: paint, width: width, height: height)
         let image =
             inBackground
-            ? SpineEdgeRenderer.cached(paint, width: width, height: height)
-                ?? (painted?.request == request ? painted?.image : nil)
+            ? SpineEdgeRenderer.cached(paint, width: width, height: height) ?? painted
             : SpineEdgeRenderer.image(paint, width: width, height: height)
         Group {
             if let image {
@@ -340,7 +341,11 @@ private struct SpineEdgeImage: View {
             }
         }
         .task(id: request) {
-            guard inBackground, image == nil else { return }
+            guard inBackground else { return }
+            if let cached = SpineEdgeRenderer.cached(paint, width: width, height: height) {
+                painted = cached
+                return
+            }
             let image =
                 await Task.detached(priority: .userInitiated) {
                     SpineEdgeRenderer.image(
@@ -348,7 +353,7 @@ private struct SpineEdgeImage: View {
                 }
                 .value
             guard !Task.isCancelled else { return }
-            painted = (request, image)
+            painted = image
         }
     }
 }
