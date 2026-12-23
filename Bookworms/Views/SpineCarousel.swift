@@ -798,7 +798,7 @@ struct StackedBook: View {
         Book3DView(
             book: book, look: look, cover: cover, height: spine.width, yaw: .pi / 2 + rest.yaw,
             pitch: rest.pitch, thicknessRatio: spine.height / spine.width, lighting: rest.lighting,
-            bound: isBound, distance: rest.distance.map { CGFloat($0 * length) },
+            spineCurve: 0, bound: isBound, distance: rest.distance.map { CGFloat($0 * length) },
             eye: isBound ? (pullOut.eye ?? .zero) * length : .zero,
             scrollEye: camera != nil && !isBound ? scrollEye : nil, roll: roll
         )

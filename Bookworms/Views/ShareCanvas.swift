@@ -852,6 +852,8 @@ struct ShareCover: View {
         case .threeD:
             // The cover keeps the colors it has flat; the spine and edges take the shading.
             // The spine letters the book's `spineTitle`, as the shelf's spines do.
+            // A thick book keeps its curved spine, as in Book Details, on purpose, though the curve
+            // can turn the second line of a long title out of sight.
             Book3DView(
                 book: book, look: look, cover: cover, height: height, yaw: yaw, pitch: pitch,
                 shadesCover: false, roll: roll)
