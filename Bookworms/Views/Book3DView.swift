@@ -58,7 +58,8 @@ struct Book3DView: View {
                 BoundBook(
                     book: book, look: look, cover: cover, height: height, yaw: yaw, pitch: pitch,
                     shadesCover: shadesCover,
-                    thicknessRatio: thicknessRatio, lighting: lighting, bindingRelief: bindingRelief,
+                    thicknessRatio: thicknessRatio, lighting: lighting,
+                    bindingRelief: bindingRelief,
                     distance: distance.map(Double.init), eye: eye, roll: roll)
             } else {
                 box
