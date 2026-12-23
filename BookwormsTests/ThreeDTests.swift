@@ -204,11 +204,17 @@ final class ThreeDTests: XCTestCase {
     func testPulledBookKeepsTheStackBoxsPageEdges() throws {
         let thick = book(1, pages: 900)
         let look = SpineLook(book: thick, design: nil, face: nil)
-        func pageArea(bound: Bool, bindingRelief: Double) throws -> Double {
+        func pageArea(
+            bound: Bool, bindingRelief: Double, pitch: Double = 0.3,
+            eye: SIMD2<Double> = .zero
+        ) throws -> Double {
             let renderer = ImageRenderer(
                 content: Book3DView(
-                    book: thick, look: look, cover: nil, height: 340, yaw: .pi / 2, pitch: 0.3,
-                    thicknessRatio: 0.26, lighting: 0, bindingRelief: bindingRelief, bound: bound))
+                    book: thick, look: look, cover: nil, height: 340, yaw: .pi / 2, pitch: pitch,
+                    thicknessRatio: 0.26, lighting: 0, bindingRelief: bindingRelief, bound: bound,
+                    eye: eye
+                )
+                .padding(150))
             let image = try XCTUnwrap(renderer.cgImage)
             var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
             let context = try XCTUnwrap(
@@ -227,6 +233,13 @@ final class ThreeDTests: XCTestCase {
         XCTAssertGreaterThan(box, 0)
         XCTAssertEqual(try pageArea(bound: true, bindingRelief: 0), box, accuracy: box * 0.1)
         XCTAssertEqual(try pageArea(bound: true, bindingRelief: 0.02), box, accuracy: box * 0.1)
+        // A level book off to one side shows an end that one straight ahead hides.
+        let aside = SIMD2(0.0, -400)
+        let asideBox = try pageArea(bound: false, bindingRelief: 0, pitch: 0, eye: aside)
+        XCTAssertGreaterThan(asideBox, 0)
+        XCTAssertEqual(
+            try pageArea(bound: true, bindingRelief: 0, pitch: 0, eye: aside), asideBox,
+            accuracy: asideBox * 0.1)
     }
 
     func testSpineImageKeepsOneScaleAcrossTheCurve() {

@@ -61,10 +61,16 @@ struct BoundBook: View {
             ForEach(model.items.indices, id: \.self) { index in
                 switch model.items[index] {
                 case .marks(let marks):
+                    // An eye off the book's axis sees more of its ends than `bounds` holds, and a
+                    // canvas clips what lies outside its frame.
+                    let area = marks.reduce(CGRect.null) { $0.union($1.path.boundingRect) }
+                        .insetBy(dx: -1, dy: -1).integral
                     Canvas { context, _ in
+                        context.translateBy(x: -area.minX, y: -area.minY)
                         for mark in marks { mark.draw(in: &context) }
                     }
-                    .frame(width: model.bounds.width, height: model.bounds.height)
+                    .frame(width: area.width, height: area.height)
+                    .offset(x: area.minX, y: area.minY)
                 case .sheet(let sheet):
                     sheetView(sheet, model, edge: edge, cachedSpine: cachedSpine)
                 }
@@ -505,7 +511,9 @@ struct BoundBookModel {
                             path: camera.path(band),
                             paint: .gradient(
                                 Gradient(colors: [
-                                    .black.opacity((hard ? 0.2 + 0.1 * bindingRelief : 0.2) * lighting), .clear,
+                                    .black.opacity(
+                                        (hard ? 0.2 + 0.1 * bindingRelief : 0.2) * lighting),
+                                    .clear,
                                 ]), camera.point(mid), camera.point((band[2] + band[3]) / 2))))
                 }
             }
@@ -534,12 +542,14 @@ struct BoundBookModel {
                     if usesCurvedSpine {
                         marks += Self.curvedHeadband(
                             along: innerProfile.map { SIMD2($0.x, $0.z) },
-                            y: y + (y < 0 ? -headband : headband) / 2, width: headband, normal: normal,
+                            y: y + (y < 0 ? -headband : headband) / 2, width: headband,
+                            normal: normal,
                             look: look, camera: camera)
                     } else {
                         marks += Self.headband(
                             from: [spineX, half], to: [spineX, -half],
-                            y: y + (y < 0 ? -headband : headband) / 2, width: headband, normal: normal,
+                            y: y + (y < 0 ? -headband : headband) / 2, width: headband,
+                            normal: normal,
                             look: look, camera: camera)
                     }
                 }
