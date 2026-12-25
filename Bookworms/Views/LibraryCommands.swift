@@ -27,6 +27,7 @@
         @Environment(\.openWindow) private var openWindow
         @AppStorage(ShelfMode.storageKey) private var mode = ShelfMode.stack
         @AppStorage(StackStyle.storageKey) private var stackStyle = StackStyle.flat
+        @AppStorage(LibraryShelf.showsReadingKey) private var showsReading = true
         @AppStorage(LibraryTime.storageKey) private var savedTime = LibraryTime.last12Months
         @AppStorage(ShelfSort.storageKey) private var savedSort = ShelfSort.finished
 
@@ -54,6 +55,7 @@
                         }
                     )
                     .disabled(mode != .stack)
+                    Toggle("Currently Reading", isOn: $showsReading)
                     Picker("Time", selection: model.choice(\.libraryTime, saved: $savedTime)) {
                         ForEach(LibraryTime.spans, id: \.self) { Text($0.menuTitle).tag($0) }
                         if let years = actions?.years, !years.isEmpty {

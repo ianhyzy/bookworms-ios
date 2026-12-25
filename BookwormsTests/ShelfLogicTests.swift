@@ -110,21 +110,22 @@ final class ShelfLogicTests: XCTestCase {
             finished(4, "2026-03-01"), book(2, "Unread"), reading, finished(1, "2024-05-01"),
         ]
         let shelf = LibraryShelf()
-        let all = shelf.contents(of: library, sort: .finished, time: .allTime)
-        // Current reads and unread shelves stay off.
-        XCTAssertTrue(all.hasRead)
+        func contents(sort: ShelfSort, time: LibraryTime) -> LibraryShelf.Contents {
+            shelf.contents(of: library, sort: sort, time: time, showsReading: false)
+        }
+        let all = contents(sort: .finished, time: .allTime)
+        // Unread shelves stay off, and so do current reads with **Currently Reading** off.
+        XCTAssertTrue(all.hasBooks)
         XCTAssertEqual(all.books.map(\.id), [4, 1])
         XCTAssertEqual(all.years, [2026, 2024])
-        XCTAssertEqual(
-            shelf.contents(of: library, sort: .title, time: .allTime).books.map(\.id), [1, 4])
-        XCTAssertEqual(
-            shelf.contents(of: library, sort: .title, time: .year(2024)).books.map(\.id), [1])
+        XCTAssertEqual(contents(sort: .title, time: .allTime).books.map(\.id), [1, 4])
+        XCTAssertEqual(contents(sort: .title, time: .year(2024)).books.map(\.id), [1])
         // A sync's books replace the prepared ones.
         let synced = [finished(5, "2024-07-01")] + library
         XCTAssertEqual(
             shelf.contents(of: synced, sort: .title, time: .year(2024)).books.map(\.id), [1, 5])
         XCTAssertFalse(
-            shelf.contents(of: [book(2, "Unread")], sort: .title, time: .allTime).hasRead)
+            shelf.contents(of: [book(2, "Unread")], sort: .title, time: .allTime).hasBooks)
         // The same books, a day later, leave a span that ends today.
         let lastYear = [finished(6, "2025-10-13")]
         func shown(at now: Date) -> [Int] {
@@ -135,6 +136,49 @@ final class ShelfLogicTests: XCTestCase {
         }
         XCTAssertEqual(shown(at: evening), [6])
         XCTAssertEqual(shown(at: evening.addingTimeInterval(3 * 3600)), [])
+    }
+
+    @MainActor func testCurrentReadsLeadLibraryMostRecentlyStartedFirst() {
+        func reading(_ id: Int, started: String?) -> CloudBook {
+            var book = book(id, "Book \(id)")
+            book.isReading = true
+            book.started = started
+            return book
+        }
+        // Book 13 is a reread in progress, which keeps its earlier finish.
+        var reread = reading(13, started: "2026-10-01")
+        reread.finished = "2020-01-01"
+        reread.isRead = true
+        let library = [
+            finished(1, "2026-03-01"), reading(10, started: "2026-09-01"),
+            reading(11, started: nil), reading(12, started: "2026-09-01"), reread,
+            finished(2, "2024-05-01"),
+        ]
+        let shelf = LibraryShelf()
+        func ids(_ sort: ShelfSort, _ time: LibraryTime, showsReading: Bool = true) -> [Int] {
+            shelf.contents(
+                of: library, sort: sort, time: time, showsReading: showsReading, now: evening,
+                timeZone: losAngeles
+            )
+            .books.map(\.id)
+        }
+        // The three most recently started lead, whatever the order.
+        XCTAssertEqual(ids(.finished, .allTime), [13, 12, 10, 1, 2])
+        XCTAssertEqual(ids(.title, .last12Months), [13, 12, 10, 1])
+        XCTAssertEqual(ids(.finished, .year(2026)), [13, 12, 10, 1])
+        // A past year shows only its own books.
+        XCTAssertEqual(ids(.finished, .year(2024)), [2])
+        XCTAssertEqual(ids(.finished, .allTime, showsReading: false), [1, 2])
+        // A library of current reads alone keeps Library's options, also with them off.
+        let onlyReading = [reading(10, started: nil)]
+        for showsReading in [true, false] {
+            let contents = shelf.contents(
+                of: onlyReading, sort: .finished, time: .allTime, showsReading: showsReading)
+            XCTAssertTrue(contents.hasBooks)
+            XCTAssertEqual(contents.books.map(\.id), showsReading ? [10] : [])
+        }
+        XCTAssertEqual(ShelfLabels.readingNow(progress: 0.42), "Reading now · 42%")
+        XCTAssertEqual(ShelfLabels.readingNow(progress: nil), "Reading now")
     }
 
     func testLibraryTimeSavesAndRestoresEveryChoice() {
