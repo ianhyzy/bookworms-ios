@@ -2844,7 +2844,8 @@ struct SeriesRows: View {
                 ? "No other book in this series matches yet, so this spine stays the same." : nil
         } else {
             model.design(for: book)?.isSeriesReuse == true
-                ? "This spine is still a copy of the series spine. Redesign spine gives the book its own."
+                ? "This spine is still a copy of the series spine. Redesign spine will replace it "
+                    + "with a new design for this book only."
                 : nil
         }
     }
