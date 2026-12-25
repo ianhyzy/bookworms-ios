@@ -205,6 +205,15 @@ final class GenerationController {
         generateNow()
     }
 
+    /// Takes the book `id` out of the library redesign in progress, whose runs would otherwise
+    /// replace the design the reader just edited: the edit wins, whatever **Redesign hand-edited
+    /// books** says, because the reader made it after asking for the redesign.
+    func readerEdited(bookID id: Int) {
+        guard libraryRedesign?.books.contains(id) == true else { return }
+        libraryRedesign?.books.remove(id)
+        Task { await worker.keepReaderEdit(of: id) }
+    }
+
     /// Runs the worker with the library redesign in progress, if any, and ends the redesign once
     /// a run has checked all its books, or once the reader chose Apple's models, which never
     /// redesign the library. A redesign that included the reader's edits leaves them from this

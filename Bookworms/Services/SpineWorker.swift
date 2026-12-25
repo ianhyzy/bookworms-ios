@@ -465,6 +465,9 @@ actor SpineWorker {
     /// The books in flight that the library redesign designs anew, and whether each one's look
     /// group's look follows, until the run tries them.
     private var libraryRedesigns: [Int: Bool] = [:]
+    /// The books whose design the reader edited since the last run ended (`keepReaderEdit(of:)`),
+    /// which this run's library redesign leaves alone.
+    private var readerEdited: Set<Int> = []
     /// The books the library redesign covers (`LibraryRedesign.books`) that the run checked, the
     /// ones among them that hold the redesign's design or series copy, including copies of a
     /// remade look (`refreshCopies(of:besides:)`), and the other books the run gave a new design
@@ -685,6 +688,7 @@ actor SpineWorker {
         redesign = nil
         libraryRedesign = nil
         libraryRedesigns = [:]
+        readerEdited = []
         runModel = nil
         // The best tier again, as the next run would pick it, such as below a backup model that
         // this run found rejected.
@@ -746,6 +750,13 @@ actor SpineWorker {
         snapshot.batch?.checked = batchChecked.count
         snapshot.batch?.redesigned = batchRedesigned.intersection(batchChecked).count
         snapshot.batch?.others = batchOthers.count
+    }
+
+    /// Leaves the book `id` out of the library redesign in progress, because the reader edited
+    /// its design since asking for the redesign. A design already at the model saves only over
+    /// the design its check read (`design(for:covers:workHash:context:redesign:mode:)`).
+    func keepReaderEdit(of id: Int) {
+        readerEdited.insert(id)
     }
 
     /// Ends the reader's request to design the book `id` anew, once the run tried it or kept a
@@ -963,7 +974,8 @@ actor SpineWorker {
                                 // `made` carries no choice, so the look keeps its own.
                                 await saveLook(
                                     from: made, for: book, replacing: remakesLook,
-                                    standIn: standIn)
+                                    standIn: standIn,
+                                    keepsNewerEdits: libraryRedesigns[book.id] != nil)
                             }
                             generationLog.info(
                                 "Book \(book.id, privacy: .private(mask: .hash)) designed in \(finished.start.duration(to: .now), privacy: .public)"
@@ -1195,7 +1207,7 @@ actor SpineWorker {
             SeriesDesigns.matchesSeries(link: book.seriesLink, default: passMatchesSeries)
             && SeriesDesigns.lookKey(of: book, link: book.seriesLink) != nil
         if redesign == nil, let request = libraryRedesign, redesignsLibrary(at: runTier),
-            let saved,
+            !readerEdited.contains(book.id), let saved,
             let remakesLook = Self.redesignsAll(
                 saved, look: savedLook, inLookGroup: inLookGroup, bookID: book.id, for: request)
         {
@@ -1339,8 +1351,10 @@ actor SpineWorker {
         // an untracked copy, whose tier is unknown. A stand-in gives way only while it is the
         // design this check read, so colors or a font the reader chose during the request stay,
         // and so does a redesign from a sharper default cover, which downloads and designs while
-        // the reader may recolor the old design.
-        let base = redoesStandIn || upgradedCover ? saved : nil
+        // the reader may recolor the old design, and a library redesign, which leaves a spine
+        // the reader edits after asking for it.
+        let base =
+            redoesStandIn || upgradedCover || libraryRedesigns[book.id] != nil ? saved : nil
         let replacing =
             redoesStandIn
             || saved.map {
@@ -1703,9 +1717,12 @@ actor SpineWorker {
     /// group's record still holds the look this pass read. A design from a lower tier, such as
     /// one made after the backup's lasting rejection moved the run to the on-device model
     /// (`fallBack`), leaves the look to the tier rule.
+    ///
+    /// With `keepsNewerEdits`, for a library redesign, a remake saves only while the group's
+    /// record holds the look this pass read, so a look the reader edited since stays.
     private func saveLook(
         from design: SpineDesignV1, for book: CloudBook, replacing: Bool,
-        standIn: SpineDesignV1? = nil
+        standIn: SpineDesignV1? = nil, keepsNewerEdits: Bool = false
     ) async {
         // `design(for:...)` looked up the group's look, when the book matches its series' spine.
         guard SeriesDesigns.matchesSeries(link: book.seriesLink, default: passMatchesSeries),
@@ -1718,7 +1735,11 @@ actor SpineWorker {
             var replaced = true
             if let saved, replacing {
                 look = saved.remade(from: design, at: Date())
-                try await store.save(look)
+                if keepsNewerEdits {
+                    try await store.saveEdited(look, replacing: saved)
+                } else {
+                    try await store.save(look)
+                }
             } else if let saved, let standIn,
                 design.tier == .backup || design.tier >= standIn.tier,
                 Self.isLook(saved, madeFrom: standIn)
