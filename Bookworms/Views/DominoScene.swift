@@ -537,8 +537,8 @@ final class DominoStatus {
 /// themselves up from where they lie, one after another in finish order (`DominoSetup`): each
 /// turns up onto its tail and hops to its place, and each cobweb fades in once the book behind
 /// it lands. With Reduce Motion on, they appear standing. **Set up again** sets the books up
-/// from where they lie the same way (`setUpAgain(generation:frame:)`). A chain of books that were not
-/// on the desk, such as another time frame's, stands up as its books drop one after another
+/// from where they lie the same way (`setUpAgain(generation:viewport:)`). A chain of books
+/// that were not on the desk, such as another time frame's, stands up as its books drop one after another
 /// down the path from above the top of the view onto their places. Until its last book is
 /// built, it has no books to hand over (`handOff()`): **Set up again** starts it over from
 /// above. The chain waits for a push once every book stands.
@@ -1505,13 +1505,13 @@ final class DominoScene {
     }
 
     /// **Set up again**: sets the books up from where they lie, fallen or gathered, as
-    /// `receive` does, as the chain of the same books for `generation`, in the view it was
-    /// planned in with the video's `frame`. Does nothing while the chain has no books to hand
-    /// over (see `handOff()`); the view's next set-up request then stands the whole chain from
-    /// above.
-    func setUpAgain(generation: Int, frame: DominoVideoFrame) {
-        guard var viewport = plannedViewport, let handover = handOff() else { return }
-        viewport.videoFrame = frame
+    /// `receive` does, as the chain of the same books for `generation`, in `viewport`, the
+    /// view as it is now: the sidebar may have shown or hidden since the chain was planned,
+    /// which moves a **Window** video's frame. Does nothing while the chain has no books to
+    /// hand over (see `handOff()`); the view's next set-up request then stands the whole chain
+    /// from above.
+    func setUpAgain(generation: Int, viewport: PileViewport) {
+        guard let handover = handOff() else { return }
         receive(handover, books: plan.map(\.book), generation: generation, viewport: viewport)
     }
 
@@ -1946,17 +1946,25 @@ final class DominoScene {
     /// the books gather.
     private var canLift: Bool { isReady && !isGathering && root.scene != nil }
 
-    /// Where the pointing hand shows, in points in a view of `size`, or `nil` while no hand
-    /// shows: where the push tip points (`PushTip`).
-    func handPoint(in size: CGSize) -> CGPoint? {
-        guard marker.isEnabled else { return nil }
-        return screenPoint(of: hand.position(relativeTo: root), in: size)
+    /// Where the push tip points (`PushTip`), in points in a view of `size`, or `nil` while no
+    /// hand shows: the top of the circle that the hand counts as (`handCircle(in:)`). The
+    /// tip's popover takes the touches on it and just past its arrow, so it stands clear of
+    /// the hand it asks the reader to tap.
+    func handTop(in size: CGSize) -> CGPoint? {
+        handCircle(in: size).map { CGPoint(x: $0.middle.x, y: $0.middle.y - $0.radius) }
     }
 
     /// How far `point`, in a view of `size`, lies outside the pointing hand as it shows, in
-    /// points, or `nil` while no hand shows. The hand counts as a circle around its middle as
-    /// wide as the hand shows, and at least `handTouch` across.
+    /// points, or `nil` while no hand shows.
     private func handReach(from point: CGPoint, in size: CGSize) -> CGFloat? {
+        guard let hand = handCircle(in: size) else { return nil }
+        return hypot(point.x - hand.middle.x, point.y - hand.middle.y) - hand.radius
+    }
+
+    /// The pointing hand as touches find it in a view of `size`, in points, or `nil` while no
+    /// hand shows: a circle around its middle as wide as the hand shows, and at least
+    /// `handTouch` across.
+    private func handCircle(in size: CGSize) -> (middle: CGPoint, radius: CGFloat)? {
         guard marker.isEnabled,
             let middle = screenPoint(of: hand.position(relativeTo: root), in: size)
         else { return nil }
@@ -1964,7 +1972,7 @@ final class DominoScene {
         let edge = screenPoint(of: hand.position(relativeTo: root) + side, in: size)
         let radius = max(
             Self.handTouch / 2, edge.map { hypot($0.x - middle.x, $0.y - middle.y) } ?? 0)
-        return hypot(point.x - middle.x, point.y - middle.y) - radius
+        return (middle, radius)
     }
 
     /// Where `point` shows in a view of `size`, in points, or `nil` behind the camera.

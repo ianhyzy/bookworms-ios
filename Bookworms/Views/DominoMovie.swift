@@ -48,7 +48,7 @@ struct DominoFinaleCard: View {
     /// Where the heading sits in `frame`, a part of a view of `viewport`, in points from the
     /// frame's edges: below the bars, and across the part of the frame that they leave clear,
     /// so it centers over the spread's books (`DominoFinale.spreadRect(in:)`) also where the
-    /// frame runs behind a Mac's sidebar, as a **Window** video's does.
+    /// frame runs behind a Mac's sidebar, as a **Portrait** video's does in a narrow window.
     nonisolated static func insets(in viewport: PileViewport, frame: CGRect) -> EdgeInsets {
         let clear = viewport.clear
         return EdgeInsets(
@@ -71,8 +71,8 @@ struct DominoFinaleCard: View {
 }
 
 /// The shape of the dominoes' video and its image, which **Video** in the desk's options menu
-/// chooses on the Mac: a 9:16 story, or the window's own shape. The iPhone always records a
-/// story, whose shape its view already has.
+/// chooses on the Mac: a 9:16 story, or the shape of the window beside the sidebar. The iPhone
+/// always records a story, whose shape its view already has.
 enum DominoVideoFrame: String, CaseIterable, Identifiable {
     /// The user defaults key of the choice.
     static let storageKey = "BookwormsDominoVideoFrame"
@@ -111,11 +111,11 @@ enum DominoVideoFrame: String, CaseIterable, Identifiable {
 /// keeps, `FrameComposer` draws on the GPU the part of the view that the frame shows
 /// (`crop(in:)`) over the wall's gradient, which shows around the scene, with the heading and
 /// the credit, into a pixel buffer from the encoder's pool. The frame is a 9:16 story, or on
-/// the Mac, the window's shape when **Video** in the desk's options menu is **Window**
-/// (`DominoVideoFrame`, `frameSize(for:)`). In a view wider than 9:16, such as a Mac's window,
-/// a story frame shows the view's full height, where the scene plans and films the
-/// whole run (`DominoFinale.area(in:)`), so it holds still while the view keeps its size; a
-/// resized view's frame moves with the darkened sides (`Tap.reframe(_:)`). Once the GPU is
+/// the Mac, the shape of the window beside the sidebar when **Video** in the desk's options
+/// menu is **Window** (`DominoVideoFrame`, `frameSize(for:)`). In a view wider than 9:16, such
+/// as a Mac's window, a story frame shows the view's full height, where the scene plans and
+/// films the whole run (`DominoFinale.area(in:)`), so it holds still while the view keeps its
+/// size; a resized view's frame moves with the darkened sides (`Tap.reframe(_:)`). Once the GPU is
 /// done, the frame goes to the hardware encoder on the main actor, which expects frames in
 /// real time; frames the encoder has no room for wait for it in order, up to `backlogLimit`,
 /// past which every other one is dropped. The heading is `DominoFinaleCard`, where the live
@@ -442,11 +442,12 @@ final class DominoRecorder {
     }
 
     /// The size in pixels of a recording's frames and its image for a view of `viewport`: a
-    /// story's 1080 × 1920 for **Portrait**, or for **Window**, the view's shape with its longer
-    /// side 1920 pixels, rounded to even numbers of pixels, as the encoder needs.
+    /// story's 1080 × 1920 for **Portrait**, or for **Window**, the shape of the part of the
+    /// view beside the sidebar (`PileViewport.betweenSides`) with its longer side 1920 pixels,
+    /// rounded to even numbers of pixels, as the encoder needs.
     nonisolated static func frameSize(for viewport: PileViewport) -> CGSize {
         let story = ShareAspect.story.size
-        let size = viewport.size
+        let size = viewport.betweenSides.size
         guard viewport.videoFrame == .window, size.width > 0, size.height > 0 else { return story }
         let scale = story.height / max(size.width, size.height)
         return CGSize(
@@ -461,28 +462,33 @@ final class DominoRecorder {
     }
 
     /// The part of a view of `viewport` that a recording of `frame` pixels shows, in points. A
-    /// frame of the view's shape, within a point, shows the whole view, so the rounding of a
-    /// **Window** frame's pixels leaves no sliver outside it. A taller frame spans the view's
-    /// width and puts the heading at a story's top margin, where the share images put theirs,
+    /// **Window** recording frames the part of the view beside the sidebar
+    /// (`PileViewport.betweenSides`), which the chain is centered in, and a **Portrait** one
+    /// frames the whole view, since a story wider than that part reaches under the sidebar. A
+    /// frame of that part's shape, within a point, shows all of it, so the rounding of a
+    /// **Window** frame's pixels leaves no sliver outside it. A taller frame spans its width
+    /// and puts the heading at a story's top margin, where the share images put theirs,
     /// unless that would leave out the bottom of the scene above the tab bar. A wider frame,
-    /// such as **Portrait** in a Mac's window, shows the view's full height, centered on the
-    /// part of the view that the bars leave clear as far as the view allows. That is where the
+    /// such as **Portrait** in a Mac's window, shows its full height, centered on the
+    /// part of the view that the bars leave clear as far as it allows. That is where the
     /// chain stands, falls, and gathers (`DominoFinale.area(in:)`), so the frame holds still
     /// while the view keeps its size.
     nonisolated static func crop(in viewport: PileViewport, size frame: CGSize) -> CGRect {
-        let size = viewport.size
-        let height = size.width * frame.height / frame.width
-        guard abs(height - size.height) >= 1 else { return CGRect(origin: .zero, size: size) }
-        guard height < size.height else {
-            let width = size.height * frame.width / frame.height
-            let left = min(max(viewport.clear.midX - width / 2, 0), size.width - width)
-            return CGRect(x: left, y: 0, width: width, height: size.height)
+        let bounds =
+            viewport.videoFrame == .window
+            ? viewport.betweenSides : CGRect(origin: .zero, size: viewport.size)
+        let height = bounds.width * frame.height / frame.width
+        guard abs(height - bounds.height) >= 1 else { return bounds }
+        guard height < bounds.height else {
+            let width = bounds.height * frame.width / frame.height
+            let left = min(max(viewport.clear.midX - width / 2, bounds.minX), bounds.maxX - width)
+            return CGRect(x: left, y: 0, width: width, height: bounds.height)
         }
         let heading = viewport.insets.top + DominoFinaleCard.liveTop
-        let preferred = heading - ShareAspect.story.insets.top * size.width / frame.width
-        let lowest = size.height - viewport.insets.bottom - height
-        let top = min(max(preferred, lowest, 0), size.height - height)
-        return CGRect(x: 0, y: top, width: size.width, height: height)
+        let preferred = heading - ShareAspect.story.insets.top * bounds.width / frame.width
+        let lowest = bounds.height - viewport.insets.bottom - height
+        let top = min(max(preferred, lowest, 0), bounds.height - height)
+        return CGRect(x: bounds.minX, y: top, width: bounds.width, height: height)
     }
 
     // MARK: Recording

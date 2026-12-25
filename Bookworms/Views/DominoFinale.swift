@@ -109,11 +109,12 @@ enum DominoFinale {
 
     /// The part of a view of `viewport` that the whole run plays in, in points: the chain
     /// stands, falls, and gathers there, the spread fills it, and the last book passes in it.
-    /// In a view wider than 9:16, such as a Mac's window, recording a 9:16 story, it is the
-    /// frame that a recording of the run shows (`DominoRecorder.crop(in:)`), so the video and
-    /// its image show every book fall and gather, and the live view frames them the same way,
-    /// with the table on either side. Otherwise, as on an iPhone or a Mac recording its
-    /// window's shape, it is the whole view.
+    /// In a view wider than the recording's frame, such as a Mac's window recording a 9:16
+    /// story, or its own shape beside the sidebar, it is the frame that a recording of the run
+    /// shows (`DominoRecorder.crop(in:)`), so the video and its image show every book fall and
+    /// gather, and the live view frames them the same way, with the table on either side.
+    /// Otherwise, as on an iPhone or a Mac recording its window's shape with the sidebar
+    /// hidden, it is the whole view.
     static func area(in viewport: PileViewport) -> CGRect {
         let frame = DominoRecorder.crop(in: viewport)
         return frame.width < viewport.size.width

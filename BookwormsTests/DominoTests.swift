@@ -1350,26 +1350,40 @@ final class DominoTests: XCTestCase {
         XCTAssertEqual(DominoFinale.spreadRect(in: narrow).minX, 316, accuracy: 1e-9)
     }
 
-    func testAWindowFrameRecordsTheWholeView() {
+    func testAWindowFrameRecordsTheViewBesideTheSidebar() {
         // The Mac's default window with the sidebar, recording its own shape.
         let mac = PileViewport(
             size: CGSize(width: 1_180, height: 820),
             insets: EdgeInsets(top: 52, leading: 144, bottom: 0, trailing: 0),
             videoFrame: .window)
-        // The longer side is 1,920 pixels, and 820 × 1,920 / 1,180 rounds to 1,334, even.
-        XCTAssertEqual(DominoRecorder.frameSize(for: mac), CGSize(width: 1_920, height: 1_334))
-        XCTAssertEqual(DominoRecorder.crop(in: mac), CGRect(x: 0, y: 0, width: 1_180, height: 820))
-        // The run plays in the whole view, so no side darkens.
-        XCTAssertEqual(DominoFinale.area(in: mac), CGRect(x: 0, y: 0, width: 1_180, height: 820))
+        // The frame leaves out the desk under the sidebar, so the chain, which stands in the
+        // part of the view beside it, is centered in the video.
+        let beside = CGRect(x: 144, y: 0, width: 1_036, height: 820)
+        XCTAssertEqual(DominoRecorder.crop(in: mac), beside)
+        XCTAssertEqual(DominoRecorder.crop(in: mac).midX, DominoFinale.clearArea(in: mac).midX)
+        // The longer side is 1,920 pixels, and 820 × 1,920 / 1,036 rounds to 1,520, even.
+        XCTAssertEqual(DominoRecorder.frameSize(for: mac), CGSize(width: 1_920, height: 1_520))
+        // The run plays in the frame, and the heading is centered in it.
+        XCTAssertEqual(DominoFinale.area(in: mac), beside)
+        XCTAssertEqual(DominoFinaleCard.insets(in: mac, frame: beside).leading, 0)
         // The heading keeps the size a story of the window's height gives it.
         XCTAssertEqual(
             DominoFinale.spreadRect(in: mac).minY, 52 + 820 * 9 / 16 * 0.28, accuracy: 1e-9)
-        // A window resized while recording keeps the frame's shape, at the new view's height.
+        // With the sidebar hidden, the frame is the whole view, so no side darkens.
+        var whole = mac
+        whole.insets.leading = 0
+        XCTAssertEqual(DominoRecorder.frameSize(for: whole), CGSize(width: 1_920, height: 1_334))
+        XCTAssertEqual(
+            DominoRecorder.crop(in: whole), CGRect(x: 0, y: 0, width: 1_180, height: 820))
+        XCTAssertEqual(DominoFinale.area(in: whole), CGRect(x: 0, y: 0, width: 1_180, height: 820))
+        // A window resized while recording keeps the frame's shape, beside the sidebar, at the
+        // new view's height.
         var taller = mac
         taller.size = CGSize(width: 1_000, height: 820)
-        let crop = DominoRecorder.crop(in: taller, size: CGSize(width: 1_920, height: 1_334))
-        XCTAssertEqual(crop.width / crop.height, 1_920 / 1_334, accuracy: 1e-9)
-        XCTAssertEqual(crop.width, 1_000)
+        let crop = DominoRecorder.crop(in: taller, size: CGSize(width: 1_920, height: 1_520))
+        XCTAssertEqual(crop.width / crop.height, 1_920 / 1_520, accuracy: 1e-9)
+        XCTAssertEqual(crop.minX, 144)
+        XCTAssertEqual(crop.width, 856)
         // Portrait still records a story.
         var portrait = mac
         portrait.videoFrame = .portrait

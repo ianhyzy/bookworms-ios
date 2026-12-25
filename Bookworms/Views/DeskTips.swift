@@ -132,6 +132,9 @@ struct PushTip: Tip {
 /// The anchor stays in the hierarchy, at its last point, whether or not the tip shows: the
 /// popover modifier that presented a tip must stay to take it down when its rules no longer
 /// hold, and a popover leaving from its last point does not jump across the screen.
+///
+/// Touches reach the desk behind a tip, so the tap or hold that the tip asks for works with the
+/// tip still up, rather than only closing it; the gesture then takes the tip down.
 struct TipAnchor: View {
     let tip: (any Tip)?
     let point: CGPoint?
@@ -142,6 +145,7 @@ struct TipAnchor: View {
         Color.clear
             .frame(width: 1, height: 1)
             .popoverTip(tip, arrowEdge: .bottom)
+            .tipBackgroundInteraction(.enabled)
             .position(point ?? last)
             .accessibilityHidden(true)
             .onChange(of: point) { if let point { last = point } }
