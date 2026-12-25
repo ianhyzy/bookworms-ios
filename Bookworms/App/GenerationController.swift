@@ -229,7 +229,11 @@ final class GenerationController {
         let request = libraryRedesign
         let checkedAll = await worker.reconcile(
             mode: mode, redesigning: redesigning, redesigningLibrary: request)
-        if checkedAll, request != nil, libraryRedesign == request { libraryRedesign = nil }
+        // The same request, even without a book the reader edited during the run
+        // (`readerEdited(bookID:)`).
+        if checkedAll, let request, libraryRedesign?.before == request.before {
+            libraryRedesign = nil
+        }
     }
 
     private func startRun(redesigning: (bookID: Int, remakesLook: Bool)?) {

@@ -401,13 +401,14 @@ final class AppModel {
         }
     }
 
-    /// Whether `book` is the only library book that matches its series' spine, with no look from
-    /// another book to draw, so matching leaves its spine as it is.
+    /// Whether `book` is the only library book that matches its series' spine, with no look to
+    /// draw but an unedited copy of its own design, so matching leaves its spine as it is.
     func matchesSeriesAlone(_ book: CloudBook) -> Bool {
         guard let key = SeriesDesigns.lookKey(of: book, link: book.seriesLink),
             lookGroups[key]?.map(\.id) == [book.id]
         else { return false }
-        return library?.looks[key].map { $0.sourceBookID == book.id } ?? true
+        return library?.looks[key].map { SpineWorker.isLook($0, madeFrom: library?.designs[book.id]) }
+            ?? true
     }
 
     /// The colors that the **Spine design** card's resets restore on the spine `book` draws, or

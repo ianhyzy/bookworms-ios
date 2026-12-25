@@ -2564,7 +2564,8 @@ final class GenerationTests: XCTestCase {
     }
 
     /// A library redesign leaves a spine the reader recolors while its request is at the model,
-    /// and one the reader edited since the run began, even with **Redesign hand-edited books**.
+    /// and an edited spine that its request doesn't list, even with **Redesign hand-edited
+    /// books**.
     func testRedesignLeavesSpinesEditedSinceItBegan() async throws {
         let books = [7, 8].map { LocalRun.book($0, cover: CoverStub.numbered($0)) }
         let hash = String(repeating: "c", count: 64)
@@ -2590,12 +2591,11 @@ final class GenerationTests: XCTestCase {
                     model: model)
             })
         var redesign = LibraryRedesign(before: Date(), includesReaderEdits: true)
-        redesign.books = [7, 8]
-        await worker.keepReaderEdit(of: 8)
+        redesign.books = [7]
         _ = await worker.reconcile(mode: .foreground, redesigningLibrary: redesign)
         let stored = try run.stored()
         XCTAssertEqual(stored[7], recolored[0], "The colors chosen during the request stay")
-        XCTAssertEqual(stored[8], recolored[1], "The spine edited since the run began stays")
+        XCTAssertEqual(stored[8], recolored[1], "The edited spine the request left out stays")
     }
 
     /// A library redesign of one model's spines checks only the books its request lists, not the

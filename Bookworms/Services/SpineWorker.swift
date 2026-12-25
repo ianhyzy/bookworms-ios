@@ -465,9 +465,6 @@ actor SpineWorker {
     /// The books in flight that the library redesign designs anew, and whether each one's look
     /// group's look follows, until the run tries them.
     private var libraryRedesigns: [Int: Bool] = [:]
-    /// The books whose design the reader edited since the last run ended (`keepReaderEdit(of:)`),
-    /// which this run's library redesign leaves alone.
-    private var readerEdited: Set<Int> = []
     /// The books the library redesign covers (`LibraryRedesign.books`) that the run checked, the
     /// ones among them that hold the redesign's design or series copy, including copies of a
     /// remade look (`refreshCopies(of:besides:)`), and the other books the run gave a new design
@@ -688,7 +685,6 @@ actor SpineWorker {
         redesign = nil
         libraryRedesign = nil
         libraryRedesigns = [:]
-        readerEdited = []
         runModel = nil
         // The best tier again, as the next run would pick it, such as below a backup model that
         // this run found rejected.
@@ -752,11 +748,12 @@ actor SpineWorker {
         snapshot.batch?.others = batchOthers.count
     }
 
-    /// Leaves the book `id` out of the library redesign in progress, because the reader edited
-    /// its design since asking for the redesign. A design already at the model saves only over
-    /// the design its check read (`design(for:covers:workHash:context:redesign:mode:)`).
+    /// Takes the book `id` out of the library redesign this run continues, if any, because the
+    /// reader edited its design since asking for the redesign. A design already at the model
+    /// saves only over the design its check read
+    /// (`design(for:covers:workHash:context:redesign:mode:)`).
     func keepReaderEdit(of id: Int) {
-        readerEdited.insert(id)
+        libraryRedesign?.books.remove(id)
     }
 
     /// Ends the reader's request to design the book `id` anew, once the run tried it or kept a
@@ -1207,7 +1204,7 @@ actor SpineWorker {
             SeriesDesigns.matchesSeries(link: book.seriesLink, default: passMatchesSeries)
             && SeriesDesigns.lookKey(of: book, link: book.seriesLink) != nil
         if redesign == nil, let request = libraryRedesign, redesignsLibrary(at: runTier),
-            !readerEdited.contains(book.id), let saved,
+            request.books.contains(book.id), let saved,
             let remakesLook = Self.redesignsAll(
                 saved, look: savedLook, inLookGroup: inLookGroup, bookID: book.id, for: request)
         {
@@ -1820,7 +1817,7 @@ actor SpineWorker {
     /// first design (`SeriesDesigns.missingLooks`) or an upgrade makes from a better tier's design
     /// (`SeriesLookV1.upgraded(from:at:)`). A look the reader remade or edited sets `editedAt`, so
     /// it never matches.
-    private static func isLook(_ look: SeriesLookV1, madeFrom design: SpineDesignV1?) -> Bool {
+    static func isLook(_ look: SeriesLookV1, madeFrom design: SpineDesignV1?) -> Bool {
         guard let design, look.editedAt == nil else { return false }
         var copy = SeriesLookV1(design: design, key: look.key, createdAt: look.createdAt)
         copy.remadeAt = look.remadeAt
