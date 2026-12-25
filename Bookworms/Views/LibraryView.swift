@@ -470,7 +470,7 @@ private struct PulledBookCentering: ViewModifier {
 ///
 /// On the iPhone, the bar hides while `LibraryFooter` names the library under the books, which run
 /// up to the screen's top edge, and shows for a book's details and for the screens without a
-/// library or read books. It stays, empty, until a returning book is back in its place, because
+/// library or books to show. It stays, empty, until a returning book is back in its place, because
 /// hiding it moves the details' layout up, and they are still fading out. A time without books
 /// keeps the footer, for **View options**. On the Mac, the toolbar keeps the title, with the sync
 /// status as its subtitle, the time and the number of books in its middle (`LibraryTimeChip`), and
