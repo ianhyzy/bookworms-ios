@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The books you have read, as a stack of books or a bookcase of spines (`SpineCarousel`), with
+/// The books you have read, after your current reads, as a stack of books or a bookcase of spines (`SpineCarousel`), with
 /// a caption for the centered book and, on the iPhone, a footer that names the library and holds
 /// its options (`LibraryFooter`).
 ///
@@ -23,7 +23,7 @@ struct LibraryView: View {
     /// The centered book, shared by both modes so switching keeps the reader's place.
     @State private var centeredID: Int?
     @State private var path: [Int] = []
-    /// The read books in the chosen time and order, kept between body passes.
+    /// The books Library shows, in the chosen time and order, kept between body passes.
     @State private var shelf = LibraryShelf()
     /// The book that Stack or Shelf pulled out to show its details over the shelf.
     @State private var pullOut = ShelfPullOut()
@@ -296,7 +296,7 @@ struct LibraryView: View {
             showsReading: showsReading, now: model.now)
     }
 
-    /// Returns to the first book after the time or order changes.
+    /// Returns to the first book after the time, the order, or **Currently Reading** changes.
     private func recenter() {
         pullOut.close()
         guard model.library != nil else { return }
@@ -373,9 +373,9 @@ struct LibraryView: View {
 /// They lead every time that reaches today, so a past **Year** shows only that year's books.
 ///
 /// It prepares them again only when the library's books, the order, the time, **Currently
-/// Reading**, or today's date change, so a body pass for anything else, such as a saved design or a pull-out, never filters,
-/// sorts, or parses the library's dates. A reference that nothing observes, so preparing it
-/// during a body pass updates no view.
+/// Reading**, or today's date change, so a body pass for anything else, such as a saved design
+/// or a pull-out, never filters, sorts, or parses the library's dates. A reference that nothing
+/// observes, so preparing it during a body pass updates no view.
 @MainActor
 final class LibraryShelf {
     /// The user defaults key of **Currently Reading**, which is on unless saved as off.
@@ -428,14 +428,11 @@ final class LibraryShelf {
             // `-BookwormsShareSamples <n>` adds fictional reviews for the details' Journal.
             shown = ShareDebug.samples(shown)
         #endif
-        let reading = books.filter { $0.isReading == true }
+        let reading = CloudBook.currentReads(in: books)
         var leads = showsReading
         if case .year(let year) = time { leads = leads && year == today.year }
         if leads {
-            // The Apple TV's order: most recently started first, then the newer Hardcover ID.
-            shown.insert(
-                contentsOf: reading.sorted { ($0.started ?? "", $0.id) > ($1.started ?? "", $1.id) }
-                    .prefix(Self.readingLimit), at: 0)
+            shown.insert(contentsOf: reading.prefix(Self.readingLimit), at: 0)
         }
         contents = Contents(
             hasBooks: !read.isEmpty || !reading.isEmpty, books: shown,
@@ -483,7 +480,7 @@ private struct PulledBookCentering: ViewModifier {
 /// the library's body.
 private struct LibraryBar: ViewModifier {
     let pullOut: ShelfPullOut
-    /// **View options** and the status, or `nil` without a library or read books.
+    /// **View options** and the status, or `nil` without a library or books to show.
     let options: LibraryOptions?
 
     @Environment(AppModel.self) private var model
@@ -748,8 +745,8 @@ private struct LibraryTimeChip: View {
 }
 
 /// **View options**, Library's options, and its status. The menu follows Photos: **3D Books**
-/// for Stack, **Time**, **Sort by**, and **Remove Filters** while the time differs from its
-/// default. Its symbol fills while the time differs from its default, as Mail's filter button
+/// for Stack, **Currently Reading**, **Time**, **Sort by**, and **Remove Filters** while the time
+/// differs from its default. Its symbol fills while the time differs from its default, as Mail's filter button
 /// does, and VoiceOver reads its value as "Filtered". **View as** has its own control
 /// (`ShelfModePicker`).
 @MainActor
@@ -829,7 +826,11 @@ private struct LibraryOptionsMenu: View {
                         stackStyle = $0 ? .threeD : .flat
                     })
             }
-            Toggle("Currently Reading", systemImage: "bookmark", isOn: $showsReading)
+            // The example profile holds no current reads, so there the toggle would only save
+            // over the viewer's own choice.
+            if !model.isExample {
+                Toggle("Currently Reading", systemImage: "bookmark", isOn: $showsReading)
+            }
         }
         Section("Time") { options.timeChoices }
         Section {
@@ -1282,6 +1283,13 @@ extension CloudBook {
     /// Whether the reader has read the book: it is on their **Read** shelf or has a finish date,
     /// and is not a current read. This matches the Apple TV's default shelf.
     var hasBeenRead: Bool { isReading != true && (isRead == true || finished != nil) }
+
+    /// The current reads of `books`, most recently started first, then by the newer Hardcover
+    /// ID, which is the Apple TV's order (`ShelfPreferences.select`).
+    static func currentReads(in books: [CloudBook]) -> [CloudBook] {
+        books.filter { $0.isReading == true }
+            .sorted { ($0.started ?? "", $0.id) > ($1.started ?? "", $1.id) }
+    }
 
     /// The start date of the current or last read, parsed at noon UTC like `finishedDate`.
     var startedDate: Date? { Self.day(started) }

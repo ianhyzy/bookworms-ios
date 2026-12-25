@@ -210,8 +210,8 @@ struct DeskView: View {
 
     /// The books in the chosen order, and in `frame` when it is set.
     private func shownBooks(frame: TimeFrame?) -> [CloudBook] {
-        // The read books, as in Library, and current reads, which **All Time** marks with
-        // ribbons. Want to Read and other unread shelves stay off.
+        // The read books and every current read, which **All Time** marks with ribbons. Want to
+        // Read and other unread shelves stay off.
         var books = model.books.filter { $0.hasBeenRead || $0.isReading == true }
         // A reread shows by its finish in the frame, which can change its place.
         if let frame { books = frame.books(in: books) }

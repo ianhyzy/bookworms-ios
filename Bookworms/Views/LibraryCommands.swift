@@ -4,8 +4,8 @@
     /// The menu bar's Library commands, which Library's toolbar mirrors:
     ///
     /// - **View**: **as Stack** and **as Shelf** (Control-Command-1 and Control-Command-2),
-    ///   **3D Books** for Stack, and the **Time** and **Sort By** menus, bound to the same
-    ///   choices as the toolbar's controls.
+    ///   **3D Books** for Stack, **Currently Reading**, and the **Time** and **Sort By** menus,
+    ///   bound to the same choices as the toolbar's controls.
     /// - **File**: **Open in New Window** (Option-Command-O) for the centered book
     ///   (`BookWindow`), in place of the book windows' **New** item, which would open a window
     ///   for no book.
@@ -55,7 +55,8 @@
                         }
                     )
                     .disabled(mode != .stack)
-                    Toggle("Currently Reading", isOn: $showsReading)
+                    // The example profile holds no current reads.
+                    Toggle("Currently Reading", isOn: $showsReading).disabled(model.isExample)
                     Picker("Time", selection: model.choice(\.libraryTime, saved: $savedTime)) {
                         ForEach(LibraryTime.spans, id: \.self) { Text($0.menuTitle).tag($0) }
                         if let years = actions?.years, !years.isEmpty {
