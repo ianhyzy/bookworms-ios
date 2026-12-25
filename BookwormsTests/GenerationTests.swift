@@ -2809,6 +2809,18 @@ final class GenerationTests: XCTestCase {
         XCTAssertNil(savedLooks[key502], "Unset series creates no look")
     }
 
+    /// A redesign that included the reader's edits leaves them once **Redesign hand-edited
+    /// books** is off, and turning the setting on adds nothing to a request.
+    func testRedesignFollowsReaderEditsSettingWhenOff() {
+        var request = LibraryRedesign(before: Date(), includesReaderEdits: true)
+        request.follow(redesignsReaderEdits: true)
+        XCTAssertTrue(request.includesReaderEdits)
+        request.follow(redesignsReaderEdits: false)
+        XCTAssertFalse(request.includesReaderEdits)
+        request.follow(redesignsReaderEdits: true)
+        XCTAssertFalse(request.includesReaderEdits)
+    }
+
     /// **Redesign hand-edited books** makes a library redesign design anew the designs and
     /// looks the reader edited, which it otherwise leaves alone.
     func testRedesignIncludesReaderEditsOnlyWhenAsked() throws {

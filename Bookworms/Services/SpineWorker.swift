@@ -365,6 +365,14 @@ struct LibraryRedesign: Codable, Equatable, Sendable {
             && (madeBy == nil || design.madeBy == madeBy)
     }
 
+    /// Stops redesigning the reader's edits when **Redesign hand-edited books** is off
+    /// (`redesignsReaderEdits`), so a run that continues an unfinished request follows the
+    /// setting as it is now. Turning the setting on adds nothing to a request, whose `books`
+    /// leave the edited spines out; **Redesign all spines** then starts a new one.
+    mutating func follow(redesignsReaderEdits: Bool) {
+        if !redesignsReaderEdits { includesReaderEdits = false }
+    }
+
     /// Whether the request covers `look`, whose source book's design it covers: last made or
     /// edited before it, and without the reader's edits unless it includes them.
     func covers(_ look: SeriesLookV1) -> Bool {

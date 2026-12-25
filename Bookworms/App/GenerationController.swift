@@ -207,11 +207,16 @@ final class GenerationController {
 
     /// Runs the worker with the library redesign in progress, if any, and ends the redesign once
     /// a run has checked all its books, or once the reader chose Apple's models, which never
-    /// redesign the library.
+    /// redesign the library. A redesign that included the reader's edits leaves them from this
+    /// run on when **Redesign hand-edited books** is off (`LibraryRedesign.follow`).
     private func reconcile(
         mode: RunMode, redesigning: (bookID: Int, remakesLook: Bool)? = nil
     ) async {
         if SpineDesigner.current.provider == .apple { libraryRedesign = nil }
+        libraryRedesign?
+            .follow(
+                redesignsReaderEdits: UserDefaults.standard.bool(
+                    forKey: Self.redesignsReaderEditsKey))
         let request = libraryRedesign
         let checkedAll = await worker.reconcile(
             mode: mode, redesigning: redesigning, redesigningLibrary: request)
