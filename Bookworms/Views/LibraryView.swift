@@ -27,6 +27,9 @@ struct LibraryView: View {
     @State private var shelf = LibraryShelf()
     /// The book that Stack or Shelf pulled out to show its details over the shelf.
     @State private var pullOut = ShelfPullOut()
+    /// The book that the carousel brings to the middle before its details open, the view it was
+    /// chosen in, and the wait for it to get there (`showAfterGlide(_:in:)`).
+    @State private var awaited: (book: CloudBook, mode: ShelfMode, wait: Task<Void, Never>)?
     @State private var showsAccount = false
     /// Set to find a book: the iPhone opens its finder (`BookFinder`), and the Mac focuses the
     /// toolbar's search field (`LibrarySearch`).
@@ -212,6 +215,13 @@ struct LibraryView: View {
             open: { open($0) }
         )
         .modifier(ShelfPullOutWait(pullOut: pullOut))
+        // A slow frame after the tap, such as a first 3D draw, starts the glide late, so the
+        // wait for the awaited book starts again with the glide. The wait stays a timer: the
+        // scroll's animating phase outlasts the glide, and a book already in the middle
+        // reports no phase at all.
+        .onScrollPhaseChange { _, phase in
+            if phase == .animating, let awaited { showAfterGlide(awaited.book, in: awaited.mode) }
+        }
         #if os(iOS)
             // The books run up under the status bar and the Dynamic Island to the
             // screen's top edge, where the bar shows only over a book's details. Its
@@ -266,18 +276,27 @@ struct LibraryView: View {
             // stack's ends, where the stack's faded copy would otherwise hand off to the
             // flight's opaque one.
             centeredID = book.id
-            let shown = mode
-            Task {
-                try? await Task.sleep(for: .seconds(SpineCarousel.glide))
-                // A scroll, a new sort, time, or view, or a library update during the glide can
-                // move the book away, so it comes out only if it is still the centered one.
-                guard mode == shown, centeredID == book.id, path.isEmpty, pullOut.book == nil
-                else { return }
-                show(book)
-            }
+            showAfterGlide(book, in: mode)
         } else {
             show(book)
         }
+    }
+
+    /// Shows `book`, chosen in `shown`, once the carousel has had the time of a glide
+    /// (`SpineCarousel.glide`) to bring it to the middle. A later call replaces the wait.
+    private func showAfterGlide(_ book: CloudBook, in shown: ShelfMode) {
+        awaited?.wait.cancel()
+        let wait = Task {
+            try? await Task.sleep(for: .seconds(SpineCarousel.glide))
+            guard !Task.isCancelled else { return }
+            awaited = nil
+            // A scroll, a new sort, time, or view, or a library update during the glide can
+            // move the book away, so it comes out only if it is still the centered one.
+            guard mode == shown, centeredID == book.id, path.isEmpty, pullOut.book == nil
+            else { return }
+            show(book)
+        }
+        awaited = (book, shown, wait)
     }
 
     /// Pulls `book` out of its place to its details, or pushes them with Reduce Motion on.

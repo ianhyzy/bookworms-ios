@@ -15,6 +15,12 @@ struct PileViewport: Equatable {
             width: size.width - insets.leading - insets.trailing,
             height: size.height - insets.top - insets.bottom)
     }
+
+    /// The view's full height across the part that the bars at its sides, such as the Mac's
+    /// sidebar, leave clear.
+    var betweenSides: CGRect {
+        CGRect(x: clear.minX, y: 0, width: clear.width, height: size.height)
+    }
 }
 
 /// The Desk scene: the library as a physics toy. The first books, up to `maximumBooks` of them

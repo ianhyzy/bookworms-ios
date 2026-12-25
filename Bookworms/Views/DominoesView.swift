@@ -26,9 +26,9 @@ import SwiftUI
 /// Collisions play taps and, while the desk's **Sounds** is on, knocks (`ImpactFeedback`).
 /// Once the books have gathered, **Share** offers the run's video, which the scene recorded as
 /// it played (`DominoRecorder`), and its last frame, through the share sheet; without a
-/// recording, it offers an image of the view. In a view wider than 9:16, such as a Mac's window,
-/// the chain sets up, falls, and gathers in the 9:16 frame that the video shows, and the view
-/// darkens on either side of it.
+/// recording, it offers an image of the view. In a view wider than the recording's frame, such
+/// as a Mac's window, the chain sets up, falls, and gathers in the frame that the video shows,
+/// and the view darkens on either side of it.
 ///
 /// The scene (`DeskScenes.dominoes`) draws in the desk's view, which lives only while Desk is
 /// on screen (`DeskSceneView`), so a hidden tab runs no frame loop, and this view lays the
@@ -218,7 +218,7 @@ struct DominoesView: View {
             // A touch wakes a paused desk at once, so its view is back before a tap or hold
             // finds its book.
             .onChange(of: touch != nil) { if touch != nil { desk.wake() } }
-            // The hand holds still before the first push, so the tip points at it once the
+            // The hand holds still before the first push, so the tip points at its top once the
             // camera has come to rest. A camera move or a lifted book's details take the tip
             // down, and it points at the hand again once they end.
             .task(id: waitsForPush && scene.status.isCameraSettled) {
@@ -227,7 +227,7 @@ struct DominoesView: View {
                 guard waitsForPush, scene.status.isCameraSettled else { return }
                 try? await Task.sleep(for: .seconds(0.2))
                 guard !Task.isCancelled, let size = viewport?.size else { return }
-                desk.pushTipPoint = scene.handPoint(in: size)
+                desk.pushTipPoint = scene.handTop(in: size)
                 PushTip.chainWaits = desk.pushTipPoint != nil
             }
             .onChange(of: scene.status.phase) {
@@ -273,7 +273,7 @@ struct DominoesView: View {
 
     /// The heading over the gathered books, in the share images' style, once every book lies
     /// in the spread; it fades in, and stays until **Set up again**. It spans the spread's area
-    /// (`DominoFinale.area(in:)`), the whole view on an iPhone and the recording's 9:16 frame in
+    /// (`DominoFinale.area(in:)`), the whole view on an iPhone and the recording's frame in
     /// a wider view, centered over the books, so it shows where and as large as the video shows
     /// it. The area is that of the view the recording frames (`framedViewport`), so the heading
     /// stays with the darkened sides and the spread after the window is resized.
@@ -296,9 +296,9 @@ struct DominoesView: View {
         }
     }
 
-    /// In a view wider than 9:16 that records a story, such as a Mac's window with **Video** on
-    /// **Portrait**, darkens the view on either side of the 9:16 frame that the video and
-    /// **Image** show (`DominoRecorder.crop(in:)`), in which the
+    /// In a view wider than the frame it records, such as a Mac's window with **Video** on
+    /// **Portrait**, or on **Window** beside the sidebar, darkens the view on either side of the
+    /// frame that the video and **Image** show (`DominoRecorder.crop(in:)`), in which the
     /// chain sets up, falls, and gathers (`DominoFinale.area(in:)`), from the setup on. It
     /// frames the view the recording frames (`framedViewport`), so its edges are the video's,
     /// also after the window is resized (`DominoRecorder.layout`).
