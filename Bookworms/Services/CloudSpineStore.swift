@@ -249,7 +249,7 @@ actor CloudSpineStore: SpineStore {
         var kept = design
         try await write(design) { existing in
             guard let existing,
-                base.map({ existing != $0 }) == true
+                base.map({ existing.withChoices(of: $0) != $0 }) == true
                     || existing.outlasts(design, replacing: replacing)
             else {
                 kept = design.keepingChoices(of: existing)

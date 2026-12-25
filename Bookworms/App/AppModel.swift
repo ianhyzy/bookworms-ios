@@ -103,6 +103,10 @@ final class AppModel {
     /// (`GenerationController.workChanged()`), or nothing in a preview model, which runs no
     /// generation. Tests set their own.
     @ObservationIgnored var schedulesGeneration: () -> Void = {}
+    /// Tells generation that the reader edited a book's design, so a library redesign in
+    /// progress leaves it (`GenerationController.readerEdited(bookID:)`), or nothing in a
+    /// preview model.
+    @ObservationIgnored var keepsReaderEdit: (Int) -> Void = { _ in }
     /// The Desk's and Library's sort and time choices in the example profile, which stay in
     /// memory so leaving the example restores the saved ones (`choice(_:saved:)`). Showing the
     /// example clears them.
@@ -198,6 +202,7 @@ final class AppModel {
             schedulesGeneration = {
                 Task { await GenerationController.shared.workChanged() }
             }
+            keepsReaderEdit = { GenerationController.shared.readerEdited(bookID: $0) }
             account.cloud = self.store
             // The cache holds the last library a load showed: the signed-in account's, or the
             // library a device without a sign-in last cleared or chose, because a sign-in, a
@@ -394,6 +399,16 @@ final class AppModel {
                 && SeriesDesigns.styleSeries(of: $0, link: $0.seriesLink)?.id == key.seriesID
                 && SeriesDesigns.lookKey(of: $0, link: $0.seriesLink) == key
         }
+    }
+
+    /// Whether `book` is the only library book that matches its series' spine, with no look to
+    /// draw but an unedited copy of its own design, so matching leaves its spine as it is.
+    func matchesSeriesAlone(_ book: CloudBook) -> Bool {
+        guard let key = SeriesDesigns.lookKey(of: book, link: book.seriesLink),
+            lookGroups[key]?.map(\.id) == [book.id]
+        else { return false }
+        guard let look = library?.looks[key] else { return true }
+        return SpineWorker.isLook(look, madeFrom: library?.designs[book.id])
     }
 
     /// The colors that the **Spine design** card's resets restore on the spine `book` draws, or
@@ -962,6 +977,7 @@ final class AppModel {
             let recolored = design.recolored(colors)
             try recolored.validate()
             apply(recolored)
+            keepsReaderEdit(recolored.bookID)
             try await saveEdit(recolored) { try await store.saveRecolored(recolored) }
         }
     }
@@ -1067,6 +1083,7 @@ final class AppModel {
                 typeface: typeface)
             try refonted.validate()
             apply(refonted)
+            keepsReaderEdit(refonted.bookID)
             try await saveEdit(refonted) { try await store.saveRefonted(refonted) }
         }
     }

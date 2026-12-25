@@ -2563,6 +2563,41 @@ final class GenerationTests: XCTestCase {
         XCTAssertEqual(stored[9], customized, "A customized spine stays")
     }
 
+    /// A library redesign leaves a spine the reader recolors while its request is at the model,
+    /// and an edited spine that its request doesn't list, even with **Redesign hand-edited
+    /// books**.
+    func testRedesignLeavesSpinesEditedSinceItBegan() async throws {
+        let books = [7, 8].map { LocalRun.book($0, cover: CoverStub.numbered($0)) }
+        let hash = String(repeating: "c", count: 64)
+        let designs = books.map { LocalRun.design(for: $0, coverHash: hash) }
+        let colors = SpineColors(
+            background: ColorValue(red: 240, green: 240, blue: 240),
+            foreground: ColorValue(red: 20, green: 20, blue: 20),
+            accent: ColorValue(red: 20, green: 20, blue: 20))
+        let recolored = designs.map { $0.recolored(colors) }
+        let run = try LocalRun(books: books, designs: [designs[0], recolored[1]])
+        defer { run.remove() }
+        let file = run.folder.appending(path: "spine-designs-v1.json")
+        let worker = run.worker(
+            status: .backupStub,
+            designBook: { book, accountID, workItemHash, cover, model in
+                // The reader recolors book 7 while the model designs it.
+                var stored = try JSONDecoder()
+                    .decode([String: SpineDesignV1].self, from: Data(contentsOf: file))
+                stored[LocalRun.recordName(7)] = recolored[0]
+                try JSONEncoder().encode(stored).write(to: file)
+                return LocalRun.design(
+                    of: book, accountID: accountID, workItemHash: workItemHash, cover: cover,
+                    model: model)
+            })
+        var redesign = LibraryRedesign(before: Date(), includesReaderEdits: true)
+        redesign.books = [7]
+        _ = await worker.reconcile(mode: .foreground, redesigningLibrary: redesign)
+        let stored = try run.stored()
+        XCTAssertEqual(stored[7], recolored[0], "The colors chosen during the request stay")
+        XCTAssertEqual(stored[8], recolored[1], "The edited spine the request left out stays")
+    }
+
     /// A library redesign of one model's spines checks only the books its request lists, not the
     /// rest of the library, and its progress shows no library count. A book that an ordinary run
     /// would check joins the run, and the progress then names the book the run checks.
@@ -2807,6 +2842,18 @@ final class GenerationTests: XCTestCase {
             .seriesLooks(accountID: LocalRun.accountID, keys: [key501, key502])
         XCTAssertNotNil(savedLooks[key501], "Opted-in series creates a look")
         XCTAssertNil(savedLooks[key502], "Unset series creates no look")
+    }
+
+    /// A redesign that included the reader's edits leaves them once **Redesign hand-edited
+    /// books** is off, and turning the setting on adds nothing to a request.
+    func testRedesignFollowsReaderEditsSettingWhenOff() {
+        var request = LibraryRedesign(before: Date(), includesReaderEdits: true)
+        request.follow(redesignsReaderEdits: true)
+        XCTAssertTrue(request.includesReaderEdits)
+        request.follow(redesignsReaderEdits: false)
+        XCTAssertFalse(request.includesReaderEdits)
+        request.follow(redesignsReaderEdits: true)
+        XCTAssertFalse(request.includesReaderEdits)
     }
 
     /// **Redesign hand-edited books** makes a library redesign design anew the designs and

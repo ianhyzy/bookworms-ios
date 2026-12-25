@@ -205,17 +205,35 @@ final class GenerationController {
         generateNow()
     }
 
+    /// Takes the book `id` out of the library redesign in progress, whose runs would otherwise
+    /// replace the design the reader just edited: the edit wins, whatever **Redesign hand-edited
+    /// books** says, because the reader made it after asking for the redesign.
+    func readerEdited(bookID id: Int) {
+        guard libraryRedesign?.books.contains(id) == true else { return }
+        libraryRedesign?.books.remove(id)
+        Task { await worker.keepReaderEdit(of: id) }
+    }
+
     /// Runs the worker with the library redesign in progress, if any, and ends the redesign once
     /// a run has checked all its books, or once the reader chose Apple's models, which never
-    /// redesign the library.
+    /// redesign the library. A redesign that included the reader's edits leaves them from this
+    /// run on when **Redesign hand-edited books** is off (`LibraryRedesign.follow`).
     private func reconcile(
         mode: RunMode, redesigning: (bookID: Int, remakesLook: Bool)? = nil
     ) async {
         if SpineDesigner.current.provider == .apple { libraryRedesign = nil }
+        libraryRedesign?
+            .follow(
+                redesignsReaderEdits: UserDefaults.standard.bool(
+                    forKey: Self.redesignsReaderEditsKey))
         let request = libraryRedesign
         let checkedAll = await worker.reconcile(
             mode: mode, redesigning: redesigning, redesigningLibrary: request)
-        if checkedAll, request != nil, libraryRedesign == request { libraryRedesign = nil }
+        // The same request, even without a book the reader edited during the run
+        // (`readerEdited(bookID:)`).
+        if checkedAll, let request, libraryRedesign?.before == request.before {
+            libraryRedesign = nil
+        }
     }
 
     private func startRun(redesigning: (bookID: Int, remakesLook: Bool)?) {

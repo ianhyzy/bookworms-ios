@@ -2818,6 +2818,9 @@ struct SeriesRows: View {
                 showsDivider: showsTrailingDivider
             )
             .disabled(saving != nil)
+            if saving == nil, let note = matchNote(matching: matchSeries.wrappedValue) {
+                CardNoteText(note).padding(.vertical, paper != nil ? 8 : 0)
+            }
         }
         // A note rather than a toast, because a Mac book window shows no toasts.
         if let saveError {
@@ -2828,6 +2831,21 @@ struct SeriesRows: View {
             .font(.footnote)
             .foregroundStyle(CardNote())
             .padding(.vertical, paper != nil ? 8 : 0)
+        }
+    }
+
+    /// Why **Match series spine** leaves the book's spine as it is, or `nil` when the switch
+    /// decides the spine: on, no other book matches the series yet
+    /// (`AppModel.matchesSeriesAlone(_:)`); off, the book's own design is still a copy of its
+    /// series' spine, which a run keeps until the reader redesigns it.
+    private func matchNote(matching: Bool) -> String? {
+        if matching {
+            model.matchesSeriesAlone(book)
+                ? "No other book in this series matches yet, so this spine stays the same." : nil
+        } else {
+            model.design(for: book)?.isSeriesReuse == true
+                ? "This spine is still a copy of the series spine. Redesign spine gives the book its own."
+                : nil
         }
     }
 

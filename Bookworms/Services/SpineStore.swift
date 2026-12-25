@@ -36,7 +36,8 @@ protocol SpineStore: Sendable {
     ///
     /// With `base`, the book's saved design as the caller read it, a saved design that is no
     /// longer `base` also stays, such as `base` with colors or a font the reader chose since the
-    /// read. A series copy's refresh saves this way, because it may wait for a font download
+    /// read. A toggle or edge style chosen since the read doesn't count, because `design`
+    /// carries it. A series copy's refresh saves this way, because it may wait for a font download
     /// after its read.
     @discardableResult func save(
         _ design: SpineDesignV1, replacing: Bool, ifUnchangedFrom base: SpineDesignV1?
@@ -280,7 +281,7 @@ actor LocalSpineStore: SpineStore {
             accountID: design.accountID, bookID: design.bookID)
         if let saved = all[name] {
             if saved.version != 1 { throw CompanionError.unsupportedCloudData }
-            if base.map({ saved != $0 }) == true { return saved }
+            if base.map({ saved.withChoices(of: $0) != $0 }) == true { return saved }
             if (try? saved.validate()) != nil, saved.outlasts(design, replacing: replacing) {
                 return saved
             }

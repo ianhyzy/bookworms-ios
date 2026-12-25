@@ -414,6 +414,19 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(sort.wrappedValue, .rating)
     }
 
+    /// Recoloring a book's own design tells generation, so a library redesign leaves the book.
+    @MainActor
+    func testRecoloringADesignKeepsItFromALibraryRedesign() async throws {
+        let books = [book(3, series: nil)]
+        let folder = try previewFolder(books: books, designs: books.map { design(for: $0) })
+        let model = AppModel(previewFolder: folder)
+        await model.reload()
+        var kept: [Int] = []
+        model.keepsReaderEdit = { kept.append($0) }
+        try await model.recolor(books[0], to: colors("#1A2B3C"))
+        XCTAssertEqual(kept, [3])
+    }
+
     /// Leaving the example schedules the background run that the example skipped, once.
     @MainActor
     func testLeavingTheExampleProfileSchedulesGeneration() async throws {
