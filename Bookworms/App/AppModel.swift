@@ -407,8 +407,8 @@ final class AppModel {
         guard let key = SeriesDesigns.lookKey(of: book, link: book.seriesLink),
             lookGroups[key]?.map(\.id) == [book.id]
         else { return false }
-        return library?.looks[key].map { SpineWorker.isLook($0, madeFrom: library?.designs[book.id]) }
-            ?? true
+        guard let look = library?.looks[key] else { return true }
+        return SpineWorker.isLook(look, madeFrom: library?.designs[book.id])
     }
 
     /// The colors that the **Spine design** card's resets restore on the spine `book` draws, or
