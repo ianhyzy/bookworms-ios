@@ -97,8 +97,7 @@ enum ShareTemplate: String, CaseIterable, Identifiable {
     /// have none, last.
     func choices(from library: [CloudBook], in frame: TimeFrame) -> [CloudBook] {
         if self == .currentlyReading {
-            return library.filter { $0.isReading == true }
-                .sorted { ($0.started ?? "") > ($1.started ?? "") }
+            return CloudBook.currentReads(in: library)
         }
         let pool = self == .review && frame == .lifetime ? library : frame.books(in: library)
         let sorted = pool.sorted { ($0.finished ?? "", $0.id) > ($1.finished ?? "", $1.id) }
