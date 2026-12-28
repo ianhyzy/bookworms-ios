@@ -289,7 +289,8 @@ extension WorkerSnapshot {
 #if DEBUG
     extension WorkerSnapshot {
         /// A Gemini library redesign that the `-BookwormsGenerationStatus` launch argument
-        /// names, for visual checks: `redesigning`, in progress, or `redesigned`, finished.
+        /// names, for visual checks: `redesigning`, in progress, or `redesigned`, finished. It
+        /// also designs new books, so the checks show the longest progress lines.
         static var launchArgumentSample: WorkerSnapshot? {
             let now = Date()
             var sample = WorkerSnapshot(
@@ -303,6 +304,8 @@ extension WorkerSnapshot {
                 sample.queue = 211
                 sample.batch?.checked = 12
                 sample.batch?.redesigned = 12
+                sample.batch?.others = 3
+                sample.checksOtherBooks = true
                 sample.durations = Array(repeating: 2, count: 40)
                 sample.timeLeft = 180
             case "redesigned":
@@ -312,6 +315,7 @@ extension WorkerSnapshot {
                 sample.fromSeries = 89
                 sample.batch?.checked = 223
                 sample.batch?.redesigned = 222
+                sample.batch?.others = 5
             default:
                 return nil
             }
