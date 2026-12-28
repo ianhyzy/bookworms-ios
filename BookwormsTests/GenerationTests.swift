@@ -822,12 +822,20 @@ final class GenerationTests: XCTestCase {
             others: 2)
         XCTAssertEqual(
             run.headline,
-            "Redesigning Google Gemini (gemini-3.8-flash) spines and designing new books",
+            "Redesigning Gemini spines and designing new books",
             "A run that gave other books new designs says so")
         run.batch?.others = 0
-        XCTAssertEqual(run.headline, "Redesigning Google Gemini (gemini-3.8-flash) spines")
+        XCTAssertEqual(run.headline, "Redesigning Gemini spines")
         run.batch?.others = 2
         XCTAssertEqual(run.batchProgressText, "18 of 30 spines")
+        // The line names a model without its ID or its company.
+        XCTAssertEqual(
+            RedesignBatch(madeBy: "Bookworms (qwen3.5-2b)", total: 1).title,
+            "Redesigning Bookworms spines")
+        XCTAssertEqual(
+            RedesignBatch(madeBy: "Private Cloud Compute", total: 1).title,
+            "Redesigning Private Cloud Compute spines")
+        XCTAssertEqual(RedesignBatch(madeBy: nil, total: 1).title, "Redesigning all spines")
         XCTAssertEqual(
             run.tally, ["12 redesigned", "6 unchanged", "2 new designs"],
             "A run of the batch alone names no book count")
@@ -838,7 +846,7 @@ final class GenerationTests: XCTestCase {
         run.batch?.others = 0
         XCTAssertEqual(
             run.headline,
-            "Redesigning Google Gemini (gemini-3.8-flash) spines and designing new books",
+            "Redesigning Gemini spines and designing new books",
             "A run with other books left to check says so before it designs one")
         run.batch?.others = 2
 

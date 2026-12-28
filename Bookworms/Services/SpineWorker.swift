@@ -144,14 +144,13 @@ extension WorkerSnapshot {
     }
 
     /// The run's progress in a line: "Designing 12 of 48" while a book is designed, what a library
-    /// redesign redesigns while it runs, such as "Redesigning Google Gemini (gemini-3.8-flash)
-    /// spines", the phase while the run checks the library, and once it ends, its outcome, such
-    /// as "Designed 48 spines in 6 minutes" or "Paused until 3:15 PM", until the next run.
+    /// redesign redesigns while it runs, such as "Redesigning Gemini spines", the phase while the
+    /// run checks the library, and once it ends, its outcome, such as "Designed 48 spines in 6
+    /// minutes" or "Paused until 3:15 PM", until the next run.
     ///
     /// A library redesign that also designs the library's other books, such as ones added since
-    /// the last run, says so: "Redesigning Google Gemini (gemini-3.8-flash) spines and designing
-    /// new books" while it runs, and "Redesigned 12 spines and designed 2 new spines in 6
-    /// minutes" once it ends.
+    /// the last run, says so: "Redesigning Gemini spines and designing new books" while it runs,
+    /// and "Redesigned 12 spines and designed 2 new spines in 6 minutes" once it ends.
     var headline: String {
         let done = completed + failed
         if isRunning {
@@ -346,9 +345,16 @@ struct RedesignBatch: Sendable, Codable, Equatable {
     /// The bar's fraction of the covered books.
     var fraction: Double { total > 0 ? Double(checked) / Double(total) : 0 }
 
-    /// What the redesign does, such as "Redesigning Google Gemini (gemini-3.8-flash) spines".
+    /// What the redesign does, such as "Redesigning Gemini spines" for the spines that "Google
+    /// Gemini (gemini-3.8-flash)" made: the line leaves out the model's ID and its company's
+    /// name (`SpineDesigner.Provider.shortName`), which **Saved designs** shows.
     var title: String {
-        madeBy.map { "Redesigning \($0) spines" } ?? "Redesigning all spines"
+        guard let madeBy else { return "Redesigning all spines" }
+        // A design's credit names a provider's model in parentheses
+        // (`ModelTier.designerName(modelToken:)`).
+        let credit = madeBy.firstRange(of: " (").map { String(madeBy[..<$0.lowerBound]) } ?? madeBy
+        let provider = SpineDesigner.Provider.allCases.first { $0.name == credit }
+        return "Redesigning \(provider?.shortName ?? credit) spines"
     }
 }
 

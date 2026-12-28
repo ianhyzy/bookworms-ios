@@ -55,6 +55,10 @@ struct SpineDesigner: Hashable, Sendable {
             }
         }
 
+        /// The provider's models in a word, without the company's name, as a library redesign's
+        /// progress line names them (`RedesignBatch.title`): "Gemini" for Google Gemini.
+        var shortName: String { self == .google ? "Gemini" : name }
+
         /// The model a new choice of this provider starts with: the recommended model of
         /// `DesignModels`, each provider's fast, low-cost tier, or `"qwen3.5-2b"` for Bookworms'
         /// local Mac model. The reader can pick or type another for third-party providers. Empty
