@@ -147,10 +147,18 @@ extension WorkerSnapshot {
     /// redesign redesigns while it runs, such as "Redesigning Google Gemini (gemini-3.8-flash)
     /// spines", the phase while the run checks the library, and once it ends, its outcome, such
     /// as "Designed 48 spines in 6 minutes" or "Paused until 3:15 PM", until the next run.
+    ///
+    /// A library redesign that also designs the library's other books, such as ones added since
+    /// the last run, says so: "Redesigning Google Gemini (gemini-3.8-flash) spines and designing
+    /// new books" while it runs, and "Redesigned 12 spines and designed 2 new spines in 6
+    /// minutes" once it ends.
     var headline: String {
         let done = completed + failed
         if isRunning {
-            if let batch { return batch.title }
+            if let batch {
+                let designsOthers = (checksOtherBooks && queue > 0) || batch.others > 0
+                return designsOthers ? "\(batch.title) and designing new books" : batch.title
+            }
             guard designingBook != nil else { return phase }
             return "Designing \(done + 1) of \(done + queue)"
         }
@@ -159,8 +167,11 @@ extension WorkerSnapshot {
         case Self.finishedPhase, Self.upToDatePhase:
             guard let startedAt, let lastRunAt, done > 0 else { return phase }
             let took = Self.durationText(lastRunAt.timeIntervalSince(startedAt))
-            if let redesigned = batch?.redesigned, redesigned > 0 {
-                return "Redesigned \(Self.count(redesigned, "spine")) in \(took)"
+            if let batch, batch.redesigned > 0 {
+                let redesigned = "Redesigned \(Self.count(batch.redesigned, "spine"))"
+                guard batch.others > 0 else { return "\(redesigned) in \(took)" }
+                let others = Self.count(batch.others, "new spine")
+                return "\(redesigned) and designed \(others) in \(took)"
             }
             let saved = designed + fromSeries
             return saved > 0
