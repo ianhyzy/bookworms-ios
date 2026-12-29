@@ -1307,7 +1307,7 @@ extension CloudBook {
     /// read the book or is reading it now, as on the Apple TV (`Book.hasReadingFormat`). Any other
     /// book's `format` describes the edition on its library entry, which the reader hasn't read.
     var formatLabel: String? {
-        isRead == true || finished != nil || isReading == true ? ShelfLabels.format(format) : nil
+        hasBeenRead || isReading == true ? ShelfLabels.format(format) : nil
     }
 
     /// The current reads of `books`, most recently started first, then by the newer Hardcover
