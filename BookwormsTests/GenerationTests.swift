@@ -820,8 +820,22 @@ final class GenerationTests: XCTestCase {
         run.batch = RedesignBatch(
             madeBy: "Google Gemini (gemini-3.8-flash)", total: 30, checked: 18, redesigned: 12,
             others: 2)
-        XCTAssertEqual(run.headline, "Redesigning Google Gemini (gemini-3.8-flash) spines")
+        XCTAssertEqual(
+            run.headline,
+            "Redesigning Gemini spines and designing new books",
+            "A run that gave other books new designs says so")
+        run.batch?.others = 0
+        XCTAssertEqual(run.headline, "Redesigning Gemini spines")
+        run.batch?.others = 2
         XCTAssertEqual(run.batchProgressText, "18 of 30 spines")
+        // The line names a model without its ID or its company.
+        XCTAssertEqual(
+            RedesignBatch(madeBy: "Bookworms (qwen3.5-2b)", total: 1).title,
+            "Redesigning Bookworms spines")
+        XCTAssertEqual(
+            RedesignBatch(madeBy: "Private Cloud Compute", total: 1).title,
+            "Redesigning Private Cloud Compute spines")
+        XCTAssertEqual(RedesignBatch(madeBy: nil, total: 1).title, "Redesigning all spines")
         XCTAssertEqual(
             run.tally, ["12 redesigned", "6 unchanged", "2 new designs"],
             "A run of the batch alone names no book count")
@@ -829,14 +843,23 @@ final class GenerationTests: XCTestCase {
         XCTAssertEqual(
             run.tally,
             ["Checking 21 of 25 books", "12 redesigned", "6 unchanged", "2 new designs"])
+        run.batch?.others = 0
+        XCTAssertEqual(
+            run.headline,
+            "Redesigning Gemini spines and designing new books",
+            "A run with other books left to check says so before it designs one")
+        run.batch?.others = 2
 
         run.isRunning = false
         run.phase = WorkerSnapshot.finishedPhase
         run.queue = 0
         run.lastRunAt = now.addingTimeInterval(370)
-        XCTAssertEqual(run.headline, "Redesigned 12 spines in 6 minutes")
+        XCTAssertEqual(
+            run.headline, "Redesigned 12 spines and designed 2 new spines in 6 minutes")
         XCTAssertNil(run.batchProgressText)
         XCTAssertEqual(run.tally, ["12 redesigned", "6 unchanged", "2 new designs"])
+        run.batch?.others = 0
+        XCTAssertEqual(run.headline, "Redesigned 12 spines in 6 minutes")
     }
 
     /// A run's headline and tally, and a saved outcome from before runs kept a tally, which

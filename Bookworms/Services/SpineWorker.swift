@@ -144,13 +144,20 @@ extension WorkerSnapshot {
     }
 
     /// The run's progress in a line: "Designing 12 of 48" while a book is designed, what a library
-    /// redesign redesigns while it runs, such as "Redesigning Google Gemini (gemini-3.8-flash)
-    /// spines", the phase while the run checks the library, and once it ends, its outcome, such
-    /// as "Designed 48 spines in 6 minutes" or "Paused until 3:15 PM", until the next run.
+    /// redesign redesigns while it runs, such as "Redesigning Gemini spines", the phase while the
+    /// run checks the library, and once it ends, its outcome, such as "Designed 48 spines in 6
+    /// minutes" or "Paused until 3:15 PM", until the next run.
+    ///
+    /// A library redesign that also designs the library's other books, such as ones added since
+    /// the last run, says so: "Redesigning Gemini spines and designing new books" while it runs,
+    /// and "Redesigned 12 spines and designed 2 new spines in 6 minutes" once it ends.
     var headline: String {
         let done = completed + failed
         if isRunning {
-            if let batch { return batch.title }
+            if let batch {
+                let designsOthers = (checksOtherBooks && queue > 0) || batch.others > 0
+                return designsOthers ? "\(batch.title) and designing new books" : batch.title
+            }
             guard designingBook != nil else { return phase }
             return "Designing \(done + 1) of \(done + queue)"
         }
@@ -159,8 +166,11 @@ extension WorkerSnapshot {
         case Self.finishedPhase, Self.upToDatePhase:
             guard let startedAt, let lastRunAt, done > 0 else { return phase }
             let took = Self.durationText(lastRunAt.timeIntervalSince(startedAt))
-            if let redesigned = batch?.redesigned, redesigned > 0 {
-                return "Redesigned \(Self.count(redesigned, "spine")) in \(took)"
+            if let batch, batch.redesigned > 0 {
+                let redesigned = "Redesigned \(Self.count(batch.redesigned, "spine"))"
+                guard batch.others > 0 else { return "\(redesigned) in \(took)" }
+                let others = Self.count(batch.others, "new spine")
+                return "\(redesigned) and designed \(others) in \(took)"
             }
             let saved = designed + fromSeries
             return saved > 0
@@ -278,7 +288,8 @@ extension WorkerSnapshot {
 #if DEBUG
     extension WorkerSnapshot {
         /// A Gemini library redesign that the `-BookwormsGenerationStatus` launch argument
-        /// names, for visual checks: `redesigning`, in progress, or `redesigned`, finished.
+        /// names, for visual checks: `redesigning`, in progress, or `redesigned`, finished. It
+        /// also designs new books, so the checks show the longest progress lines.
         static var launchArgumentSample: WorkerSnapshot? {
             let now = Date()
             var sample = WorkerSnapshot(
@@ -292,6 +303,8 @@ extension WorkerSnapshot {
                 sample.queue = 211
                 sample.batch?.checked = 12
                 sample.batch?.redesigned = 12
+                sample.batch?.others = 3
+                sample.checksOtherBooks = true
                 sample.durations = Array(repeating: 2, count: 40)
                 sample.timeLeft = 180
             case "redesigned":
@@ -301,6 +314,7 @@ extension WorkerSnapshot {
                 sample.fromSeries = 89
                 sample.batch?.checked = 223
                 sample.batch?.redesigned = 222
+                sample.batch?.others = 5
             default:
                 return nil
             }
@@ -331,9 +345,16 @@ struct RedesignBatch: Sendable, Codable, Equatable {
     /// The bar's fraction of the covered books.
     var fraction: Double { total > 0 ? Double(checked) / Double(total) : 0 }
 
-    /// What the redesign does, such as "Redesigning Google Gemini (gemini-3.8-flash) spines".
+    /// What the redesign does, such as "Redesigning Gemini spines" for the spines that "Google
+    /// Gemini (gemini-3.8-flash)" made: the line leaves out the model's ID and its company's
+    /// name (`SpineDesigner.Provider.shortName`), which **Saved designs** shows.
     var title: String {
-        madeBy.map { "Redesigning \($0) spines" } ?? "Redesigning all spines"
+        guard let madeBy else { return "Redesigning all spines" }
+        // A design's credit names a provider's model in parentheses
+        // (`ModelTier.designerName(modelToken:)`).
+        let credit = madeBy.firstRange(of: " (").map { String(madeBy[..<$0.lowerBound]) } ?? madeBy
+        let provider = SpineDesigner.Provider.allCases.first { $0.name == credit }
+        return "Redesigning \(provider?.shortName ?? credit) spines"
     }
 }
 
