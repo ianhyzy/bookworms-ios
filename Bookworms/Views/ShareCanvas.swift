@@ -652,7 +652,7 @@ enum ShareStyle {
     /// A reread keeps its previous finish date while it is a current read, so `isReading` shows
     /// the start date instead.
     static func details(_ book: CloudBook, isReading: Bool = false) -> [String] {
-        let format = ShelfLabels.format(book.format)
+        let format = book.formatLabel
         var parts: [String] = []
         if let format, format != "Physical" { parts.append(format) }
         // Dates are calendar days at noon UTC; the format keeps UTC so they show the recorded day.

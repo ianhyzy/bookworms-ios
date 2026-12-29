@@ -297,6 +297,17 @@ final class ShelfLogicTests: XCTestCase {
                 .format("Physical", length: nil),
             ])
         XCTAssertEqual(DetailCard.journal(of: book(3, "Unrecorded")), [])
+
+        // A book the reader hasn't read carries its library entry's edition, not a format read.
+        var shelved = book(4, "Shelved", pages: 200)
+        shelved.format = "Listened"
+        shelved.audioSeconds = 43_500
+        shelved.statusID = HardcoverClient.wantToReadStatus
+        XCTAssertNil(shelved.formatLabel)
+        XCTAssertEqual(DetailCard.journal(of: shelved), [])
+        XCTAssertEqual(ShelfLabels.length(of: shelved), "200 pages")
+        shelved.isRead = true
+        XCTAssertEqual(shelved.formatLabel, "Audiobook")
     }
 
     func testYourReadingPutsTheDatesOnTheDateDueCard() throws {

@@ -499,7 +499,7 @@ enum DetailCard: Hashable {
             started.map(DetailCard.started),
             finished.map { .finished($0, reads: book.readCount) },
             ShelfLabels.readingTime(from: started, to: finished).map(DetailCard.readingTime),
-            ShelfLabels.format(book.format)
+            book.formatLabel
                 .map { .format($0, length: ShelfLabels.listeningTime(of: book)) },
             review?.isEmpty == false ? review.map(DetailCard.review) : nil,
         ]
