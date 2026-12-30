@@ -268,19 +268,39 @@ final class DeskScenes {
         pile.zoomToActualSize()
     }
 
-    /// Frees the Desk scene's books and textures, and its still, while Desk is out of sight.
-    /// The books drop again when it next shows.
-    func releasePile() {
-        pile.release()
-        releaseStill()
-    }
-
-    /// Frees the paused desk's still and the spare view while Desk is out of sight. Desk shows
-    /// again without the still, since its scene stirs on release and its view returns.
-    func releaseStill() {
+    /// Frees the books and textures of the scene that shows, the paused desk's still, and the
+    /// spare view, while Desk is out of sight. The books drop or stand again when it next
+    /// shows, without the still, since the scene stirs on release and its view returns.
+    ///
+    /// RealityKit returns the textures' memory only as its engine next steps, and Desk's view
+    /// is down while Desk is out of sight. So this steps the engine offscreen, in a render's
+    /// turn (`PileSnapshotRenderer.claim()`), as a share image does. Another 3D view that
+    /// shows meanwhile, such as the iPhone's room photo, detaches its books for those steps.
+    func releaseBooks() {
+        switch mode {
+        case .desk: pile.release()
+        case .dominoes: dominoes.release()
+        }
         still = nil
         SceneWindowView.releaseSpare()
+        guard reclaim == nil else { return }
+        reclaim = Task { [weak self] in
+            defer { self?.reclaim = nil }
+            guard (try? await PileSnapshotRenderer.claim()) != nil else { return }
+            defer { PileSnapshotRenderer.release() }
+            guard let renderer = try? RealityRenderer() else { return }
+            for _ in 0..<Self.reclaimSteps {
+                try? renderer.update(1.0 / 60)
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
     }
+
+    /// How many times `releaseBooks()` steps the engine. RealityKit frees a texture a few steps
+    /// after its last use.
+    private static let reclaimSteps = 3
+    /// Steps the engine after a release, until it has.
+    @ObservationIgnored private var reclaim: Task<Void, Never>?
 
     /// Saves power while the device asks apps to: in Low Power Mode, or while its thermal state
     /// is serious or critical. Then the desk drops its dust and the soft shadows under its

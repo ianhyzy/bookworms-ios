@@ -1157,16 +1157,17 @@ final class DominoScene {
     }
 
     /// Removes the books and their textures while the chain is out of sight. The next `setUp`
-    /// stands the books again.
+    /// stands the books again. A finished recording stays until then, since a share sheet may
+    /// still read its files.
     func release() {
-        reset(keeping: [])
+        reset(keeping: [], keepsClip: true)
         plan = []
         key = nil
     }
 
-    private func reset(keeping ids: Set<Int>) {
+    private func reset(keeping ids: Set<Int>, keepsClip: Bool = false) {
         stage.rest.stir()
-        recorder.reset()
+        if keepsClip { recorder.interrupt() } else { recorder.reset() }
         shelf.children.removeAll()
         books = []
         slots = []

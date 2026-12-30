@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import Synchronization
 
 /// Measures a cover's title lettering and matches it against the spine font atlas without a
 /// language model.
@@ -805,9 +806,51 @@ struct FontAtlas: Sendable {
 
     let fonts: [Font]
 
-    static let shared: FontAtlas? = Bundle.main
-        .url(forResource: "SpineFontAtlas", withExtension: "lzfse")
-        .flatMap { try? Data(contentsOf: $0) }.flatMap { FontAtlas(compressed: $0) }
+    /// How long the bundled atlas stays in memory after its last use, as the local model does
+    /// (`BookwormsLocalSpineModel.idleUnloadDelay`).
+    static let idleUnloadDelay: Duration = .seconds(60)
+
+    /// The bundled atlas, about 30 MB with its glyph tables. The first read decompresses it,
+    /// and it unloads `idleUnloadDelay` after the last read, so it costs memory only around
+    /// spine generation and the font picker.
+    static var shared: FontAtlas? {
+        cache.withLock { cache in
+            if cache.atlas == nil {
+                cache.atlas = Bundle.main.url(forResource: "SpineFontAtlas", withExtension: "lzfse")
+                    .flatMap { try? Data(contentsOf: $0) }.flatMap { FontAtlas(compressed: $0) }
+            }
+            cache.lastRead = .now
+            if cache.atlas != nil, !cache.unloads {
+                cache.unloads = true
+                Task.detached(priority: .utility) { await unloadWhenIdle() }
+            }
+            return cache.atlas
+        }
+    }
+
+    private struct Cache {
+        var atlas: FontAtlas?
+        var lastRead = ContinuousClock.now
+        /// Set while a task waits to unload the atlas.
+        var unloads = false
+    }
+
+    private static let cache = Mutex(Cache())
+
+    /// Drops the atlas once `idleUnloadDelay` passes without a read.
+    private static func unloadWhenIdle() async {
+        while true {
+            let due = cache.withLock { cache -> ContinuousClock.Instant? in
+                let due = cache.lastRead + idleUnloadDelay
+                guard due <= .now else { return due }
+                cache.atlas = nil
+                cache.unloads = false
+                return nil
+            }
+            guard let due else { return }
+            try? await Task.sleep(until: due)
+        }
+    }
 
     init?(compressed: Data) {
         guard let data = try? (compressed as NSData).decompressed(using: .lzfse) as Data else {
