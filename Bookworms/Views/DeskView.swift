@@ -263,7 +263,7 @@ private struct DeskCanvas: View {
                 .ignoresSafeArea()
                 .accessibilityHidden(true)
         }
-        if !desk.hidesView && !desk.isPaused {
+        if !desk.hidesView && !desk.isPaused && !WindowSight.shared.isOut {
             DeskSceneView { desk.attach(to: $0) }
                 .ignoresSafeArea()
                 .accessibilityHidden(true)

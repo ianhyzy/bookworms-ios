@@ -98,7 +98,7 @@ final class SceneWindowView: PlatformView {
         if spare == nil { spare = newView() }
     }
 
-    /// Lets the spare go, with its drawables, as the desk frees memory under pressure. The next
+    /// Lets the spare go, with its drawables, as the desk frees memory while out of sight. The next
     /// container to enter a window makes a view.
     static func releaseSpare() {
         spare = nil

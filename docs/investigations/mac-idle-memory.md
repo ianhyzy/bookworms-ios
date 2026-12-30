@@ -37,13 +37,18 @@ A scratch Debug copy of `main`, built with `SWIFT_OPTIMIZATION_LEVEL=-O` as [Che
 
 So the 1.16 GB is not the app's floor. It builds up with use:
 
-- **Desk.** The pile adds about 260 MB, and about 450 MB with **All Time**, mostly Metal resources. One copy launched on Library and then moved through Desk, Share, Spines, and Library by its **Go** menu rose by about 400 MB on Desk and stayed there on every later tab. That is by design: a hidden pile keeps its books so that it is as the reader left it, and gives them up only when macOS reports memory pressure (`BookPileView`, `DeskScenes.releasePile()`).
-- **Generation.** `FontAtlas.shared` and its glyph tables, about 31 MB, stay for the life of the process once anything reads them.
+- **Desk.** The pile adds about 260 MB, and about 450 MB with **All Time**, mostly Metal resources. One copy launched on Library and then moved through Desk, Share, Spines, and Library by its **Go** menu rose by about 400 MB on Desk and stayed there on every later tab, because a hidden pile kept its books until macOS reported memory pressure.
+- **Generation.** `FontAtlas.shared` and its glyph tables, about 31 MB, stayed for the life of the process once anything read them.
 - **The rest of the heap.** The toured copy's heap held none of the 86 MB of `Data` buffers or the 30 MB of Observation registrar storage, so those grow with generation, syncs, or time.
+
+## What freeing the books returns
+
+Freeing a hidden pile's books alone returned no graphics memory: the count of `AGXG16GFamilyTexture` objects in `heap <pid>` stayed at about 590 for an **All Time** pile, and fell to about 65 only once RealityKit's engine stepped again. With the engine stepped after the release and the desk's view taken down (`DeskScenes.releaseBooks()`, `WindowSight`), an **All Time** pile's 727 MB fell to 466 MB with the window closed, 549 MB in another tab, and 602 MB with the app hidden. About 170 MB of graphics memory stays after any release: RealityKit's renderer keeps it once Desk has drawn.
 
 ## Not checked
 
 - What owns the `Data` buffers and the Observation registrar storage. The TestFlight copy quit before a reference trace, and the scratch copy ran no generation and no sync. `leaks <pid> --trace=<address>` on a copy that has run for a day would name the owners.
 - The 2,100 small unmapped buffers, which no scratch launch reproduced.
-- Whether the app can drop its caches while its window is closed or hidden.
+- Why hiding the app returns less than closing the window.
+- Whether RealityKit's renderer can give back the 170 MB it keeps.
 - The iPhone, which has no local model.

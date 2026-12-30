@@ -33,10 +33,10 @@ import SwiftUI
 /// The scene (`DeskScenes.dominoes`) draws in the desk's view, which lives only while Desk is
 /// on screen (`DeskSceneView`), so a hidden tab runs no frame loop, and this view lays the
 /// gestures, controls, heading, and details over it. The scene keeps its books, so the chain is
-/// as the reader left it on return,
-/// standing or fallen. Leaving stops the haptic and audio engines, and leaving other than for
-/// details, such as for another tab, puts a lifted book back at once. A memory warning while
-/// the tab is hidden frees the books and textures, and they stand again on return. While a
+/// as the reader left it on a return soon after, standing or fallen. Leaving stops the haptic and audio engines, and leaving other than for
+/// details, such as for another tab, puts a lifted book back at once. A chain that stays
+/// hidden gives up its books and textures (`releasesHiddenScene(isShown:release:)`), and they
+/// stand again on return. While a
 /// pile image renders, the scene leaves the view and a lifted book goes back, as
 /// `BookPileView` explains.
 struct DominoesView: View {
@@ -81,6 +81,8 @@ struct DominoesView: View {
         let ids: [Int]
         let generation: Int
         let viewport: PileViewport?
+        /// A window back in sight stands the books it freed while it was out (`WindowSight`).
+        let isOutOfSight: Bool
     }
 
     private var scene: DominoScene { desk.dominoes }
@@ -156,9 +158,10 @@ struct DominoesView: View {
             }
             .task(
                 id: SetUpRequest(
-                    ids: books.map(\.id), generation: desk.dominoGeneration, viewport: viewport)
+                    ids: books.map(\.id), generation: desk.dominoGeneration, viewport: viewport,
+                    isOutOfSight: WindowSight.shared.isOut)
             ) {
-                guard let viewport else { return }
+                guard let viewport, !WindowSight.shared.isOut else { return }
                 let generation = desk.dominoGeneration
                 scene.planSetUp(books, generation: generation, viewport: viewport)
                 // A new chain, such as one without the lifted book, removed it.
@@ -194,16 +197,9 @@ struct DominoesView: View {
                     scene.reattach()
                 }
             }
-            // The books and their textures are the chain's only large memory; a hidden chain gives
-            // them up under pressure and stands again on return.
-            .onReceive(
-                NotificationCenter.default.publisher(
-                    for: UIApplication.didReceiveMemoryWarningNotification)
-            ) { _ in
-                guard !isShown else { return }
+            .releasesHiddenScene(isShown: isShown) {
                 details.putBack(scene)
-                scene.release()
-                desk.releaseStill()
+                desk.releaseBooks()
             }
             .onChange(of: sounds, initial: true) { scene.feedback.playsSounds = sounds }
             // Keeps the haptic and audio engines only while collisions can be seen.
