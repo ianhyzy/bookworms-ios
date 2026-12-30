@@ -96,6 +96,14 @@ struct DeskView: View {
                     }
                 )
                 .navigationDestination(for: Int.self) { PushedBookDetail(id: $0, tab: .desk) }
+                // On the root, which outlives a switch between the scenes' views.
+                .releasesHiddenScene {
+                    switch desk.mode {
+                    case .desk: liftedDetails.putBack(desk.pile)
+                    case .dominoes: liftedDetails.putBack(desk.dominoes)
+                    }
+                    desk.releaseBooks()
+                }
         }
         // The walnut backdrop is dark in both appearances, so text and bars use dark styles.
         .environment(\.colorScheme, .dark)

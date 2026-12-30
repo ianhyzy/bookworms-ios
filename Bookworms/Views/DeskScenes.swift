@@ -272,9 +272,10 @@ final class DeskScenes {
     /// spare view, while Desk is out of sight. The books drop or stand again when it next
     /// shows, without the still, since the scene stirs on release and its view returns.
     ///
-    /// RealityKit returns the textures' memory only as its engine next steps, and no view steps
-    /// it while Desk is out of sight. So this steps the engine offscreen, in a render's turn
-    /// (`PileSnapshotRenderer.claim()`), as a share image does.
+    /// RealityKit returns the textures' memory only as its engine next steps, and Desk's view
+    /// is down while Desk is out of sight. So this steps the engine offscreen, in a render's
+    /// turn (`PileSnapshotRenderer.claim()`), as a share image does. Another 3D view that
+    /// shows meanwhile, such as the iPhone's room photo, detaches its books for those steps.
     func releaseBooks() {
         switch mode {
         case .desk: pile.release()

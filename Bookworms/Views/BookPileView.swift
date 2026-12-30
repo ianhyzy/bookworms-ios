@@ -57,13 +57,13 @@ struct PileViewport: Equatable {
 ///
 /// The scene (`DeskScenes.pile`) draws in the desk's view, which lives only while Desk is on
 /// screen and no share sheet covers the pile (`DeskSceneView`), so a hidden tab runs no frame
-/// loop; the scene keeps its books, so the pile is as the reader left it on a return soon after. Once the
-/// pile rests, a still of it replaces the view until a touch or a change wakes the desk
-/// (`DeskScenes`). This view lays the gestures, controls, and details over it. Under pushed
-/// details, the table and books are disabled, so nothing simulates or draws. Leaving the pile
-/// other than for details, such as for another tab or for the dominoes, puts a lifted or
-/// returning book back at once. A pile that stays hidden gives up its books and textures
-/// (`releasesHiddenScene(isShown:release:)`), and the books drop again on the reader's return.
+/// loop; the scene keeps its books, so the pile is as the reader left it on a return soon
+/// after. Once the pile rests, a still of it replaces the view until a touch or a change wakes
+/// the desk (`DeskScenes`). This view lays the gestures, controls, and details over it.
+/// Under pushed details, the table and books are disabled, so nothing simulates or draws.
+/// Leaving the pile other than for details, such as for another tab or for the dominoes, puts
+/// a lifted or returning book back at once. A pile that stays hidden gives up its books and
+/// textures (`releasesHiddenScene(_:)`), and the books drop again on the reader's return.
 ///
 /// **Share** makes an image of `books`, up to `PileSnapshotRenderer.maximumBooks` of them, in a
 /// new pile headed `title`. While its sheet is open, the pile leaves the screen and keeps its
@@ -307,10 +307,6 @@ struct BookPileView: View {
                 } else {
                     scene.reattach()
                 }
-            }
-            .releasesHiddenScene(isShown: isShown) {
-                details.putBack(scene)
-                desk.releaseBooks()
             }
             // Stops sampling motion while nothing reads it, and takes a new reference afterward.
             .onChange(of: tracksMotion) { scene.setTilt(tiltMode, tracking: tracksMotion) }

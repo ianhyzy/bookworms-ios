@@ -33,12 +33,11 @@ import SwiftUI
 /// The scene (`DeskScenes.dominoes`) draws in the desk's view, which lives only while Desk is
 /// on screen (`DeskSceneView`), so a hidden tab runs no frame loop, and this view lays the
 /// gestures, controls, heading, and details over it. The scene keeps its books, so the chain is
-/// as the reader left it on a return soon after, standing or fallen. Leaving stops the haptic and audio engines, and leaving other than for
-/// details, such as for another tab, puts a lifted book back at once. A chain that stays
-/// hidden gives up its books and textures (`releasesHiddenScene(isShown:release:)`), and they
-/// stand again on return. While a
-/// pile image renders, the scene leaves the view and a lifted book goes back, as
-/// `BookPileView` explains.
+/// as the reader left it on a return soon after, standing or fallen. Leaving stops the haptic
+/// and audio engines, and leaving other than for details, such as for another tab, puts a
+/// lifted book back at once. A chain that stays hidden gives up its books and textures
+/// (`releasesHiddenScene(_:)`), and they stand again on return. While a pile image renders,
+/// the scene leaves the view and a lifted book goes back, as `BookPileView` explains.
 struct DominoesView: View {
     let books: [CloudBook]
     /// The name of the books' time frame.
@@ -196,10 +195,6 @@ struct DominoesView: View {
                 } else {
                     scene.reattach()
                 }
-            }
-            .releasesHiddenScene(isShown: isShown) {
-                details.putBack(scene)
-                desk.releaseBooks()
             }
             .onChange(of: sounds, initial: true) { scene.feedback.playsSounds = sounds }
             // Keeps the haptic and audio engines only while collisions can be seen.
