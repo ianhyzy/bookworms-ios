@@ -95,7 +95,7 @@ struct YearInBooks: Equatable {
 
         formats = Self.tally(
             books.flatMap { book -> [String] in
-                guard let label = ShelfLabels.format(book.format) else { return [] }
+                guard let label = book.formatLabel else { return [] }
                 return label == "Physical & audiobook" ? ["Physical", "Audiobook"] : [label]
             })
         genres = Array(

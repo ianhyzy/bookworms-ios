@@ -1303,6 +1303,13 @@ extension CloudBook {
     /// and is not a current read. This matches the Apple TV's default shelf.
     var hasBeenRead: Bool { isReading != true && (isRead == true || finished != nil) }
 
+    /// The reading format as `ShelfLabels.format(_:)` labels it, or `nil` unless the reader has
+    /// read the book or is reading it now, as on the Apple TV (`Book.hasReadingFormat`). Any other
+    /// book's `format` describes the edition on its library entry, which the reader hasn't read.
+    var formatLabel: String? {
+        hasBeenRead || isReading == true ? ShelfLabels.format(format) : nil
+    }
+
     /// The current reads of `books`, most recently started first, then by the newer Hardcover
     /// ID, which is the Apple TV's order (`ShelfPreferences.select`).
     static func currentReads(in books: [CloudBook]) -> [CloudBook] {
@@ -1377,7 +1384,7 @@ enum ShelfLabels {
     static func listeningTime(
         of book: CloudBook, width: Duration.UnitsFormatStyle.UnitWidth = .abbreviated
     ) -> String? {
-        guard format(book.format) == "Audiobook", let seconds = book.audioSeconds, seconds > 0
+        guard book.formatLabel == "Audiobook", let seconds = book.audioSeconds, seconds > 0
         else { return nil }
         return Duration.seconds(seconds)
             .formatted(.units(allowed: [.hours, .minutes], width: width))
