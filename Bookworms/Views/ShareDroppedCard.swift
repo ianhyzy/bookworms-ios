@@ -67,11 +67,171 @@ struct DroppedCard: View {
 
     @ViewBuilder
     private func content(in size: CGSize) -> some View {
-        switch (input.coverStyle, showsCovers) {
-        case (.flat, true): coverGrid(in: size)
-        case (.flat, false): spineStacks(in: size)
-        case (.threeD, _): basket(in: size)
+        switch (Self.option, input.coverStyle, showsCovers) {
+        case ("list", _, _): listOverBin(in: size)
+        case ("wide", _, _): wideBin(in: size)
+        case ("backdrop", _, _): backdropBin(in: size)
+        case (_, .flat, true): coverGrid(in: size)
+        case (_, .flat, false): spineStacks(in: size)
+        case (_, .threeD, _): basket(in: size)
         }
+    }
+
+
+    // MARK: - Prototype layouts
+
+    /// PROTOTYPE: the layout under review, from `-BookwormsDroppedLayout <list|wide|backdrop>`.
+    private static var option: String {
+        UserDefaults.standard.string(forKey: "BookwormsDroppedLayout") ?? ""
+    }
+
+    /// Every title as plain text, with its author when there is room, over the books in the
+    /// bin.
+    private func listOverBin(in size: CGSize) -> some View {
+        let books = shown
+        let columns = books.count > 9 ? 2 : 1
+        let rows = max(1, (books.count + columns - 1) / columns)
+        let namesAuthors = books.count <= 4
+        let share: CGFloat = books.count <= 4 ? 0.26 : 0.5
+        let listHeight = size.height * share
+        let row = min(128, listHeight / CGFloat(rows))
+        // One size for every title. A long title wraps to a second line and never shrinks.
+        let titleSize = row * (namesAuthors ? 0.4 : columns == 1 ? 0.6 : 0.5)
+        return VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 36) {
+                ForEach(0..<columns, id: \.self) { column in
+                    VStack(alignment: columns == 1 ? .center : .leading, spacing: row * 0.16) {
+                        ForEach(books[(column * rows)..<min(books.count, (column + 1) * rows)]) {
+                            book in
+                            VStack(alignment: columns == 1 ? .center : .leading, spacing: 0) {
+                                Text(ShareStyle.titles(book).last ?? book.title)
+                                    .font(ShareStyle.serif(titleSize, .semibold))
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(columns == 1 ? .center : .leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if namesAuthors {
+                                    Text(book.author)
+                                        .font(ShareStyle.serif(row * 0.27))
+                                        .opacity(0.65)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: columns == 1 ? .center : .leading)
+                }
+            }
+            .foregroundStyle(ShareStyle.cream.color)
+            .frame(height: listHeight, alignment: .top)
+            GeometryReader { proxy in
+                if showsCovers { wideBin(in: proxy.size) } else { basket(in: proxy.size) }
+            }
+        }
+    }
+
+    /// The books in a bin wide enough that none hides another, standing well above its rim: a
+    /// few covers side by side, or more books upright in a row with their spines forward.
+    private func wideBin(in size: CGSize) -> some View {
+        let reach: CGFloat = 36
+        let width = size.width + 2 * reach
+        let tilt: CGFloat = 0.2
+        let taper: CGFloat = 0.8
+        let books = showsCovers ? shown.popular(Self.basketCoverLimit) : shown
+        let shapes = books.map(shape)
+        let longest = CGFloat(shapes.map(\.y).max() ?? 1)
+        // Each book's width and height as shares of the tallest book's height.
+        let widths = books.indices.map { index in
+            showsCovers
+                ? Book3DView.aspect(of: input.covers[books[index].id]) * 1.1
+                : CGFloat(shapes[index].z) / longest
+        }
+        let overlap: CGFloat = showsCovers ? 0.94 : 1
+        let total = widths.reduce(0, +) * overlap
+        let fan: Double = showsCovers ? 3 : 0
+        let height = min(
+            size.height * (showsCovers ? 0.82 : 0.84),
+            width * (showsCovers ? 0.8 : 0.72) / max(total, 0.5))
+        let radius = max(total * height / 2 / taper * 1.05, height * 0.42)
+        let bin = Wastebasket(
+            center: size.width / 2, bottom: size.height - radius * tilt * taper,
+            radius: radius, depth: height * (showsCovers ? 0.36 : 0.3))
+        return ZStack(alignment: .topLeading) {
+            Canvas { context, _ in bin.drawBack(in: &context) }
+            ZStack(alignment: .topLeading) {
+                let middle = CGFloat(books.count - 1) / 2
+                ForEach(Array(books.enumerated()), id: \.element.id) { index, book in
+                    let before = widths[..<index].reduce(0, +) + widths[index] / 2
+                    let slot = middle == 0 ? 0 : (CGFloat(index) - middle) / middle
+                    let jitter = ShareStyle.unit(input.seed, book.id, 6) - 0.5
+                    let length = height * CGFloat(shapes[index].y) / longest
+                    standing(
+                        book, length: showsCovers ? height : length,
+                        thickness: length * CGFloat(shapes[index].z / shapes[index].y),
+                        jitter: jitter
+                    )
+                    .rotationEffect(
+                        .degrees(showsCovers ? Double(slot) * fan + jitter * 3 : 4),
+                        anchor: .bottom
+                    )
+                    .position(
+                        x: size.width / 2 + (before * overlap - total / 2) * height,
+                        y: bin.bottom + height * 0.01 - (showsCovers ? height : length) / 2)
+                }
+            }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            Canvas { context, _ in bin.drawFront(in: &context) }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+
+    /// The flat covers or stacks, in front of the bin as a dim drawing.
+    private func backdropBin(in size: CGSize) -> some View {
+        let books = shown
+        // The content's size, as `coverGrid(in:)` and `spineStacks(in:)` lay it out.
+        var content = CGSize(width: size.width, height: size.height)
+        var floor = size.height
+        if showsCovers {
+            let columns = max(1, books.count <= 2 ? books.count : books.count <= 4 ? 2 : 3)
+            let rows = CGFloat((books.count + columns - 1) / columns)
+            let widest =
+                books.map { ShareCover.aspect(of: input.covers[$0.id], style: .flat) }.max()
+                ?? 2 / 3
+            let height = min(
+                (size.height - 44 * (rows - 1)) / max(1, rows),
+                (size.width - 44 * CGFloat(columns - 1)) / CGFloat(columns) / widest)
+            content = CGSize(
+                width: height * widest * CGFloat(columns) + 44 * CGFloat(columns - 1),
+                height: height * rows + 44 * (rows - 1))
+            floor = (size.height + content.height) / 2
+        } else {
+            let inner = size.width * 0.92
+            let shapes = books.map(shape)
+            let longest = CGFloat(shapes.map(\.y).max() ?? 1)
+            let best = (1...4)
+                .map { columns -> (CGFloat, CGFloat) in
+                    let stacks = Self.split(Array(books.indices), into: columns)
+                    let tallest =
+                        stacks.map { $0.reduce(0) { $0 + CGFloat(shapes[$1].z) } }.max() ?? 1
+                    let column = (inner - 48 * CGFloat(columns - 1)) / CGFloat(columns)
+                    let scale = min(column * 0.95 / longest, size.height / tallest)
+                    return (scale, tallest * scale)
+                }
+                .max { $0.0 < $1.0 }!
+            content.height = best.1
+        }
+        let radius = min(size.width * 0.5, max(content.width * 0.56, content.height * 0.37))
+        let bottom = min(floor + content.height * 0.02, size.height) - radius * 0.16
+        let depth = min(content.height * 0.88, bottom - radius * 0.2 - 12)
+        let bin = Wastebasket(center: size.width / 2, bottom: bottom, radius: radius, depth: depth)
+        return ZStack {
+            Canvas { context, _ in
+                bin.drawBack(in: &context)
+                bin.drawFront(in: &context)
+            }
+            .opacity(0.32)
+            if showsCovers { coverGrid(in: size) } else { spineStacks(in: size) }
+        }
+        .frame(width: size.width, height: size.height)
     }
 
     // MARK: - Flat

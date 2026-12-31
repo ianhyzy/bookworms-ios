@@ -60,7 +60,7 @@ struct TowerFacts {
 @MainActor
 final class TowerStage {
     let tower: BookTower
-    let layout: TowerLayout
+    private(set) var layout: TowerLayout
     let scene: BookPileScene
     let renderer: RealityRenderer
     let theme: ShareTheme
@@ -149,12 +149,36 @@ final class TowerStage {
         scene.addLit(props.root)
         if let figureEntity { scene.addLit(figureEntity) }
 
-        layout = TowerLayout(
-            aspect: aspect, hasLoupe: tower.slots.count > TowerLayout.loupeThreshold)
+        var layout = TowerLayout(aspect: aspect, hasLoupe: false)
         let size = aspect.size
         let framed = tower.corners + extent
-        camera = TowerCamera.framing(
-            framed, eyeHeight: max(0.8, height * 0.12), in: layout.towerRect, of: size)
+        let eyeHeight = max(0.8, height * 0.45)
+        var camera = TowerCamera.framing(framed, eyeHeight: eyeHeight, in: layout.towerRect, of: size)
+        // The headline sits above whichever is shorter, the tower or the figure, so the taller
+        // one takes the image's whole height. A point that far above the shorter one holds the
+        // room for it.
+        let towerMiddle =
+            ((tower.corners.map(\.x).min() ?? 0) + (tower.corners.map(\.x).max() ?? 0)) / 2
+        let figureBounds = figureEntity?.visualBounds(relativeTo: nil)
+        for _ in 0..<3 {
+            let unit = abs(
+                camera.pixel(of: [0, 1, 0], in: size).y - camera.pixel(of: .zero, in: size).y)
+            let lift = Float((layout.headlineRect.height + 40) / max(unit, 0.001))
+            var room: SIMD3<Float> = [towerMiddle, height + lift, 0]
+            if let figureBounds, figureBounds.max.y < height {
+                room = [figureBounds.center.x, figureBounds.max.y + lift, 0]
+            }
+            camera = TowerCamera.framing(
+                framed + [room], eyeHeight: eyeHeight, in: layout.towerRect, of: size)
+        }
+        self.camera = camera
+        // Spines thinner than this many pixels read as bands, so a loupe carries the titles.
+        let unit = abs(
+            camera.pixel(of: [0, 1, 0], in: size).y - camera.pixel(of: .zero, in: size).y)
+        layout = TowerLayout(
+            aspect: aspect,
+            hasLoupe: unit * CGFloat(height) / CGFloat(max(tower.slots.count, 1)) < 20)
+        self.layout = layout
         scene.look(from: camera.transform, aspect: Float(size.width / size.height))
         // The clip's camera backs away and rises to look down on the fallen books, which spread
         // about as far as the tower stood tall; four times the still's farthest point leaves
@@ -163,7 +187,9 @@ final class TowerStage {
         let farthest = framed.map { simd_distance($0, eye) }.max() ?? 0
         scene.see(upTo: farthest * 4)
         target = try FrameTarget(width: Int(size.width), height: Int(size.height))
-        if let loupe = layout.loupeRect {
+        if layout.hasLoupe {
+            let loupe = CGRect(
+                x: 0, y: 0, width: layout.loupeRenderSide, height: layout.loupeRenderSide)
             let top = tower.slots.suffix(TowerLayout.loupeBooks)
             let corners = top.flatMap(\.corners)
             let middle = corners.reduce(SIMD3<Float>.zero, +) / Float(max(corners.count, 1))
@@ -200,6 +226,7 @@ final class TowerStage {
     func renderStill() async throws -> (tower: CGImage, loupe: CGImage?) {
         for _ in 0..<3 { try renderer.update(1.0 / 60) }
         let tower = try await frame(target, from: scene.camera, value: 1)
+        layout.fit(around: tower, headlineLength: 14 + BookTower.heightText(self.tower.height).count)
         var loupe: CGImage?
         if let loupeTarget, let loupeCamera {
             loupeEntity.transform = loupeCamera.transform
@@ -241,38 +268,131 @@ struct TowerLayout: Equatable {
     static let loupeThreshold = 16
 
     let aspect: ShareAspect
-    let titleSize: CGFloat
-    /// The bottom of the headline's lines.
-    let headlineBottom: CGFloat
+    /// The headline's type size, which shrinks until the headline fits beside the scene.
+    private(set) var titleSize: CGFloat
     let hasLoupe: Bool
+    /// Where the headline and the line under it draw: the top of the image until
+    /// `fit(around:headlineLength:)` finds the room the rendered scene leaves.
+    private(set) var headlineRect: CGRect
+    /// The loupe's square, or `nil` without a loupe or without room for one.
+    private(set) var loupeRect: CGRect?
 
     init(aspect: ShareAspect, hasLoupe: Bool) {
         self.aspect = aspect
         self.hasLoupe = hasLoupe
         titleSize = aspect == .story ? 104 : 84
-        // Two lines of the headline and the count's line.
-        headlineBottom = aspect.insets.top + titleSize * 2.3 + 60
+        headlineRect = CGRect(
+            x: aspect.insets.leading, y: aspect.insets.top,
+            width: aspect.size.width - 2 * aspect.insets.leading,
+            height: Self.headlineHeight(titleSize))
     }
 
-    /// The part of the image the tower, the tape, and the worm are framed in: below the
-    /// headline and above the bottom margin, on the left beside the loupe when there is one.
+    /// Two lines of the headline and the line under it.
+    private static func headlineHeight(_ titleSize: CGFloat) -> CGFloat { titleSize * 2.3 + 60 }
+
+    /// The side of the loupe's render, in pixels.
+    var loupeRenderSide: CGFloat { (aspect.size.width * 0.38).rounded() }
+
+    /// The part of the image the tower, the tape, the worm, and the figure are framed in: all
+    /// of it inside the margins. The headline fits into the room they leave.
     var towerRect: CGRect {
         let size = aspect.size
-        let top = headlineBottom + 40
-        let width = hasLoupe ? size.width * 0.56 : size.width - 2 * aspect.insets.leading
         return CGRect(
-            x: aspect.insets.leading, y: top, width: width,
-            height: size.height - aspect.insets.bottom - top)
+            x: aspect.insets.leading, y: aspect.insets.top,
+            width: size.width - 2 * aspect.insets.leading,
+            height: size.height - aspect.insets.bottom - aspect.insets.top)
     }
 
-    /// The loupe's square, at the right beside the tower's top, or `nil` without a loupe.
-    var loupeRect: CGRect? {
-        guard hasLoupe else { return nil }
-        let size = aspect.size
-        let side = (size.width * 0.38).rounded()
-        return CGRect(
-            x: size.width - aspect.insets.leading / 2 - side, y: towerRect.minY + 10,
-            width: side, height: side)
+    /// Puts the headline, and the loupe when there is one, where `scene`, the rendered tower
+    /// over a clear background, leaves room: the headline as large and as high as it fits, a
+    /// line of about `headlineLength` characters broken in two, and the loupe in the largest
+    /// empty square left.
+    mutating func fit(around scene: CGImage, headlineLength: Int) {
+        let cell = 12
+        let columns = scene.width / cell
+        let rows = scene.height / cell
+        guard
+            let context = CGContext(
+                data: nil, width: columns, height: rows, bitsPerComponent: 8,
+                bytesPerRow: columns * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return }
+        context.interpolationQuality = .high
+        context.draw(scene, in: CGRect(x: 0, y: 0, width: columns, height: rows))
+        guard let data = context.data else { return }
+        let bytes = data.bindMemory(to: UInt8.self, capacity: columns * rows * 4)
+        var drawn = [Bool](repeating: false, count: columns * rows)
+        for index in 0..<(columns * rows) where bytes[index * 4 + 3] > 10 { drawn[index] = true }
+        // Two cells of air around everything drawn.
+        var taken = drawn
+        for row in 0..<rows {
+            for column in 0..<columns where drawn[row * columns + column] {
+                for y in max(0, row - 2)...min(rows - 1, row + 2) {
+                    for x in max(0, column - 2)...min(columns - 1, column + 2) {
+                        taken[y * columns + x] = true
+                    }
+                }
+            }
+        }
+        let insets = aspect.insets
+        let firstColumn = Int(insets.leading) / cell
+        let lastColumn = columns - 1 - Int(insets.trailing) / cell
+        let firstRow = Int(insets.top) / cell
+        let lastRow = rows - 1 - Int(insets.bottom) / cell
+
+        search: for size in stride(from: titleSize, through: 56, by: -8) {
+            let height = Self.headlineHeight(size)
+            let needed = (CGFloat(headlineLength) / 2 + 2) * 0.36 * size
+            let span = Int((height / CGFloat(cell)).rounded(.up))
+            guard firstRow + span <= lastRow else { continue }
+            for top in firstRow...(lastRow - span) {
+                var best = (start: 0, length: 0)
+                var run = 0
+                for column in firstColumn...lastColumn {
+                    let isFree = (top..<(top + span)).allSatisfy { !taken[$0 * columns + column] }
+                    run = isFree ? run + 1 : 0
+                    if run > best.length { best = (column - run + 1, run) }
+                }
+                if CGFloat(best.length * cell) >= needed {
+                    titleSize = size
+                    headlineRect = CGRect(
+                        x: CGFloat(best.start * cell), y: CGFloat(top * cell),
+                        width: min(CGFloat(best.length * cell), max(needed * 1.5, size * 8.5)),
+                        height: height)
+                    break search
+                }
+            }
+        }
+        guard hasLoupe else { return }
+        let headline = headlineRect.insetBy(dx: -24, dy: -24)
+        for row in 0..<rows {
+            for column in 0..<columns
+            where headline.contains(CGPoint(x: column * cell, y: row * cell)) {
+                taken[row * columns + column] = true
+            }
+        }
+        // The largest empty square, by the squares that end at each cell.
+        var sides = [Int](repeating: 0, count: columns * rows)
+        var best = (side: 0, row: 0, column: 0)
+        for row in firstRow...lastRow {
+            for column in (firstColumn / 2)...(lastColumn + firstColumn / 2)
+            where !taken[row * columns + column] {
+                let above = row > firstRow ? sides[(row - 1) * columns + column] : 0
+                let before = column > firstColumn / 2 ? sides[row * columns + column - 1] : 0
+                let corner =
+                    row > firstRow && column > firstColumn / 2
+                    ? sides[(row - 1) * columns + column - 1] : 0
+                let side = min(above, before, corner) + 1
+                sides[row * columns + column] = side
+                if side > best.side { best = (side, row, column) }
+            }
+        }
+        let found = CGFloat(best.side * cell)
+        let side = min(found, aspect.size.width * 0.38)
+        guard side >= aspect.size.width * 0.24 else { return }
+        loupeRect = CGRect(
+            x: CGFloat((best.column + 1) * cell) - found / 2 - side / 2,
+            y: CGFloat((best.row + 1) * cell) - found / 2 - side / 2, width: side, height: side)
     }
 }
 
@@ -363,9 +483,11 @@ struct TowerProps {
     let slotHeight: Float
 
     /// The tape's yellow.
-    private static let yellow = UIColor(red: 0.95, green: 0.74, blue: 0.16, alpha: 1)
-    /// The hook's riveted brass.
-    private static let brass = UIColor(red: 0.78, green: 0.62, blue: 0.32, alpha: 1)
+    private static let yellow = UIColor(red: 0.98, green: 0.8, blue: 0.2, alpha: 1)
+    /// The end hook's steel.
+    private static let steel = UIColor(white: 0.78, alpha: 1)
+    /// The case's rubber body.
+    private static let rubber = UIColor(white: 0.12, alpha: 1)
 
     init(tower: BookTower) {
         let height = tower.stackHeight
@@ -380,39 +502,66 @@ struct TowerProps {
         // it, and its hook reaches over the top book's head end.
         let topLeft =
             tower.slots.last.flatMap { $0.corners.map(\.x).min() } ?? left
-        let bladeX = left - 0.1 * scale
         let bladeWidth: Float = 0.19 * scale
+        // Beside the spines, whose faces stand near z = 0, so the hook lies on the top book's
+        // near corner.
+        let tapeZ = -bladeWidth * 0.7
+        let bladeX = left - 0.07 * scale - bladeWidth / 2
         // A short tower gets a smaller case, at most 60 percent of its height, so the blade
         // still rises from the case's slot to the hook over the top book.
         let caseSize = SIMD3<Float>(0.75, 0.75, 0.38) * min(scale, height * 0.8)
-        slotHeight = caseSize.y * 0.85
+        // The case stands on its back end, so its slot faces up and the blade leaves its top.
+        slotHeight = caseSize.y * 0.97
         let length = height - slotHeight
         blade = ModelEntity(
-            mesh: .generateBox(width: 0.004 * scale, height: 1, depth: bladeWidth),
-            materials: [Self.bladeMaterial()])
-        // The blade's box is one unit tall, scaled to its length, so a clip can retract it.
+            mesh: Self.bladeMesh(width: bladeWidth), materials: [Self.bladeMaterial()])
+        // The blade's mesh is one unit tall, scaled to its length, so a clip can retract it.
         blade.scale = [1, length, 1]
-        blade.position = [bladeX, slotHeight + length / 2, 0]
-        // Turned so its face with the ticks faces the camera.
-        blade.orientation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
-        hookEnd = topLeft + 0.25
-        let hookLength = hookEnd - bladeX
+        blade.position = [bladeX, slotHeight + length / 2, tapeZ]
+        Self.setLength(length, of: blade)
+        // The end hook: a thin steel tab that rests on the top book.
+        hookEnd = topLeft + 0.2
+        let hookStart = bladeX - bladeWidth / 2
+        let hookLength = hookEnd - hookStart
         hook = ModelEntity(
-            mesh: .generateBox(width: hookLength, height: 0.03 * scale, depth: bladeWidth),
-            materials: [BookFactory.surface(nil, tint: Self.brass, roughness: 0.3, specular: 0.7)])
-        hook.position = [bladeX + hookLength / 2, height + 0.015 * scale, 0]
-        let tapeCase = ModelEntity(
-            mesh: .generateBox(size: caseSize, cornerRadius: caseSize.x * 0.18),
-            materials: [BookFactory.surface(nil, tint: Self.yellow, roughness: 0.45, specular: 0.4)]
-        )
-        tapeCase.position = [bladeX - caseSize.x / 2 + 0.05 * scale, caseSize.y / 2, 0]
-        let band = ModelEntity(
             mesh: .generateBox(
-                size: [caseSize.x * 1.01, caseSize.y * 0.3, caseSize.z * 1.02],
-                cornerRadius: caseSize.x * 0.05),
-            materials: [BookFactory.surface(nil, tint: .darkGray, roughness: 0.6)])
-        band.position = [0, -caseSize.y * 0.12, 0]
-        tapeCase.addChild(band)
+                width: hookLength, height: 0.028 * scale, depth: bladeWidth * 0.8),
+            materials: [BookFactory.surface(nil, tint: Self.steel, roughness: 0.3, specular: 0.8)])
+        hook.position = [hookStart + hookLength / 2, height + 0.014 * scale, tapeZ]
+        // A yellow body with a rubber grip around its edge, a hub, and a lock.
+        let tapeCase = ModelEntity(
+            mesh: .generateBox(size: caseSize, cornerRadius: caseSize.x * 0.26),
+            materials: [BookFactory.surface(nil, tint: Self.yellow, roughness: 0.5, specular: 0.3)])
+        tapeCase.position = [bladeX - caseSize.x * 0.26, caseSize.y / 2, tapeZ]
+        let sides = ModelEntity(
+            mesh: .generateBox(
+                size: [caseSize.x * 1.04, caseSize.y * 1.04, caseSize.z * 0.55],
+                cornerRadius: caseSize.x * 0.27),
+            materials: [BookFactory.surface(nil, tint: Self.rubber, roughness: 0.75)])
+        tapeCase.addChild(sides)
+        let hub = ModelEntity(
+            mesh: .generateCylinder(height: caseSize.z * 1.06, radius: caseSize.x * 0.2),
+            materials: [BookFactory.surface(nil, tint: Self.rubber, roughness: 0.5, specular: 0.5)])
+        hub.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])
+        tapeCase.addChild(hub)
+        let lock = ModelEntity(
+            mesh: .generateBox(
+                size: [caseSize.x * 0.3, caseSize.y * 0.12, caseSize.z * 1.1],
+                cornerRadius: caseSize.x * 0.04),
+            materials: [BookFactory.surface(nil, tint: Self.rubber, roughness: 0.6)])
+        lock.position = [-caseSize.x * 0.08, caseSize.y * 0.36, 0]
+        tapeCase.addChild(lock)
+        // The mouth the blade leaves the case by.
+        let mouth = ModelEntity(
+            mesh: .generateBox(
+                size: [bladeWidth * 1.5, caseSize.y * 0.1, caseSize.z * 0.6],
+                cornerRadius: caseSize.y * 0.02),
+            materials: [BookFactory.surface(nil, tint: Self.rubber, roughness: 0.6)])
+        mouth.position = [caseSize.x * 0.26, caseSize.y * 0.5, 0]
+        tapeCase.addChild(mouth)
+        for part in [sides, hub, lock, mouth] {
+            part.components.set(GroundingShadowComponent(castsShadow: true))
+        }
 
         let wormHeight = 1.8 * scale
         let worm = TowerWorm.make(height: wormHeight)
@@ -437,11 +586,43 @@ struct TowerProps {
         ]
     }
 
-    /// Yellow tape with a tick every centimeter, longer every 5, and longest every 10. One
-    /// tile of the texture spans a decimeter.
+    /// A strip one unit long and `width` wide that faces the camera, cupped across its width
+    /// as a steel blade is, with its edges forward.
+    private static func bladeMesh(width: Float) -> MeshResource {
+        let steps = 6
+        let cup = width * 0.12
+        var positions: [SIMD3<Float>] = []
+        var normals: [SIMD3<Float>] = []
+        var coordinates: [SIMD2<Float>] = []
+        var indices: [UInt32] = []
+        for row in 0...1 {
+            for step in 0...steps {
+                let across = Float(step) / Float(steps)
+                let bend = 2 * across - 1
+                positions.append([(across - 0.5) * width, Float(row) - 0.5, cup * (bend * bend - 1)])
+                normals.append(simd_normalize([-4 * cup * bend / width, 0, 1]))
+                coordinates.append([across, Float(row)])
+            }
+        }
+        for step in 0..<UInt32(steps) {
+            let above = step + UInt32(steps) + 1
+            indices += [step, step + 1, above + 1, step, above + 1, above]
+        }
+        var descriptor = MeshDescriptor(name: "blade")
+        descriptor.positions = MeshBuffers.Positions(positions)
+        descriptor.normals = MeshBuffers.Normals(normals)
+        descriptor.textureCoordinates = MeshBuffers.TextureCoordinates(coordinates)
+        descriptor.primitives = .triangles(indices)
+        return (try? MeshResource.generate(from: [descriptor]))
+            ?? .generateBox(width: width, height: 1, depth: 0.004)
+    }
+
+    /// Yellow tape with ticks along both edges: every half centimeter, longer every
+    /// centimeter and every 5, and a line across every 10. One tile of the texture spans a
+    /// decimeter.
     private static func bladeMaterial() -> PhysicallyBasedMaterial {
-        let width = 48
-        let height = 480
+        let width = 96
+        let height = 960
         var texture: TextureResource?
         if let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -450,20 +631,25 @@ struct TowerProps {
         {
             context.setFillColor(yellow.cgColor)
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-            context.setFillColor(UIColor(white: 0.1, alpha: 1).cgColor)
-            for centimeter in 0..<10 {
-                let y = CGFloat(centimeter * height / 10)
-                let reach: CGFloat = centimeter == 0 ? 0.7 : centimeter == 5 ? 0.5 : 0.3
-                context.fill(CGRect(x: 0, y: y, width: CGFloat(width) * reach, height: 4))
+            context.setFillColor(UIColor(white: 0.08, alpha: 1).cgColor)
+            for half in 0..<20 {
+                let y = CGFloat(half * height / 20)
+                let reach: CGFloat =
+                    half == 0 ? 0.5 : half == 10 ? 0.34 : half.isMultiple(of: 2) ? 0.18 : 0
+                let thickness: CGFloat = half == 0 ? 22 : 14
+                let run = CGFloat(width) * reach
+                context.fill(CGRect(x: 0, y: y, width: run, height: thickness))
+                context.fill(CGRect(x: CGFloat(width) - run, y: y, width: run, height: thickness))
             }
             if let image = context.makeImage() {
                 texture = try? TextureResource(image: image, options: .init(semantic: .color))
             }
         }
-        var material = BookFactory.surface(texture, roughness: 0.4, specular: 0.4)
+        var material = BookFactory.surface(texture, roughness: 0.45, specular: 0.3)
         if let texture {
             material.baseColor.texture = .init(texture, sampler: BookFactory.repeatingSampler())
         }
+        material.faceCulling = .none
         return material
     }
 
@@ -510,8 +696,11 @@ struct TowerSnapshotCard: View {
             }
             if showsHeadline {
                 headline
-                    .padding(.horizontal, layout.aspect.insets.leading)
-                    .padding(.top, layout.aspect.insets.top)
+                    .frame(
+                        width: layout.headlineRect.width, height: layout.headlineRect.height,
+                        alignment: .topLeading
+                    )
+                    .offset(x: layout.headlineRect.minX, y: layout.headlineRect.minY)
             }
         }
         .frame(width: size.width, height: size.height)
@@ -550,7 +739,11 @@ struct TowerSnapshotCard: View {
             if let topPoint {
                 Path { path in
                     path.move(to: topPoint)
-                    path.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
+                    let reach = hypot(topPoint.x - rect.midX, topPoint.y - rect.midY)
+                    path.addLine(
+                        to: CGPoint(
+                            x: rect.midX + (topPoint.x - rect.midX) / max(reach, 1) * rect.width / 2,
+                            y: rect.midY + (topPoint.y - rect.midY) / max(reach, 1) * rect.width / 2))
                 }
                 .stroke(ShareStyle.cream.color.opacity(0.7), lineWidth: 3)
             }

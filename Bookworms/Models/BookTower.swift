@@ -70,7 +70,7 @@ struct BookTower {
                     book: book, shape: shape,
                     transform: Transform(
                         rotation: simd_quatf(angle: turn, axis: [0, 1, 0]) * PileLayout.lyingFlat,
-                        translation: [shift, y + thickness / 2, depth]))
+                        translation: [shift, y + thickness / 2, depth - shape.size.x / 2]))
             }
     }
 
