@@ -245,6 +245,30 @@ struct CheckoutCard: View {
         }
     }
 
+    /// The type size of the app's stamp buttons, at which `StampInk`'s patches and bleed are in
+    /// proportion to a stamp's type.
+    private static let stampSize: CGFloat = 15
+
+    /// Prints `mark`, which draws at a type size, at `size` in a stamp's uneven violet ink
+    /// (`StampInk`), placed by `book` and `salt`. The canvas draws the mark at `stampSize` and
+    /// is scaled up, so the ink takes and bleeds as it does on the app's stamp buttons.
+    private func stamped<Mark: View>(
+        _ book: CloudBook, salt: UInt64, size: CGFloat, @ViewBuilder mark: (CGFloat) -> Mark
+    ) -> some View {
+        // The mark in clear ink lays out the stamp, here and inside the scaled canvas.
+        mark(size).foregroundStyle(.clear)
+            .overlay {
+                mark(Self.stampSize).foregroundStyle(.clear)
+                    .background {
+                        StampInk(
+                            book: book.id, salt: salt, ink: Stationery.stampInk,
+                            type: mark(Self.stampSize).foregroundStyle(Stationery.stampInk))
+                    }
+                    .fixedSize()
+                    .scaleEffect(size / Self.stampSize)
+            }
+    }
+
     /// One ruled line: the book's stamped finish date, its handwritten title, and in a rating
     /// column `ratingColumn` wide its stamped stars, or a blank line without a book.
     private func entry(
@@ -254,17 +278,15 @@ struct CheckoutCard: View {
         HStack(alignment: .lastTextBaseline, spacing: 0) {
             if let book {
                 let unit = { ShareStyle.unit(0, book.id, $0) }
-                Text(
+                let date =
                     book.finishedDate?
-                        .formatted(stampsYear ? Stationery.stampFormat : Stationery.dayStampFormat)
-                        .uppercased() ?? ""
-                )
-                .font(.system(size: rule * 0.36, weight: .semibold, design: .monospaced))
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                // An inked stamp sits a degree or two off level and inks a little unevenly;
-                // the stars below are stamped the same way.
-                .foregroundStyle(Stationery.stampInk.opacity(0.9 + 0.1 * unit(1)))
+                    .formatted(stampsYear ? Stationery.stampFormat : Stationery.dayStampFormat)
+                    .uppercased() ?? ""
+                stamped(book, salt: 1, size: rule * 0.36) {
+                    Text(date).font(.system(size: $0, weight: .semibold, design: .monospaced))
+                        .fixedSize()
+                }
+                // An inked stamp sits a degree or two off level.
                 .rotationEffect(.degrees((unit(2) - 0.5) * 3.5))
                 .offset(x: (unit(3) - 0.5) * rule * 0.12)
                 .frame(width: dateColumn, alignment: .leading)
@@ -287,14 +309,16 @@ struct CheckoutCard: View {
                 .padding(.trailing, ratingColumn > 0 ? rule * 0.25 : 0)
                 if ratingColumn > 0 {
                     // The rating's filled and half stars; an unrated book's line stays blank.
-                    HStack(spacing: rule * 0.02) {
-                        ForEach(0..<5, id: \.self) { index in
-                            let symbol = ShareStars.symbol(rating: book.rating ?? 0, index: index)
-                            if symbol != "star" { Image(systemName: symbol) }
+                    stamped(book, salt: 2, size: rule * 0.34) { size in
+                        HStack(spacing: size * 0.06) {
+                            ForEach(0..<5, id: \.self) { index in
+                                let symbol = ShareStars.symbol(
+                                    rating: book.rating ?? 0, index: index)
+                                if symbol != "star" { Image(systemName: symbol) }
+                            }
                         }
+                        .font(.system(size: size, weight: .semibold))
                     }
-                    .font(.system(size: rule * 0.34, weight: .semibold))
-                    .foregroundStyle(Stationery.stampInk.opacity(0.9 + 0.1 * unit(9)))
                     .rotationEffect(.degrees((unit(10) - 0.5) * 3))
                     .offset(x: (unit(11) - 0.5) * rule * 0.1)
                     .padding(.leading, rule * 0.3)
