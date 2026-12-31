@@ -37,14 +37,14 @@ struct CheckoutCardLayout: Equatable {
     /// most Hardcover ratings, as a capped view shows its most popular books; unrated books
     /// come last.
     init(books: [CloudBook], height: CGFloat) {
-        func rows(_ rule: CGFloat) -> Int {
+        func lines(_ rule: CGFloat) -> Int {
             max(1, Int((height - 2 * Self.verticalPadding) / rule - Self.reservedRules))
         }
         total = books.count
-        if books.count <= rows(Self.smallestRule) {
+        if books.count <= lines(Self.smallestRule) {
             rule =
                 stride(from: Self.largestRule, through: Self.smallestRule, by: -2)
-                .first { books.count <= rows($0) } ?? Self.smallestRule
+                .first { books.count <= lines($0) } ?? Self.smallestRule
             self.books = books
         } else {
             rule = Self.largestRule
@@ -53,10 +53,10 @@ struct CheckoutCardLayout: Equatable {
                     ($0.rating ?? -1, $0.ratingsCount ?? 0, $0.id)
                         > ($1.rating ?? -1, $1.ratingsCount ?? 0, $1.id)
                 }
-                .prefix(rows(rule)).map(\.id))
+                .prefix(lines(rule)).map(\.id))
             self.books = books.filter { kept.contains($0.id) }
         }
-        rows = rows(rule)
+        rows = lines(rule)
     }
 
     /// Chooses among `input`'s books for a card that fills the space inside its margins.
@@ -254,18 +254,23 @@ struct CheckoutCard: View {
         HStack(alignment: .lastTextBaseline, spacing: 0) {
             if let book {
                 let unit = { ShareStyle.unit(0, book.id, $0) }
-                Text(book.finishedDate?.formatted(
-                        stampsYear ? Stationery.stampFormat : .dateTime.month(.abbreviated).day()
-                    ).uppercased() ?? "")
-                    .font(.system(size: rule * 0.36, weight: .semibold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    // An inked stamp sits a degree or two off level and inks a little unevenly;
-                    // the stars below are stamped the same way.
-                    .foregroundStyle(Stationery.stampInk.opacity(0.9 + 0.1 * unit(1)))
-                    .rotationEffect(.degrees((unit(2) - 0.5) * 3.5))
-                    .offset(x: (unit(3) - 0.5) * rule * 0.12)
-                    .frame(width: dateColumn, alignment: .leading)
+                Text(
+                    book.finishedDate?
+                        .formatted(
+                            stampsYear
+                                ? Stationery.stampFormat : .dateTime.month(.abbreviated).day()
+                        )
+                        .uppercased() ?? ""
+                )
+                .font(.system(size: rule * 0.36, weight: .semibold, design: .monospaced))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                // An inked stamp sits a degree or two off level and inks a little unevenly;
+                // the stars below are stamped the same way.
+                .foregroundStyle(Stationery.stampInk.opacity(0.9 + 0.1 * unit(1)))
+                .rotationEffect(.degrees((unit(2) - 0.5) * 3.5))
+                .offset(x: (unit(3) - 0.5) * rule * 0.12)
+                .frame(width: dateColumn, alignment: .leading)
                 // A different pen now and then, as the entries were written on different days.
                 ShareFittingText(
                     forms: ShareStyle.titles(book), size: rule * Self.handScale,
