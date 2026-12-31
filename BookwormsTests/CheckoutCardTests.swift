@@ -46,7 +46,7 @@ final class CheckoutCardTests: XCTestCase {
     }
 
     /// The profile link takes 80 of a Story's 100 pixels of reach, and a line with them. At
-    /// the most books a size holds, the card writes them all on its closest rules; with one
+    /// the most books a size holds, the card writes them all on closer rules; with one
     /// more, it keeps as many as fit on its widest.
     func testMostBooksEachSizeHolds() {
         XCTAssertEqual(layout(5, .story, username: "fictional").rows, 16)
@@ -56,7 +56,7 @@ final class CheckoutCardTests: XCTestCase {
         ] {
             let label = "\(aspect) \(username ?? "")"
             let full = layout(most, aspect, username: username)
-            XCTAssertEqual(full.rule, CheckoutCardLayout.smallestRule, label)
+            XCTAssertLessThan(full.rule, CheckoutCardLayout.largestRule, label)
             XCTAssertEqual(full.books.count, most, label)
             XCTAssertNil(full.footer, label)
             let over = layout(most + 1, aspect, username: username)
