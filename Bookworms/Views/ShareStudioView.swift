@@ -1978,9 +1978,8 @@ private struct TopFivePinPicker: View {
     /// `-BookwormsShareAspect <story|portrait|square>`,
     /// `-BookwormsShareFrame <year:2025|month:2025-08|lifetime>`, `-BookwormsShareBook <id>`,
     /// `-BookwormsShareCover <threeD|flat>`, `-BookwormsShareDirection <lovedMore|lovedLess>`,
-    /// `-BookwormsShareTopFive <rating|pinned>`,
-    /// and `-BookwormsShareSeed <n>` set its options, and `-BookwormsShareSamples <n>` adds
-    /// fictional reviews and current reads (`samples(_:)`). Each render is then written, with
+    /// `-BookwormsShareTopFive <rating|pinned>`, and `-BookwormsShareSeed <n>` set its options,
+    /// and `-BookwormsShareSamples <n>` adds fictional reviews and current reads (`samples(_:)`). Each render is then written, with
     /// the credit that sharing adds, to `Library/Caches/Bookworms/share-debug.png`;
     /// `-BookwormsShareBatch` renders a list of option sets in one launch
     /// (`ShareStudioView.renderBatch()`).

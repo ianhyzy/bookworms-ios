@@ -45,10 +45,25 @@ final class CheckoutCardTests: XCTestCase {
         }
     }
 
-    /// The profile link takes 80 of a Story's 100 pixels of reach, and a line with them.
-    func testProfileLinkShortensAStoryCard() {
+    /// The profile link takes 80 of a Story's 100 pixels of reach, and a line with them. At
+    /// the most books a size holds, the card writes them all on its closest rules; with one
+    /// more, it keeps as many as fit on its widest.
+    func testMostBooksEachSizeHolds() {
         XCTAssertEqual(layout(5, .story, username: "fictional").rows, 16)
-        XCTAssertEqual(layout(5, .portrait, username: "fictional").rows, 13)
+        for (aspect, username, most, kept) in [
+            (ShareAspect.story, String?.none, 22, 17), (.story, "fictional", 21, 16),
+            (.portrait, nil, 16, 13), (.square, nil, 12, 9),
+        ] {
+            let label = "\(aspect) \(username ?? "")"
+            let full = layout(most, aspect, username: username)
+            XCTAssertEqual(full.rule, CheckoutCardLayout.smallestRule, label)
+            XCTAssertEqual(full.books.count, most, label)
+            XCTAssertNil(full.footer, label)
+            let over = layout(most + 1, aspect, username: username)
+            XCTAssertEqual(over.rule, CheckoutCardLayout.largestRule, label)
+            XCTAssertEqual(over.books.count, kept, label)
+            XCTAssertNotNil(over.footer, label)
+        }
     }
 
     /// A few more books than the card holds at the widest spacing close the rules up, down to
@@ -92,12 +107,28 @@ final class CheckoutCardTests: XCTestCase {
         XCTAssertNil(layout(0, .story).footer)
     }
 
-    /// A card whose books share a year leaves the year to its heading.
-    func testOneYearsStampsLeaveOutTheYear() {
-        XCTAssertTrue(layout(5, .story).isOneYear)
-        var books = Self.books(5)
-        books[0].finished = "2024-12-31"
-        XCTAssertFalse(CheckoutCardLayout(books: books, height: 1520).isOneYear)
+    /// A card that keeps an unrated book, for want of rated ones, doesn't call its books top
+    /// rated.
+    func testFooterCallsOnlyRatedBooksTopRated() {
+        var books = Self.books(40)
+        for index in books.indices where index >= 5 { books[index].rating = nil }
+        let layout = CheckoutCardLayout(books: books, height: 1520)
+        XCTAssertEqual(layout.footer, "17 of 40 books")
+        XCTAssertTrue(layout.books.contains { $0.rating == nil })
+    }
+
+    /// A year's card stamps the month and day, since its heading names the year; a frame that
+    /// can span years stamps the year too, even when its books share one.
+    @MainActor
+    func testOnlyAYearsCardLeavesTheYearOffItsStamps() throws {
+        func input(_ frame: TimeFrame) -> ShareInput {
+            ShareInput(template: .checkoutCard, aspect: .square, books: Self.books(3), frame: frame)
+        }
+        // The fixture's books were all finished in 2025, so both headings read "2025".
+        XCTAssertEqual(input(.lifetime).period, input(.year(2025)).period)
+        XCTAssertNotEqual(
+            try XCTUnwrap(input(.year(2025)).render()?.cgImage?.dataProvider?.data as Data?),
+            try XCTUnwrap(input(.lifetime).render()?.cgImage?.dataProvider?.data as Data?))
     }
 
     /// The heading writes the reader's name rather than their username, so another username

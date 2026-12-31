@@ -66,14 +66,13 @@ struct CheckoutCardLayout: Equatable {
             books: input.books, height: input.aspect.size.height - insets.top - insets.bottom)
     }
 
-    /// The footer of a card that leaves books out, such as "17 top rated of 40 books".
+    /// The footer of a card that leaves books out, such as "17 top rated of 40 books", or
+    /// "17 of 40 books" when a kept book has no rating.
     var footer: String? {
-        books.count < total ? "\(books.count) top rated of \(total) books" : nil
+        guard books.count < total else { return nil }
+        let rated = books.allSatisfy { ($0.rating ?? 0) > 0 }
+        return "\(books.count) \(rated ? "top rated " : "")of \(total) books"
     }
-
-    /// Whether every book on the card was finished in one year, so the stamps leave the year
-    /// to the heading.
-    var isOneYear: Bool { Set(books.map { ($0.finished ?? "").prefix(4) }).count == 1 }
 }
 
 /// The checkout card from a library book's pocket, filled in with a time frame's books: aged
@@ -84,12 +83,12 @@ struct CheckoutCardLayout: Equatable {
 /// (`Stationery`).
 ///
 /// A frame with more books than the card holds shows its highest rated, and the footer counts
-/// them, such as "17 top rated of 40 books" (`CheckoutCardLayout`). With `ShareInput.showsRatings`,
-/// a third column stamps each book's rating in stars. A card whose books share a year stamps
-/// the month and day alone. Each entry varies a little, by its book, in where it starts, its slant, its
-/// baseline, and its ink, as handwriting and stamping do. A title takes its longest form that
-/// fits its line at a size down to `smallestHand` (`ShareFittingText`), so every title stays on
-/// its own rule.
+/// them, such as "17 top rated of 40 books" (`CheckoutCardLayout`). With
+/// `ShareInput.showsRatings`, a third column stamps each book's rating in stars. A year's or a
+/// month's card stamps the month and day alone, since its heading names the year. Each entry
+/// varies a little, by its book, in where it starts, its slant, its baseline, and its ink, as
+/// handwriting and stamping do. A title takes its longest form that fits its line at a size
+/// down to `smallestHand` (`ShareFittingText`), so every title stays on its own rule.
 struct CheckoutCard: View {
     /// The Google Fonts family that the handwriting uses: Caveat, a casual hand under the SIL
     /// Open Font License, which `GoogleFonts` checks before it downloads a family.
@@ -121,7 +120,8 @@ struct CheckoutCard: View {
     private func card(_ layout: CheckoutCardLayout) -> some View {
         let rule = layout.rule
         let books = layout.books
-        let stampsYear = !layout.isOneYear
+        // A year's or a month's heading names the year, so its stamps leave it out.
+        let stampsYear = input.frame.year == nil
         let dateColumn = rule * (stampsYear ? 3.3 : 2.1)
         // Five stamped stars and their gutter, or no column without ratings to show.
         let ratingColumn =
@@ -256,10 +256,7 @@ struct CheckoutCard: View {
                 let unit = { ShareStyle.unit(0, book.id, $0) }
                 Text(
                     book.finishedDate?
-                        .formatted(
-                            stampsYear
-                                ? Stationery.stampFormat : .dateTime.month(.abbreviated).day()
-                        )
+                        .formatted(stampsYear ? Stationery.stampFormat : Stationery.dayStampFormat)
                         .uppercased() ?? ""
                 )
                 .font(.system(size: rule * 0.36, weight: .semibold, design: .monospaced))
@@ -289,12 +286,11 @@ struct CheckoutCard: View {
                 // Keeps the writing off the rating column's rule.
                 .padding(.trailing, ratingColumn > 0 ? rule * 0.25 : 0)
                 if ratingColumn > 0 {
-                    // A half star for a half step; an unrated book's line stays blank.
-                    let rating = book.rating ?? 0
+                    // The rating's filled and half stars; an unrated book's line stays blank.
                     HStack(spacing: rule * 0.02) {
-                        ForEach(0..<Int(rating), id: \.self) { _ in Image(systemName: "star.fill") }
-                        if rating - rating.rounded(.down) >= 0.5 {
-                            Image(systemName: "star.leadinghalf.filled")
+                        ForEach(0..<5, id: \.self) { index in
+                            let symbol = ShareStars.symbol(rating: book.rating ?? 0, index: index)
+                            if symbol != "star" { Image(systemName: symbol) }
                         }
                     }
                     .font(.system(size: rule * 0.34, weight: .semibold))

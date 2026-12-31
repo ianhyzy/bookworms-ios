@@ -33,6 +33,8 @@ enum Stationery {
     static let penInk = penInkValue.color
     /// A date stamp's day, month, and year. Reading dates are days, kept at midnight GMT.
     static let stampFormat = Date.FormatStyle(timeZone: .gmt).day().month(.abbreviated).year()
+    /// A date stamp without its year, for a card whose heading names the year.
+    static let dayStampFormat = Date.FormatStyle(timeZone: .gmt).day().month(.abbreviated)
     /// A library card's printed rules: faint ink, decoration only.
     static let rule = inkValue.color.opacity(0.14)
     /// The red rule under a library card's heading, a bookmark ribbon's cloth, and a catalog
