@@ -1,15 +1,16 @@
 import SwiftUI
 
-/// How Checkout Card spreads a time frame's books over cards: the spacing of the cards' rules,
-/// and which books each card holds, filled in order, as a librarian fills one card before
-/// starting the next.
+/// Which of a time frame's books Checkout Card writes on its one card, and the spacing of the
+/// card's rules.
 ///
-/// A card fills the space inside the image's margins (`ShareInput.reachingInsets`). Its heading
-/// takes `headingRules`, its column headings `columnHeadingRules`, and its footer one rule;
-/// every other rule holds one book. The rules are `largestRule` apart when the books fit on as
-/// few cards that way as at `smallestRule`, and otherwise as far apart as that fewest number of
-/// cards allows, in 2-pixel steps. Handwriting letters at a fixed share of the rule
-/// (`CheckoutCard.handScale`), so `smallestRule` sets the smallest handwriting.
+/// The card fills the space inside the image's margins (`ShareInput.reachingInsets`). Its
+/// heading takes `headingRules`, its column headings `columnHeadingRules`, and its footer one
+/// rule; every other rule holds one book. Books that fit at `smallestRule` are all written, on
+/// rules as far apart as they allow up to `largestRule`, in 2-pixel steps. A frame with more
+/// books keeps the highest rated that fit at `largestRule`, so a card that leaves books out
+/// has the largest handwriting, and the footer counts them (`footer`). Handwriting letters at
+/// a fixed share of the rule (`CheckoutCard.handScale`), so `smallestRule` sets the smallest
+/// handwriting.
 struct CheckoutCardLayout: Equatable {
     static let largestRule: CGFloat = 72
     static let smallestRule: CGFloat = 58
@@ -24,49 +25,55 @@ struct CheckoutCardLayout: Equatable {
 
     /// The rules' spacing, in pixels.
     let rule: CGFloat
-    /// The books one card holds.
-    let rowsPerCard: Int
-    /// Each card's books, as a range of indexes into the books in order. Empty without books.
-    let cards: [Range<Int>]
+    /// The lines the card rules for books; the lines past `books` stay blank.
+    let rows: Int
+    /// The books the card writes, in the order given.
+    let books: [CloudBook]
+    /// How many books the frame holds.
+    let total: Int
 
-    /// Lays out `count` books on cards `height` pixels tall.
-    init(count: Int, height: CGFloat) {
+    /// Chooses among `books`, in the order the card writes them, for a card `height` pixels
+    /// tall. A card that can't hold them all keeps the highest rated, then the ones with the
+    /// most Hardcover ratings, as a capped view shows its most popular books; unrated books
+    /// come last.
+    init(books: [CloudBook], height: CGFloat) {
         func rows(_ rule: CGFloat) -> Int {
             max(1, Int((height - 2 * Self.verticalPadding) / rule - Self.reservedRules))
         }
-        func cardCount(_ rule: CGFloat) -> Int { (count + rows(rule) - 1) / rows(rule) }
-        let fewest = cardCount(Self.smallestRule)
-        rule =
-            stride(from: Self.largestRule, through: Self.smallestRule, by: -2)
-            .first { cardCount($0) == fewest } ?? Self.smallestRule
-        let rowsPerCard = rows(rule)
-        self.rowsPerCard = rowsPerCard
-        cards = stride(from: 0, to: count, by: rowsPerCard)
-            .map {
-                $0..<min($0 + rowsPerCard, count)
-            }
+        total = books.count
+        if books.count <= rows(Self.smallestRule) {
+            rule =
+                stride(from: Self.largestRule, through: Self.smallestRule, by: -2)
+                .first { books.count <= rows($0) } ?? Self.smallestRule
+            self.books = books
+        } else {
+            rule = Self.largestRule
+            let kept = Set(
+                books.sorted {
+                    ($0.rating ?? -1, $0.ratingsCount ?? 0, $0.id)
+                        > ($1.rating ?? -1, $1.ratingsCount ?? 0, $1.id)
+                }
+                .prefix(rows(rule)).map(\.id))
+            self.books = books.filter { kept.contains($0.id) }
+        }
+        rows = rows(rule)
     }
 
-    /// Lays out `input`'s books on cards that fill the space inside its margins.
+    /// Chooses among `input`'s books for a card that fills the space inside its margins.
     init(_ input: ShareInput) {
         let insets = input.reachingInsets
         self.init(
-            count: input.books.count,
-            height: input.aspect.size.height - insets.top - insets.bottom)
+            books: input.books, height: input.aspect.size.height - insets.top - insets.bottom)
     }
 
-    /// The index of card `card`, or of the last card when there are fewer.
-    func index(of card: Int) -> Int { Self.index(of: card, among: cards.count) }
-
-    /// The index of card `card` among `count` cards, or of the last card when there are fewer.
-    static func index(of card: Int, among count: Int) -> Int {
-        min(max(card, 0), max(count - 1, 0))
+    /// The footer of a card that leaves books out, such as "17 top rated of 40 books".
+    var footer: String? {
+        books.count < total ? "\(books.count) top rated of \(total) books" : nil
     }
 
-    /// The books of `books`, laid out in order, that card `card` holds (`index(of:)`).
-    func books(on card: Int, of books: [CloudBook]) -> [CloudBook] {
-        cards.isEmpty ? [] : Array(books[cards[index(of: card)]])
-    }
+    /// Whether every book on the card was finished in one year, so the stamps leave the year
+    /// to the heading.
+    var isOneYear: Bool { Set(books.map { ($0.finished ?? "").prefix(4) }).count == 1 }
 }
 
 /// The checkout card from a library book's pocket, filled in with a time frame's books: aged
@@ -76,9 +83,10 @@ struct CheckoutCardLayout: Equatable {
 /// uses the stock, inks, stamp, and red heading rule of the date-due card in a book's details
 /// (`Stationery`).
 ///
-/// A frame with more books than a card holds continues on more cards (`CheckoutCardLayout`).
-/// The image draws the card that `ShareInput.card` names, and its footer numbers it, such as
-/// "Card 2 of 3". Each entry varies a little, by its book, in where it starts, its slant, its
+/// A frame with more books than the card holds shows its highest rated, and the footer counts
+/// them, such as "17 top rated of 40 books" (`CheckoutCardLayout`). With `ShareInput.showsRatings`,
+/// a third column stamps each book's rating in stars. A card whose books share a year stamps
+/// the month and day alone. Each entry varies a little, by its book, in where it starts, its slant, its
 /// baseline, and its ink, as handwriting and stamping do. A title takes its longest form that
 /// fits its line at a size down to `smallestHand` (`ShareFittingText`), so every title stays on
 /// its own rule.
@@ -104,78 +112,28 @@ struct CheckoutCard: View {
     }
 
     var body: some View {
-        let insets = input.reachingInsets
-        let height = input.aspect.size.height - insets.top - insets.bottom
         ZStack {
             ShareBlotter()
-            if let pick = UserDefaults.standard.string(forKey: "BookwormsCheckoutPick") {
-                // Prototype: one card for the whole frame.
-                let capacity = Int(
-                    (height - 2 * CheckoutCardLayout.verticalPadding)
-                        / CheckoutCardLayout.largestRule - CheckoutCardLayout.reservedRules)
-                let (books, note) = Self.onePick(pick, of: input.books, capacity: capacity)
-                card(
-                    books: books, layout: CheckoutCardLayout(count: books.count, height: height),
-                    number: note, rated: true
-                )
-                .padding(insets)
-            } else {
-                let layout = CheckoutCardLayout(input)
-                let index = layout.index(of: input.card)
-                card(
-                    books: layout.books(on: index, of: input.books), layout: layout,
-                    number: layout.cards.count > 1
-                        ? "Card \(index + 1) of \(layout.cards.count)" : nil
-                )
-                .padding(insets)
-            }
+            card(CheckoutCardLayout(input)).padding(input.reachingInsets)
         }
     }
 
-    /// The books one card shows for the whole frame, oldest first, and its footer.
-    /// `topRated` keeps every book when they fit, else the highest rated, the most popular
-    /// first among equals; `monthly` keeps each month's highest rated book.
-    static func onePick(_ pick: String, of books: [CloudBook], capacity: Int)
-        -> ([CloudBook], String?)
-    {
-        func better(_ a: CloudBook, _ b: CloudBook) -> Bool {
-            (a.rating ?? -1, a.ratingsCount ?? 0) > (b.rating ?? -1, b.ratingsCount ?? 0)
-        }
-        if pick == "monthly" {
-            let months = Dictionary(grouping: books) { String(($0.finished ?? "").prefix(7)) }
-            let best = months.values.compactMap {
-                $0.filter { $0.rating != nil }.sorted(by: better).first
-            }
-            let kept = Set(best.sorted(by: better).prefix(capacity).map(\.id))
-            return (
-                books.filter { kept.contains($0.id) },
-                "Top rated each month, \(books.count) books read"
-            )
-        }
-        guard books.count > capacity else { return (books, nil) }
-        let kept = Set(books.sorted(by: better).prefix(capacity).map(\.id))
-        return (
-            books.filter { kept.contains($0.id) },
-            "\(capacity) top rated of \(books.count) books"
-        )
-    }
-
-    private func card(
-        books: [CloudBook], layout: CheckoutCardLayout, number: String?, rated: Bool = false
-    ) -> some View {
+    private func card(_ layout: CheckoutCardLayout) -> some View {
         let rule = layout.rule
-        // A card of one year's books stamps the month and day alone; its heading names the year.
-        let oneYear = rated && Set(books.map { ($0.finished ?? "").prefix(4) }).count == 1
-        let dateColumn = rule * (oneYear ? 2.1 : 3.3)
-        let ratingColumn = rated ? rule * 2.5 : 0
+        let books = layout.books
+        let stampsYear = !layout.isOneYear
+        let dateColumn = rule * (stampsYear ? 3.3 : 2.1)
+        // Five stamped stars and their gutter, or no column without ratings to show.
+        let ratingColumn =
+            input.showsRatings && books.contains { ($0.rating ?? 0) > 0 } ? rule * 2.5 : 0
         return VStack(spacing: 0) {
             heading(rule: rule)
             VStack(spacing: 0) {
                 columnHeadings(rule: rule, dateColumn: dateColumn, ratingColumn: ratingColumn)
-                ForEach(0..<layout.rowsPerCard, id: \.self) { row in
+                ForEach(0..<layout.rows, id: \.self) { row in
                     entry(
                         row < books.count ? books[row] : nil, rule: rule, dateColumn: dateColumn,
-                        ratingColumn: ratingColumn, oneYear: oneYear)
+                        ratingColumn: ratingColumn, stampsYear: stampsYear)
                 }
             }
             // The column's printed red rule, from the column headings to the last line.
@@ -184,19 +142,14 @@ struct CheckoutCard: View {
                     .padding(.leading, Self.side + dateColumn)
             }
             .overlay(alignment: .trailing) {
-                if rated {
+                if ratingColumn > 0 {
                     Rectangle().fill(Stationery.red).frame(width: 2)
                         .padding(.trailing, Self.side + ratingColumn)
                 }
             }
             Spacer(minLength: 0)
-            Text(number ?? "")
-                .font(
-                    rated
-                        ? .system(size: rule * 0.36, weight: .medium)
-                        : .system(size: rule * 0.34, weight: .semibold).smallCaps()
-                )
-                .tracking(rated ? 0 : 1)
+            Text(layout.footer ?? "")
+                .font(.system(size: rule * 0.36, weight: .medium))
                 .foregroundStyle(Stationery.labelInk)
                 .frame(maxWidth: .infinity, minHeight: rule, alignment: .trailing)
                 .padding(.horizontal, Self.side)
@@ -292,22 +245,23 @@ struct CheckoutCard: View {
         }
     }
 
-    /// One ruled line: the book's stamped finish date and its handwritten title, or a blank
-    /// line without a book.
+    /// One ruled line: the book's stamped finish date, its handwritten title, and in a rating
+    /// column `ratingColumn` wide its stamped stars, or a blank line without a book.
     private func entry(
         _ book: CloudBook?, rule: CGFloat, dateColumn: CGFloat, ratingColumn: CGFloat,
-        oneYear: Bool
+        stampsYear: Bool
     ) -> some View {
         HStack(alignment: .lastTextBaseline, spacing: 0) {
             if let book {
                 let unit = { ShareStyle.unit(0, book.id, $0) }
                 Text(book.finishedDate?.formatted(
-                        oneYear ? .dateTime.month(.abbreviated).day() : Stationery.stampFormat
+                        stampsYear ? Stationery.stampFormat : .dateTime.month(.abbreviated).day()
                     ).uppercased() ?? "")
                     .font(.system(size: rule * 0.36, weight: .semibold, design: .monospaced))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                    // An inked stamp sits a degree or two off level and inks a little unevenly.
+                    // An inked stamp sits a degree or two off level and inks a little unevenly;
+                    // the stars below are stamped the same way.
                     .foregroundStyle(Stationery.stampInk.opacity(0.9 + 0.1 * unit(1)))
                     .rotationEffect(.degrees((unit(2) - 0.5) * 3.5))
                     .offset(x: (unit(3) - 0.5) * rule * 0.12)
@@ -327,9 +281,10 @@ struct CheckoutCard: View {
                 .offset(y: (unit(7) - 0.5) * rule * 0.08)
                 .padding(.leading, rule * (0.3 + 0.25 * unit(8)))
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // Keeps the writing off the rating column's rule.
                 .padding(.trailing, ratingColumn > 0 ? rule * 0.25 : 0)
                 if ratingColumn > 0 {
-                    // Stamped stars, a half star for a half step.
+                    // A half star for a half step; an unrated book's line stays blank.
                     let rating = book.rating ?? 0
                     HStack(spacing: rule * 0.02) {
                         ForEach(0..<Int(rating), id: \.self) { _ in Image(systemName: "star.fill") }

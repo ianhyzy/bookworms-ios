@@ -83,6 +83,7 @@ enum ShareTemplate: String, CaseIterable, Identifiable {
     /// about ratings, so it always shows them.
     var hasRatingOption: Bool {
         self == .yearInBooks || self == .topFive || self == .justFinished || self == .review
+            || self == .checkoutCard
     }
 
     /// Whether the time frame selects the card's books. Currently Reading shows what is being
@@ -343,8 +344,6 @@ struct ShareInput {
     var owner: ReaderProfile?
     /// The owner's photo. Without one, the byline and chip show the reader's initials.
     var avatar: UIImage?
-    /// Which of Checkout Card's cards to draw, counting from 0 (`CheckoutCardLayout`).
-    var card = 0
     /// Checkout Card's handwriting face, or `nil` for the fallback (`CheckoutCard.hand(_:size:)`).
     var handwriting: FontFace?
 
