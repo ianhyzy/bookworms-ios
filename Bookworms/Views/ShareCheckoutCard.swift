@@ -104,31 +104,78 @@ struct CheckoutCard: View {
     }
 
     var body: some View {
-        let layout = CheckoutCardLayout(input)
-        let index = layout.index(of: input.card)
-        let books = layout.books(on: index, of: input.books)
+        let insets = input.reachingInsets
+        let height = input.aspect.size.height - insets.top - insets.bottom
         ZStack {
             ShareBlotter()
-            card(
-                books: books, layout: layout,
-                number: layout.cards.count > 1 ? "Card \(index + 1) of \(layout.cards.count)" : nil
-            )
-            .padding(input.reachingInsets)
+            if let pick = UserDefaults.standard.string(forKey: "BookwormsCheckoutPick") {
+                // Prototype: one card for the whole frame.
+                let capacity = Int(
+                    (height - 2 * CheckoutCardLayout.verticalPadding)
+                        / CheckoutCardLayout.largestRule - CheckoutCardLayout.reservedRules)
+                let (books, note) = Self.onePick(pick, of: input.books, capacity: capacity)
+                card(
+                    books: books, layout: CheckoutCardLayout(count: books.count, height: height),
+                    number: note, rated: true
+                )
+                .padding(insets)
+            } else {
+                let layout = CheckoutCardLayout(input)
+                let index = layout.index(of: input.card)
+                card(
+                    books: layout.books(on: index, of: input.books), layout: layout,
+                    number: layout.cards.count > 1
+                        ? "Card \(index + 1) of \(layout.cards.count)" : nil
+                )
+                .padding(insets)
+            }
         }
     }
 
-    private func card(books: [CloudBook], layout: CheckoutCardLayout, number: String?)
-        -> some View
+    /// The books one card shows for the whole frame, oldest first, and its footer.
+    /// `topRated` keeps every book when they fit, else the highest rated, the most popular
+    /// first among equals; `monthly` keeps each month's highest rated book.
+    static func onePick(_ pick: String, of books: [CloudBook], capacity: Int)
+        -> ([CloudBook], String?)
     {
+        func better(_ a: CloudBook, _ b: CloudBook) -> Bool {
+            (a.rating ?? -1, a.ratingsCount ?? 0) > (b.rating ?? -1, b.ratingsCount ?? 0)
+        }
+        if pick == "monthly" {
+            let months = Dictionary(grouping: books) { String(($0.finished ?? "").prefix(7)) }
+            let best = months.values.compactMap {
+                $0.filter { $0.rating != nil }.sorted(by: better).first
+            }
+            let kept = Set(best.sorted(by: better).prefix(capacity).map(\.id))
+            return (
+                books.filter { kept.contains($0.id) },
+                "Top rated each month, \(books.count) books read"
+            )
+        }
+        guard books.count > capacity else { return (books, nil) }
+        let kept = Set(books.sorted(by: better).prefix(capacity).map(\.id))
+        return (
+            books.filter { kept.contains($0.id) },
+            "\(capacity) top rated of \(books.count) books"
+        )
+    }
+
+    private func card(
+        books: [CloudBook], layout: CheckoutCardLayout, number: String?, rated: Bool = false
+    ) -> some View {
         let rule = layout.rule
-        let dateColumn = rule * 3.3
+        // A card of one year's books stamps the month and day alone; its heading names the year.
+        let oneYear = rated && Set(books.map { ($0.finished ?? "").prefix(4) }).count == 1
+        let dateColumn = rule * (oneYear ? 2.1 : 3.3)
+        let ratingColumn = rated ? rule * 2.5 : 0
         return VStack(spacing: 0) {
             heading(rule: rule)
             VStack(spacing: 0) {
-                columnHeadings(rule: rule, dateColumn: dateColumn)
+                columnHeadings(rule: rule, dateColumn: dateColumn, ratingColumn: ratingColumn)
                 ForEach(0..<layout.rowsPerCard, id: \.self) { row in
                     entry(
-                        row < books.count ? books[row] : nil, rule: rule, dateColumn: dateColumn)
+                        row < books.count ? books[row] : nil, rule: rule, dateColumn: dateColumn,
+                        ratingColumn: ratingColumn, oneYear: oneYear)
                 }
             }
             // The column's printed red rule, from the column headings to the last line.
@@ -136,10 +183,20 @@ struct CheckoutCard: View {
                 Rectangle().fill(Stationery.red).frame(width: 2)
                     .padding(.leading, Self.side + dateColumn)
             }
+            .overlay(alignment: .trailing) {
+                if rated {
+                    Rectangle().fill(Stationery.red).frame(width: 2)
+                        .padding(.trailing, Self.side + ratingColumn)
+                }
+            }
             Spacer(minLength: 0)
             Text(number ?? "")
-                .font(.system(size: rule * 0.34, weight: .semibold).smallCaps())
-                .tracking(1)
+                .font(
+                    rated
+                        ? .system(size: rule * 0.36, weight: .medium)
+                        : .system(size: rule * 0.34, weight: .semibold).smallCaps()
+                )
+                .tracking(rated ? 0 : 1)
                 .foregroundStyle(Stationery.labelInk)
                 .frame(maxWidth: .infinity, minHeight: rule, alignment: .trailing)
                 .padding(.horizontal, Self.side)
@@ -212,11 +269,17 @@ struct CheckoutCard: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Stationery.red).frame(height: 3) }
     }
 
-    private func columnHeadings(rule: CGFloat, dateColumn: CGFloat) -> some View {
+    private func columnHeadings(rule: CGFloat, dateColumn: CGFloat, ratingColumn: CGFloat)
+        -> some View
+    {
         HStack(alignment: .lastTextBaseline, spacing: 0) {
             Text("Finished").frame(width: dateColumn, alignment: .leading)
             Text("Title").padding(.leading, rule * 0.3)
             Spacer(minLength: 0)
+            if ratingColumn > 0 {
+                Text("Rating").padding(.leading, rule * 0.3)
+                    .frame(width: ratingColumn, alignment: .leading)
+            }
         }
         .font(.system(size: rule * 0.36, weight: .semibold).smallCaps())
         .tracking(1)
@@ -231,11 +294,16 @@ struct CheckoutCard: View {
 
     /// One ruled line: the book's stamped finish date and its handwritten title, or a blank
     /// line without a book.
-    private func entry(_ book: CloudBook?, rule: CGFloat, dateColumn: CGFloat) -> some View {
+    private func entry(
+        _ book: CloudBook?, rule: CGFloat, dateColumn: CGFloat, ratingColumn: CGFloat,
+        oneYear: Bool
+    ) -> some View {
         HStack(alignment: .lastTextBaseline, spacing: 0) {
             if let book {
                 let unit = { ShareStyle.unit(0, book.id, $0) }
-                Text(book.finishedDate?.formatted(Stationery.stampFormat).uppercased() ?? "")
+                Text(book.finishedDate?.formatted(
+                        oneYear ? .dateTime.month(.abbreviated).day() : Stationery.stampFormat
+                    ).uppercased() ?? "")
                     .font(.system(size: rule * 0.36, weight: .semibold, design: .monospaced))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
@@ -259,6 +327,23 @@ struct CheckoutCard: View {
                 .offset(y: (unit(7) - 0.5) * rule * 0.08)
                 .padding(.leading, rule * (0.3 + 0.25 * unit(8)))
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, ratingColumn > 0 ? rule * 0.25 : 0)
+                if ratingColumn > 0 {
+                    // Stamped stars, a half star for a half step.
+                    let rating = book.rating ?? 0
+                    HStack(spacing: rule * 0.02) {
+                        ForEach(0..<Int(rating), id: \.self) { _ in Image(systemName: "star.fill") }
+                        if rating - rating.rounded(.down) >= 0.5 {
+                            Image(systemName: "star.leadinghalf.filled")
+                        }
+                    }
+                    .font(.system(size: rule * 0.34, weight: .semibold))
+                    .foregroundStyle(Stationery.stampInk.opacity(0.9 + 0.1 * unit(9)))
+                    .rotationEffect(.degrees((unit(10) - 0.5) * 3))
+                    .offset(x: (unit(11) - 0.5) * rule * 0.1)
+                    .padding(.leading, rule * 0.3)
+                    .frame(width: ratingColumn, alignment: .leading)
+                }
             } else {
                 Spacer(minLength: 0)
             }
