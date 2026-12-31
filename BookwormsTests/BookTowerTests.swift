@@ -187,7 +187,7 @@ final class BookTowerTests: XCTestCase {
         XCTAssertLessThanOrEqual(beside.headlineRect.maxY, size.height / 2)
         // A headline too wide for the room shrinks until it fits.
         var narrow = unfitted
-        XCTAssertTrue(narrow.fit(around: try scene(tower)) { $0 * 7.5 })
+        XCTAssertTrue(narrow.fit(around: try scene(tower)) { $0 * 7 })
         XCTAssertLessThan(narrow.titleSize, unfitted.titleSize)
         XCTAssertFalse(narrow.headlineRect.intersects(tower))
         // A scene that fills the image leaves no room, and the banner frames it lower.

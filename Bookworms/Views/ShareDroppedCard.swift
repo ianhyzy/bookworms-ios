@@ -117,7 +117,9 @@ struct DroppedCard: View {
         // At least one column, so that an empty list makes no rows.
         let columns = max(1, books.count <= 2 ? books.count : books.count <= 4 ? 2 : 3)
         let rows = (books.count + columns - 1) / columns
-        let gaps = (across: Self.coverGap * CGFloat(columns - 1), down: Self.coverGap * CGFloat(rows - 1))
+        let gaps = (
+            across: Self.coverGap * CGFloat(columns - 1), down: Self.coverGap * CGFloat(rows - 1)
+        )
         let widest =
             books.map { ShareCover.aspect(of: input.covers[$0.id], style: input.coverStyle) }.max()
             ?? 2 / 3
@@ -269,10 +271,11 @@ struct Wastebasket {
         var path = Path()
         func trace(_ point: (CGFloat) -> (angle: CGFloat, level: CGFloat)) {
             path.addLines(
-                (0...32).map {
-                    let (angle, level) = point(CGFloat($0) / 32)
-                    return self.point(angle, level)
-                })
+                (0...32)
+                    .map {
+                        let (angle, level) = point(CGFloat($0) / 32)
+                        return self.point(angle, level)
+                    })
         }
         let count = 18
         let cell = 2 * CGFloat.pi / CGFloat(count)
@@ -318,6 +321,7 @@ struct Wastebasket {
             style: StrokeStyle(lineWidth: radius * 0.016, lineCap: .round, lineJoin: .round))
         context.stroke(ellipse(level: 1), with: metal, lineWidth: radius * 0.05)
         context.stroke(ellipse(level: 0), with: metal, lineWidth: radius * 0.045)
-        context.stroke(ellipse(level: 0), with: .color(.white.opacity(0.35)), lineWidth: radius * 0.012)
+        context.stroke(
+            ellipse(level: 0), with: .color(.white.opacity(0.35)), lineWidth: radius * 0.012)
     }
 }

@@ -70,7 +70,7 @@ struct TowerFacts {
         func width(_ text: String, _ size: CGFloat, _ weight: UIFont.Weight) -> CGFloat {
             let sans = UIFont.systemFont(ofSize: size, weight: weight)
             let serif = sans.fontDescriptor.withDesign(.serif) ?? sans.fontDescriptor
-            let font = UIFont(descriptor: serif, size: size) ?? sans
+            let font = CTFontCreateWithFontDescriptor(serif as CTFontDescriptor, size, nil)
             return (text as NSString).size(withAttributes: [.font: font]).width.rounded(.up)
         }
         let words = ["My"] + title.split(separator: " ").map(String.init) + ["is", height, "tall"]
@@ -357,7 +357,8 @@ struct TowerLayout: Equatable {
         // falling books have room under it.
         let lastRow = rows / 2
 
-        for size in stride(from: titleSize, through: Self.smallestTitle, by: -8) {
+        let sizes = Array(stride(from: titleSize, to: Self.smallestTitle, by: -8))
+        for size in sizes + [Self.smallestTitle] {
             let height = Self.headlineHeight(size)
             let needed = width(size)
             let span = Int((height / CGFloat(cell)).rounded(.up))
