@@ -99,11 +99,6 @@ final class BookTowerTests: XCTestCase {
         XCTAssertEqual(TowerMovieTiming.source(of: last), 0)
         let rewind = (recorded..<TowerMovieTiming.frameCount).map(TowerMovieTiming.source(of:))
         XCTAssertEqual(rewind, rewind.sorted(by: >))
-        // The loupe shows on the still, fades out at the push, and is back by the last frame.
-        XCTAssertEqual(TowerMovieTiming.loupeOpacity(at: 0), 1)
-        XCTAssertEqual(
-            TowerMovieTiming.loupeOpacity(at: TowerMovieTiming.hold + TowerMovieTiming.fade), 0)
-        XCTAssertEqual(TowerMovieTiming.loupeOpacity(at: last), 1)
         // The tape is out on the still and back in its case once it retracts.
         XCTAssertEqual(TowerMovieTiming.tapeOut(at: 0), 1)
         XCTAssertEqual(

@@ -22,8 +22,6 @@ enum TowerMovieTiming {
     static let rewind = 24
     /// How long the tape takes to zip back into its case after the push.
     static let retract = 18
-    /// How long the loupe takes to fade out at the push and in at the end of the rewind.
-    static let fade = 6
 
     static var frameCount: Int { hold + fall + rest + rewind }
 
@@ -37,13 +35,6 @@ enum TowerMovieTiming {
         let fraction = Float(rewinding) / Float(rewind)
         let eased = fraction * fraction * (3 - 2 * fraction)
         return Int((Float(recorded) * (1 - eased)).rounded())
-    }
-
-    /// How much the loupe shows on a frame of the clip, from 0 to 1.
-    static func loupeOpacity(at frame: Int) -> CGFloat {
-        let out = CGFloat(frame - hold) / CGFloat(fade)
-        let back = CGFloat(frame - (frameCount - 1 - fade)) / CGFloat(fade)
-        return min(max(1 - out, back, 0), 1)
     }
 
     /// The fraction of the tape still out of its case `frame` frames into the recording.
@@ -90,11 +81,12 @@ extension TowerSnapshotRenderer {
         _ stage: TowerStage, title: String, seed: UInt64, to url: URL,
         progress: (Double?) -> Void, preview: (CGImage) -> Void
     ) async throws -> PileSnapshotRenderer.Filmed {
+        // The still's render fits the headline, so the layout is read after it.
+        _ = try await stage.renderStill()
         let layout = stage.layout
         let size = layout.aspect.size
         let aspect = Float(size.width / size.height)
         let composer = try FrameComposer()
-        let still = try await stage.renderStill()
         let facts = stage.facts(title: title)
         func layer(_ card: TowerSnapshotCard) -> CIImage? {
             let renderer = ImageRenderer(content: card)
@@ -105,17 +97,12 @@ extension TowerSnapshotRenderer {
         guard
             let backdrop = layer(
                 TowerSnapshotCard(
-                    tower: nil, loupe: nil, facts: facts, layout: layout, theme: stage.theme,
+                    tower: nil, facts: facts, layout: layout, theme: stage.theme,
                     showsHeadline: false, showsCredit: false)),
             let headline = layer(
                 TowerSnapshotCard(
-                    tower: nil, loupe: nil, facts: facts, layout: layout, theme: stage.theme,
-                    showsBackdrop: false)),
-            let loupe = layer(
-                TowerSnapshotCard(
-                    tower: nil, loupe: still.loupe, facts: facts, layout: layout,
-                    theme: stage.theme, topPoint: stage.topPoint, showsBackdrop: false,
-                    showsHeadline: false, showsCredit: false))
+                    tower: nil, facts: facts, layout: layout, theme: stage.theme,
+                    showsBackdrop: false))
         else { throw PileSnapshotError.drawingFailed }
 
         let scene = stage.scene
@@ -175,13 +162,14 @@ extension TowerSnapshotRenderer {
         for book in books { book.components[PhysicsBodyComponent.self]?.mode = .kinematic }
 
         // Each frame's camera frames the books where they lie a few frames ahead, so the
-        // falling books never leave the view, over the image's full width once the loupe fades.
+        // falling books never leave the view, over the image's full width under the headline.
         // It never comes nearer during the fall, and rises from the still's low eye to look
         // down on the fallen books, easing there from the still's camera.
+        let top = layout.headlineRect.maxY + 24
         let wide = CGRect(
-            x: layout.aspect.insets.leading, y: layout.towerRect.minY,
+            x: layout.aspect.insets.leading, y: top,
             width: size.width - 2 * layout.aspect.insets.leading,
-            height: layout.towerRect.height)
+            height: layout.towerRect.maxY - top)
         var cameras = [TowerCamera](repeating: stage.camera, count: TowerMovieTiming.hold + 1)
         for frame in (TowerMovieTiming.hold + 1)..<recorded {
             let ahead = poses[min(frame + 6, recorded - 1)]
@@ -227,11 +215,11 @@ extension TowerSnapshotRenderer {
                 setTape(TowerMovieTiming.tapeOut(at: source))
                 scene.look(from: cameras[source].transform, aspect: aspect)
             },
-            compose: { render, frame in
+            compose: { render, _ in
                 composer.frame(
                     of: render, crop: CGRect(origin: .zero, size: size), size: size,
                     background: backdrop,
-                    overlays: [(loupe, TowerMovieTiming.loupeOpacity(at: frame)), (headline, 1)])
+                    overlays: [(headline, 1)])
             }, progress: progress, preview: preview)
         return (writer, poster, hits)
     }

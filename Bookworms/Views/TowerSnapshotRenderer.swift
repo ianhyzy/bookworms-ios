@@ -9,7 +9,7 @@ import SwiftUI
 
 /// Renders the Tall Stack share image: a time frame's books in one tower (`BookTower`) on the
 /// desk under the lamp, seen from a low camera, with a tape measure hooked over the top book, a
-/// worm at the base, and a loupe that magnifies the newest books.
+/// worm at the base.
 ///
 /// It renders as `PileSnapshotRenderer` does, offscreen in a `RealityRenderer`, and takes turns
 /// with it (`PileSnapshotRenderer.claim()`), with the same books, spine designs, and lamp.
@@ -32,11 +32,11 @@ enum TowerSnapshotRenderer {
         defer { PileSnapshotRenderer.release() }
         let stage = try await TowerStage(books: books, aspect: aspect, seed: seed, model: model)
         defer { stage.renderer.entities.removeAll() }
-        let frames = try await stage.renderStill()
+        let tower = try await stage.renderStill()
         let renderer = ImageRenderer(
             content: TowerSnapshotCard(
-                tower: frames.tower, loupe: frames.loupe, facts: stage.facts(title: title),
-                layout: stage.layout, theme: stage.theme, topPoint: stage.topPoint,
+                tower: tower, facts: stage.facts(title: title),
+                layout: stage.layout, theme: stage.theme,
                 showsCredit: false, username: username))
         renderer.scale = 1
         renderer.isOpaque = true
@@ -74,11 +74,7 @@ final class TowerStage {
     let books: [ModelEntity]
     /// The camera that frames the tower in `layout.towerRect`.
     let camera: TowerCamera
-    /// The camera of the loupe, or `nil` when every spine reads without one.
-    let loupeCamera: TowerCamera?
-    private let loupeEntity = PerspectiveCamera()
     let target: FrameTarget
-    let loupeTarget: FrameTarget?
 
     /// The lamp, which differs from the Desk's on purpose. Its color is about 3,600 K, more
     /// neutral than the Desk's 2,700 K bulb, so the spines' colors read truer down the tall
@@ -128,10 +124,13 @@ final class TowerStage {
         // A figure whose model can't load goes unnamed, so the line keeps the counts.
         self.figure = figureEntity == nil ? nil : figure
         if let figureEntity {
+            // Only the figure's near half is framed: where the image's width would limit the
+            // books' size, the figure's far side runs off the image's edge instead.
             let bounds = figureEntity.visualBounds(relativeTo: nil)
+            let middle = bounds.center.x
             extent += [
-                bounds.min, bounds.max, [bounds.min.x, 0, bounds.max.z],
-                [bounds.max.x, bounds.max.y, bounds.min.z],
+                bounds.min, [middle, bounds.max.y, bounds.max.z], [bounds.min.x, 0, bounds.max.z],
+                [middle, bounds.max.y, bounds.min.z],
             ]
         }
         self.extent = extent
@@ -149,35 +148,33 @@ final class TowerStage {
         scene.addLit(props.root)
         if let figureEntity { scene.addLit(figureEntity) }
 
-        var layout = TowerLayout(aspect: aspect, hasLoupe: false)
+        let layout = TowerLayout(aspect: aspect)
         let size = aspect.size
         let framed = tower.corners + extent
         let eyeHeight = max(0.8, height * 0.45)
         var camera = TowerCamera.framing(framed, eyeHeight: eyeHeight, in: layout.towerRect, of: size)
         // The headline sits above whichever is shorter, the tower or the figure, so the taller
-        // one takes the image's whole height. A point that far above the shorter one holds the
-        // room for it.
+        // one takes the image's whole height. A point above the shorter one holds room for the
+        // headline at its smallest, under the top margin, so the books are as large as they
+        // can be; `TowerLayout.fit` then letters it as large as the room allows.
         let towerMiddle =
             ((tower.corners.map(\.x).min() ?? 0) + (tower.corners.map(\.x).max() ?? 0)) / 2
         let figureBounds = figureEntity?.visualBounds(relativeTo: nil)
         for _ in 0..<3 {
             let unit = abs(
                 camera.pixel(of: [0, 1, 0], in: size).y - camera.pixel(of: .zero, in: size).y)
-            let lift = Float((layout.headlineRect.height + 40) / max(unit, 0.001))
-            var room: SIMD3<Float> = [towerMiddle, height + lift, 0]
+            let room =
+                TowerLayout.headlineHeight(TowerLayout.smallestTitle) + 40
+                + aspect.insets.top - layout.towerRect.minY
+            let lift = Float(room / max(unit, 0.001))
+            var above: SIMD3<Float> = [towerMiddle, height + lift, 0]
             if let figureBounds, figureBounds.max.y < height {
-                room = [figureBounds.center.x, figureBounds.max.y + lift, 0]
+                above = [figureBounds.center.x, figureBounds.max.y + lift, 0]
             }
             camera = TowerCamera.framing(
-                framed + [room], eyeHeight: eyeHeight, in: layout.towerRect, of: size)
+                framed + [above], eyeHeight: eyeHeight, in: layout.towerRect, of: size)
         }
         self.camera = camera
-        // Spines thinner than this many pixels read as bands, so a loupe carries the titles.
-        let unit = abs(
-            camera.pixel(of: [0, 1, 0], in: size).y - camera.pixel(of: .zero, in: size).y)
-        layout = TowerLayout(
-            aspect: aspect,
-            hasLoupe: unit * CGFloat(height) / CGFloat(max(tower.slots.count, 1)) < 20)
         self.layout = layout
         scene.look(from: camera.transform, aspect: Float(size.width / size.height))
         // The clip's camera backs away and rises to look down on the fallen books, which spread
@@ -187,25 +184,6 @@ final class TowerStage {
         let farthest = framed.map { simd_distance($0, eye) }.max() ?? 0
         scene.see(upTo: farthest * 4)
         target = try FrameTarget(width: Int(size.width), height: Int(size.height))
-        if layout.hasLoupe {
-            let loupe = CGRect(
-                x: 0, y: 0, width: layout.loupeRenderSide, height: layout.loupeRenderSide)
-            let top = tower.slots.suffix(TowerLayout.loupeBooks)
-            let corners = top.flatMap(\.corners)
-            let middle = corners.reduce(SIMD3<Float>.zero, +) / Float(max(corners.count, 1))
-            let square = CGSize(width: loupe.width, height: loupe.height)
-            loupeCamera = TowerCamera.framing(
-                corners, eyeHeight: middle.y + 0.3,
-                in: CGRect(origin: .zero, size: square)
-                    .insetBy(dx: loupe.width * 0.12, dy: loupe.height * 0.12),
-                of: square, standsOnBottom: false)
-            loupeTarget = try FrameTarget(width: Int(loupe.width), height: Int(loupe.height))
-            loupeEntity.camera = scene.camera.camera
-            scene.root.addChild(loupeEntity)
-        } else {
-            loupeCamera = nil
-            loupeTarget = nil
-        }
 
         renderer = try RealityRenderer()
         renderer.entities.append(scene.root)
@@ -222,17 +200,12 @@ final class TowerStage {
             pages: tower.pages, comparison: figure?.comparison(to: tower.meters))
     }
 
-    /// Renders the tower and the loupe once.
-    func renderStill() async throws -> (tower: CGImage, loupe: CGImage?) {
+    /// Renders the tower once, and fits the headline into the room it leaves.
+    func renderStill() async throws -> CGImage {
         for _ in 0..<3 { try renderer.update(1.0 / 60) }
         let tower = try await frame(target, from: scene.camera, value: 1)
         layout.fit(around: tower, headlineLength: 14 + BookTower.heightText(self.tower.height).count)
-        var loupe: CGImage?
-        if let loupeTarget, let loupeCamera {
-            loupeEntity.transform = loupeCamera.transform
-            loupe = try await frame(loupeTarget, from: loupeEntity, value: 2)
-        }
-        return (tower, loupe)
+        return tower
     }
 
     /// Renders one frame through `camera` into `target`, and copies it into an image with
@@ -250,36 +223,19 @@ final class TowerStage {
         try await target.read(after: value, before: .now + .seconds(10))
         return try target.image(alpha: true)
     }
-
-    /// Where the top book's tail end shows in the image, in pixels, which the loupe's line
-    /// points at.
-    var topPoint: CGPoint {
-        let end = tower.slots.last.flatMap { $0.corners.map(\.x).max() } ?? 0
-        return camera.pixel(of: [end, tower.stackHeight, 0], in: layout.aspect.size)
-    }
 }
 
-/// Where a Tall Stack image puts its headline, its tower, and its loupe.
+/// Where a Tall Stack image puts its headline and its tower.
 struct TowerLayout: Equatable {
-    /// How many of the newest books the loupe magnifies.
-    static let loupeBooks = 4
-    /// The most books a tower stacks without a loupe: up to about this many, a Story image
-    /// letters every spine at least as large as the loupe does.
-    static let loupeThreshold = 16
-
     let aspect: ShareAspect
     /// The headline's type size, which shrinks until the headline fits beside the scene.
     private(set) var titleSize: CGFloat
-    let hasLoupe: Bool
     /// Where the headline and the line under it draw: the top of the image until
     /// `fit(around:headlineLength:)` finds the room the rendered scene leaves.
     private(set) var headlineRect: CGRect
-    /// The loupe's square, or `nil` without a loupe or without room for one.
-    private(set) var loupeRect: CGRect?
 
-    init(aspect: ShareAspect, hasLoupe: Bool) {
+    init(aspect: ShareAspect) {
         self.aspect = aspect
-        self.hasLoupe = hasLoupe
         titleSize = aspect == .story ? 104 : 84
         headlineRect = CGRect(
             x: aspect.insets.leading, y: aspect.insets.top,
@@ -287,26 +243,26 @@ struct TowerLayout: Equatable {
             height: Self.headlineHeight(titleSize))
     }
 
+    /// The smallest type the headline shrinks to.
+    static let smallestTitle: CGFloat = 56
+
     /// Two lines of the headline and the line under it.
-    private static func headlineHeight(_ titleSize: CGFloat) -> CGFloat { titleSize * 2.3 + 60 }
+    static func headlineHeight(_ titleSize: CGFloat) -> CGFloat { titleSize * 2.3 + 60 }
 
-    /// The side of the loupe's render, in pixels.
-    var loupeRenderSide: CGFloat { (aspect.size.width * 0.38).rounded() }
-
-    /// The part of the image the tower, the tape, the worm, and the figure are framed in: all
-    /// of it inside the margins. The headline fits into the room they leave.
+    /// The part of the image the tower, the tape, the worm, and the figure are framed in: from
+    /// just under the top edge to the bottom margin, so the taller of the tower and the figure
+    /// is as large as the image allows. The headline fits into the room they leave.
     var towerRect: CGRect {
         let size = aspect.size
+        let top: CGFloat = 36
         return CGRect(
-            x: aspect.insets.leading, y: aspect.insets.top,
-            width: size.width - 2 * aspect.insets.leading,
-            height: size.height - aspect.insets.bottom - aspect.insets.top)
+            x: aspect.insets.leading, y: top, width: size.width - 2 * aspect.insets.leading,
+            height: size.height - aspect.insets.bottom - top)
     }
 
-    /// Puts the headline, and the loupe when there is one, where `scene`, the rendered tower
-    /// over a clear background, leaves room: the headline as large and as high as it fits, a
-    /// line of about `headlineLength` characters broken in two, and the loupe in the largest
-    /// empty square left.
+    /// Puts the headline where `scene`, the rendered tower over a clear background, leaves
+    /// room: as large and as high as it fits, a line of about `headlineLength` characters
+    /// broken in two.
     mutating func fit(around scene: CGImage, headlineLength: Int) {
         let cell = 12
         let columns = scene.width / cell
@@ -340,7 +296,7 @@ struct TowerLayout: Equatable {
         let firstRow = Int(insets.top) / cell
         let lastRow = rows - 1 - Int(insets.bottom) / cell
 
-        search: for size in stride(from: titleSize, through: 56, by: -8) {
+        search: for size in stride(from: titleSize, through: Self.smallestTitle, by: -8) {
             let height = Self.headlineHeight(size)
             let needed = (CGFloat(headlineLength) / 2 + 2) * 0.36 * size
             let span = Int((height / CGFloat(cell)).rounded(.up))
@@ -363,36 +319,6 @@ struct TowerLayout: Equatable {
                 }
             }
         }
-        guard hasLoupe else { return }
-        let headline = headlineRect.insetBy(dx: -24, dy: -24)
-        for row in 0..<rows {
-            for column in 0..<columns
-            where headline.contains(CGPoint(x: column * cell, y: row * cell)) {
-                taken[row * columns + column] = true
-            }
-        }
-        // The largest empty square, by the squares that end at each cell.
-        var sides = [Int](repeating: 0, count: columns * rows)
-        var best = (side: 0, row: 0, column: 0)
-        for row in firstRow...lastRow {
-            for column in (firstColumn / 2)...(lastColumn + firstColumn / 2)
-            where !taken[row * columns + column] {
-                let above = row > firstRow ? sides[(row - 1) * columns + column] : 0
-                let before = column > firstColumn / 2 ? sides[row * columns + column - 1] : 0
-                let corner =
-                    row > firstRow && column > firstColumn / 2
-                    ? sides[(row - 1) * columns + column - 1] : 0
-                let side = min(above, before, corner) + 1
-                sides[row * columns + column] = side
-                if side > best.side { best = (side, row, column) }
-            }
-        }
-        let found = CGFloat(best.side * cell)
-        let side = min(found, aspect.size.width * 0.38)
-        guard side >= aspect.size.width * 0.24 else { return }
-        loupeRect = CGRect(
-            x: CGFloat((best.column + 1) * cell) - found / 2 - side / 2,
-            y: CGFloat((best.row + 1) * cell) - found / 2 - side / 2, width: side, height: side)
     }
 }
 
@@ -427,14 +353,13 @@ struct TowerCamera: Equatable {
     /// an image of `size`, as they can while staying inside it.
     ///
     /// Each pass moves the eye nearer or farther by how much the points over- or underfill
-    /// `rect`, and slides the target to center them, as `PileCamera.framing` slides its
-    /// target. With `standsOnBottom`, the points sit on the rect's bottom instead of in its
-    /// middle, so a short, wide tower leaves its spare room above it, under the headline,
-    /// rather than an empty floor below. The eye keeps its height, so the camera looks up at a
-    /// tall tower.
+    /// `rect`, and slides the target, as `PileCamera.framing` slides its target, until the
+    /// points sit in the rect's bottom leading corner. A short, wide tower then leaves its
+    /// spare room above it, for the headline, rather than an empty floor below, and a tall one
+    /// leaves its spare room on the figure's side. The eye keeps its height, so the camera
+    /// looks up at a tall tower.
     static func framing(
-        _ points: [SIMD3<Float>], eyeHeight: Float, in rect: CGRect, of size: CGSize,
-        standsOnBottom: Bool = true
+        _ points: [SIMD3<Float>], eyeHeight: Float, in rect: CGRect, of size: CGSize
     ) -> TowerCamera {
         let aspect = Float(size.width / size.height)
         let low = SIMD2(
@@ -455,8 +380,7 @@ struct TowerCamera: Equatable {
             let lowest = projected.reduce(projected[0], pointwiseMin)
             let highest = projected.reduce(projected[0], pointwiseMax)
             let fill = ((highest - lowest) / (high - low)).max()
-            let centering = (lowest + highest - low - high) / 2
-            let offset = SIMD2(centering.x, standsOnBottom ? lowest.y - low.y : centering.y)
+            let offset = lowest - low
             let reach = simd_distance(camera.eye, camera.target) * tan(PileCamera.fieldOfView / 2)
             camera.target.x += offset.x * reach * aspect
             camera.target.y += offset.y * reach
@@ -474,8 +398,6 @@ struct TowerProps {
     /// The points that bound the tape's case and the worm, for framing. The tape's blade
     /// reaches no higher than the tower, and a clip retracts it.
     let extent: [SIMD3<Float>]
-    /// Where the tape's hook ends over the top book, in x.
-    let hookEnd: Float
     /// The tape's blade, which a clip retracts into its case.
     let blade: ModelEntity
     let hook: ModelEntity
@@ -485,7 +407,7 @@ struct TowerProps {
     /// The tape's yellow.
     private static let yellow = UIColor(red: 0.98, green: 0.8, blue: 0.2, alpha: 1)
     /// The end hook's steel.
-    private static let steel = UIColor(white: 0.78, alpha: 1)
+    private static let steel = UIColor(white: 0.6, alpha: 1)
     /// The case's rubber body.
     private static let rubber = UIColor(white: 0.12, alpha: 1)
 
@@ -498,17 +420,14 @@ struct TowerProps {
         let left = corners.map(\.x).min() ?? -1.2
         let right = corners.map(\.x).max() ?? 1.2
 
-        // The blade hangs plumb beside the tower, clear of every book's shift, not leaning on
-        // it, and its hook reaches over the top book's head end.
-        let topLeft =
-            tower.slots.last.flatMap { $0.corners.map(\.x).min() } ?? left
+        // The blade stands plumb beside the tower, clear of every book's shift, not leaning on
+        // it, to the height of the top book.
         let bladeWidth: Float = 0.19 * scale
-        // Beside the spines, whose faces stand near z = 0, so the hook lies on the top book's
-        // near corner.
+        // Beside the spines, whose faces stand near z = 0.
         let tapeZ = -bladeWidth * 0.7
         let bladeX = left - 0.07 * scale - bladeWidth / 2
         // A short tower gets a smaller case, at most 60 percent of its height, so the blade
-        // still rises from the case's slot to the hook over the top book.
+        // still rises from the case's slot to its hook.
         let caseSize = SIMD3<Float>(0.75, 0.75, 0.38) * min(scale, height * 0.8)
         // The case stands on its back end, so its slot faces up and the blade leaves its top.
         slotHeight = caseSize.y * 0.97
@@ -519,15 +438,14 @@ struct TowerProps {
         blade.scale = [1, length, 1]
         blade.position = [bladeX, slotHeight + length / 2, tapeZ]
         Self.setLength(length, of: blade)
-        // The end hook: a thin steel tab that rests on the top book.
-        hookEnd = topLeft + 0.2
+        // The end hook: a short steel tab across the blade's tip, toward the tower.
         let hookStart = bladeX - bladeWidth / 2
-        let hookLength = hookEnd - hookStart
+        let hookLength = bladeWidth * 1.5
         hook = ModelEntity(
             mesh: .generateBox(
-                width: hookLength, height: 0.028 * scale, depth: bladeWidth * 0.8),
+                width: hookLength, height: 0.045 * scale, depth: bladeWidth * 0.8),
             materials: [BookFactory.surface(nil, tint: Self.steel, roughness: 0.3, specular: 0.8)])
-        hook.position = [hookStart + hookLength / 2, height + 0.014 * scale, tapeZ]
+        hook.position = [hookStart + hookLength / 2, height + 0.0225 * scale, tapeZ]
         // A yellow body with a rubber grip around its edge, a hub, and a lock.
         let tapeCase = ModelEntity(
             mesh: .generateBox(size: caseSize, cornerRadius: caseSize.x * 0.26),
@@ -664,18 +582,14 @@ struct TowerProps {
     }
 }
 
-/// The Tall Stack image: the headline over the share theme's backdrop, the rendered tower, and
-/// the loupe.
+/// The Tall Stack image: the headline over the share theme's backdrop, the rendered tower.
 struct TowerSnapshotCard: View {
     /// The rendered tower over a clear background, or `nil` for the rest alone, over a clear
     /// background, which a clip draws over each frame.
     let tower: CGImage?
-    let loupe: CGImage?
     let facts: TowerFacts
     let layout: TowerLayout
     let theme: ShareTheme
-    /// Where the tower's top shows, which the loupe's line points at.
-    var topPoint: CGPoint?
     var showsBackdrop = true
     var showsHeadline = true
     var showsCredit = true
@@ -691,9 +605,6 @@ struct TowerSnapshotCard: View {
                     startPoint: .top, endPoint: .bottom)
             }
             if let tower { Image(decorative: tower, scale: 1).resizable() }
-            if let loupe, let rect = layout.loupeRect {
-                loupeView(loupe, in: rect)
-            }
             if showsHeadline {
                 headline
                     .frame(
@@ -734,28 +645,4 @@ struct TowerSnapshotCard: View {
         return facts.pages > 0 ? "\(books) · \(facts.pages.formatted()) pages" : books
     }
 
-    private func loupeView(_ loupe: CGImage, in rect: CGRect) -> some View {
-        ZStack {
-            if let topPoint {
-                Path { path in
-                    path.move(to: topPoint)
-                    let reach = hypot(topPoint.x - rect.midX, topPoint.y - rect.midY)
-                    path.addLine(
-                        to: CGPoint(
-                            x: rect.midX + (topPoint.x - rect.midX) / max(reach, 1) * rect.width / 2,
-                            y: rect.midY + (topPoint.y - rect.midY) / max(reach, 1) * rect.width / 2))
-                }
-                .stroke(ShareStyle.cream.color.opacity(0.7), lineWidth: 3)
-            }
-            Image(decorative: loupe, scale: 1)
-                .resizable()
-                .background(theme.backdropLight.color)
-                .clipShape(.circle)
-                .overlay(Circle().stroke(ShareStyle.cream.color, lineWidth: 8))
-                .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
-                .frame(width: rect.width, height: rect.height)
-                .position(x: rect.midX, y: rect.midY)
-        }
-        .frame(width: layout.aspect.size.width, height: layout.aspect.size.height)
-    }
 }
