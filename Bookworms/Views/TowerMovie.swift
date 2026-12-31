@@ -81,13 +81,11 @@ extension TowerSnapshotRenderer {
         _ stage: TowerStage, title: String, seed: UInt64, to url: URL,
         progress: (Double?) -> Void, preview: (CGImage) -> Void
     ) async throws -> PileSnapshotRenderer.Filmed {
-        // The still's render fits the headline, so the layout is read after it.
-        _ = try await stage.renderStill()
-        let layout = stage.layout
+        let facts = stage.facts(title: title)
+        let layout = try await stage.renderStill(facts: facts).layout
         let size = layout.aspect.size
         let aspect = Float(size.width / size.height)
         let composer = try FrameComposer()
-        let facts = stage.facts(title: title)
         func layer(_ card: TowerSnapshotCard) -> CIImage? {
             let renderer = ImageRenderer(content: card)
             renderer.scale = 1
@@ -163,7 +161,7 @@ extension TowerSnapshotRenderer {
 
         // Each frame's camera frames the books where they lie a few frames ahead, so the
         // falling books never leave the view, over the image's full width under the headline.
-        // It never comes nearer during the fall, and rises from the still's low eye to look
+        // It never comes nearer during the fall, and rises from the still's eye to look
         // down on the fallen books, easing there from the still's camera.
         let top = layout.headlineRect.maxY + 24
         let wide = CGRect(

@@ -8,8 +8,7 @@ import SwiftUI
 #endif
 
 /// Renders the Tall Stack share image: a time frame's books in one tower (`BookTower`) on the
-/// desk under the lamp, seen from a low camera, with a tape measure hooked over the top book, a
-/// worm at the base.
+/// desk under the lamp, with a tape measure standing beside it and a worm at its base.
 ///
 /// It renders as `PileSnapshotRenderer` does, offscreen in a `RealityRenderer`, and takes turns
 /// with it (`PileSnapshotRenderer.claim()`), with the same books, spine designs, and lamp.
@@ -19,7 +18,7 @@ import SwiftUI
 enum TowerSnapshotRenderer {
     /// Renders `books`, oldest first, finished in the time frame named `title`, at the pixel
     /// size of `aspect`, with `username`'s profile link when there is one. `seed` varies each
-    /// book's shift and turn. Covers face up, out of the low camera's view except on the
+    /// book's shift and turn. Covers face up, out of the camera's view except on the
     /// shortest towers, so the image draws no redraw for a cover that misses the wait.
     ///
     /// - Throws: `CancellationError` when the task is cancelled, and `PileSnapshotError` when
@@ -32,11 +31,11 @@ enum TowerSnapshotRenderer {
         defer { PileSnapshotRenderer.release() }
         let stage = try await TowerStage(books: books, aspect: aspect, seed: seed, model: model)
         defer { stage.renderer.entities.removeAll() }
-        let tower = try await stage.renderStill()
+        let facts = stage.facts(title: title)
+        let still = try await stage.renderStill(facts: facts)
         let renderer = ImageRenderer(
             content: TowerSnapshotCard(
-                tower: tower, facts: stage.facts(title: title),
-                layout: stage.layout, theme: stage.theme,
+                tower: still.tower, facts: facts, layout: still.layout, theme: stage.theme,
                 showsCredit: false, username: username))
         renderer.scale = 1
         renderer.isOpaque = true
@@ -54,13 +53,43 @@ struct TowerFacts {
     /// How the tower compares with the figure beside it, such as "Taller than a windmill", or
     /// nothing without a figure.
     let comparison: String?
+
+    /// The comparison with the figure, or without one, the books and pages.
+    var caption: String {
+        if let comparison { return comparison }
+        let books = count == 1 ? "1 book" : "\(count.formatted()) books"
+        return pages > 0 ? "\(books) · \(pages.formatted()) pages" : books
+    }
+
+    /// The type size of the line under the headline.
+    static let captionSize: CGFloat = 40
+
+    /// The width the headline needs with its title at `size`: the longer of its two lines,
+    /// broken where that is shortest, or the line under them. The height never breaks.
+    func width(at size: CGFloat) -> CGFloat {
+        func width(_ text: String, _ size: CGFloat, _ weight: UIFont.Weight) -> CGFloat {
+            let sans = UIFont.systemFont(ofSize: size, weight: weight)
+            let serif = sans.fontDescriptor.withDesign(.serif) ?? sans.fontDescriptor
+            let font = UIFont(descriptor: serif, size: size) ?? sans
+            return (text as NSString).size(withAttributes: [.font: font]).width.rounded(.up)
+        }
+        let words = ["My"] + title.split(separator: " ").map(String.init) + ["is", height, "tall"]
+        let lines = (1..<words.count)
+            .map { split in
+                max(
+                    width(words[..<split].joined(separator: " "), size, .semibold),
+                    width(words[split...].joined(separator: " "), size, .semibold))
+            }
+        return max(lines.min() ?? 0, width(caption, Self.captionSize, .regular))
+    }
 }
 
 /// The tower's scene, cameras, and frames, for a still image or a clip.
 @MainActor
 final class TowerStage {
     let tower: BookTower
-    private(set) var layout: TowerLayout
+    /// The layout before a still's render fits the headline (`renderStill(facts:)`).
+    let layout: TowerLayout
     let scene: BookPileScene
     let renderer: RealityRenderer
     let theme: ShareTheme
@@ -72,8 +101,11 @@ final class TowerStage {
     let extent: [SIMD3<Float>]
     /// The books' bodies, bottom up.
     let books: [ModelEntity]
-    /// The camera that frames the tower in `layout.towerRect`.
-    let camera: TowerCamera
+    /// The camera that frames the tower: in `layout.towerRect`, or once a still's render finds
+    /// no room for the headline, under it.
+    private(set) var camera: TowerCamera
+    /// The camera that frames the tower under a headline across the top (`TowerLayout.banner`).
+    private let bannerCamera: TowerCamera
     let target: FrameTarget
 
     /// The lamp, which differs from the Desk's on purpose. Its color is about 3,600 K, more
@@ -123,10 +155,10 @@ final class TowerStage {
         }
         // A figure whose model can't load goes unnamed, so the line keeps the counts.
         self.figure = figureEntity == nil ? nil : figure
-        if let figureEntity {
+        let figureBounds = figureEntity?.visualBounds(relativeTo: nil)
+        if let bounds = figureBounds {
             // Only the figure's near half is framed: where the image's width would limit the
             // books' size, the figure's far side runs off the image's edge instead.
-            let bounds = figureEntity.visualBounds(relativeTo: nil)
             let middle = bounds.center.x
             extent += [
                 bounds.min, [middle, bounds.max.y, bounds.max.z], [bounds.min.x, 0, bounds.max.z],
@@ -152,14 +184,14 @@ final class TowerStage {
         let size = aspect.size
         let framed = tower.corners + extent
         let eyeHeight = max(0.8, height * 0.45)
-        var camera = TowerCamera.framing(framed, eyeHeight: eyeHeight, in: layout.towerRect, of: size)
+        var camera = TowerCamera.framing(
+            framed, eyeHeight: eyeHeight, in: layout.towerRect, of: size)
         // The headline sits above whichever is shorter, the tower or the figure, so the taller
         // one takes the image's whole height. A point above the shorter one holds room for the
         // headline at its smallest, under the top margin, so the books are as large as they
         // can be; `TowerLayout.fit` then letters it as large as the room allows.
         let towerMiddle =
             ((tower.corners.map(\.x).min() ?? 0) + (tower.corners.map(\.x).max() ?? 0)) / 2
-        let figureBounds = figureEntity?.visualBounds(relativeTo: nil)
         for _ in 0..<3 {
             let unit = abs(
                 camera.pixel(of: [0, 1, 0], in: size).y - camera.pixel(of: .zero, in: size).y)
@@ -176,11 +208,14 @@ final class TowerStage {
         }
         self.camera = camera
         self.layout = layout
+        let banner = TowerLayout.banner(aspect)
+        bannerCamera = TowerCamera.framing(
+            framed, eyeHeight: eyeHeight, in: banner.towerRect, of: size)
         scene.look(from: camera.transform, aspect: Float(size.width / size.height))
         // The clip's camera backs away and rises to look down on the fallen books, which spread
         // about as far as the tower stood tall; four times the still's farthest point leaves
         // room for that.
-        let eye = camera.eye
+        let eye = bannerCamera.eye
         let farthest = framed.map { simd_distance($0, eye) }.max() ?? 0
         scene.see(upTo: farthest * 4)
         target = try FrameTarget(width: Int(size.width), height: Int(size.height))
@@ -200,28 +235,30 @@ final class TowerStage {
             pages: tower.pages, comparison: figure?.comparison(to: tower.meters))
     }
 
-    /// Renders the tower once, and fits the headline into the room it leaves.
-    func renderStill() async throws -> CGImage {
-        for _ in 0..<3 { try renderer.update(1.0 / 60) }
-        let tower = try await frame(target, from: scene.camera, value: 1)
-        layout.fit(around: tower, headlineLength: 14 + BookTower.heightText(self.tower.height).count)
-        return tower
-    }
-
-    /// Renders one frame through `camera` into `target`, and copies it into an image with
-    /// premultiplied alpha.
+    /// Renders the tower, as an image with premultiplied alpha, and returns it with the layout
+    /// whose headline, which states `facts`, fits the room the tower leaves. When the tower
+    /// and the figure leave no room, it frames them under a headline across the top instead
+    /// (`TowerLayout.banner`), and renders again.
     ///
     /// - Throws: `PileSnapshotError` when the frame is blank.
-    private func frame(_ target: FrameTarget, from camera: Entity, value: UInt64) async throws
-        -> CGImage
-    {
-        renderer.activeCamera = camera
-        defer { renderer.activeCamera = scene.camera }
-        try renderer.updateAndRender(
-            deltaTime: 1.0 / 60, cameraOutput: target.output,
-            actionsAfterRender: [.signal(target.event, value: value)])
-        try await target.read(after: value, before: .now + .seconds(10))
-        return try target.image(alpha: true)
+    func renderStill(facts: TowerFacts) async throws -> (tower: CGImage, layout: TowerLayout) {
+        for _ in 0..<3 { try renderer.update(1.0 / 60) }
+        var frames: UInt64 = 0
+        func shoot() async throws -> CGImage {
+            frames += 1
+            try renderer.updateAndRender(
+                deltaTime: 1.0 / 60, cameraOutput: target.output,
+                actionsAfterRender: [.signal(target.event, value: frames)])
+            try await target.read(after: frames, before: .now + .seconds(10))
+            return try target.image(alpha: true)
+        }
+        let tower = try await shoot()
+        var layout = layout
+        if layout.fit(around: tower, width: facts.width(at:)) { return (tower, layout) }
+        camera = bannerCamera
+        let size = layout.aspect.size
+        scene.look(from: camera.transform, aspect: Float(size.width / size.height))
+        return (try await shoot(), .banner(layout.aspect))
     }
 }
 
@@ -231,8 +268,12 @@ struct TowerLayout: Equatable {
     /// The headline's type size, which shrinks until the headline fits beside the scene.
     private(set) var titleSize: CGFloat
     /// Where the headline and the line under it draw: the top of the image until
-    /// `fit(around:headlineLength:)` finds the room the rendered scene leaves.
+    /// `fit(around:width:)` finds the room the rendered scene leaves.
     private(set) var headlineRect: CGRect
+
+    /// How far down the image the scene is framed from: just under the top edge, or for a
+    /// banner, under the headline.
+    private let sceneTop: CGFloat
 
     init(aspect: ShareAspect) {
         self.aspect = aspect
@@ -241,6 +282,23 @@ struct TowerLayout: Equatable {
             x: aspect.insets.leading, y: aspect.insets.top,
             width: aspect.size.width - 2 * aspect.insets.leading,
             height: Self.headlineHeight(titleSize))
+        sceneTop = 36
+    }
+
+    /// The layout for a tower and figure that leave the headline no room: the headline across
+    /// the top, at a size every time frame's name fits, and the scene under it.
+    static func banner(_ aspect: ShareAspect) -> TowerLayout {
+        var layout = TowerLayout(aspect: aspect)
+        layout.titleSize = 72
+        layout.headlineRect.size.height = headlineHeight(layout.titleSize)
+        return TowerLayout(layout, sceneTop: layout.headlineRect.maxY + 24)
+    }
+
+    private init(_ layout: TowerLayout, sceneTop: CGFloat) {
+        aspect = layout.aspect
+        titleSize = layout.titleSize
+        headlineRect = layout.headlineRect
+        self.sceneTop = sceneTop
     }
 
     /// The smallest type the headline shrinks to.
@@ -250,20 +308,21 @@ struct TowerLayout: Equatable {
     static func headlineHeight(_ titleSize: CGFloat) -> CGFloat { titleSize * 2.3 + 60 }
 
     /// The part of the image the tower, the tape, the worm, and the figure are framed in: from
-    /// just under the top edge to the bottom margin, so the taller of the tower and the figure
-    /// is as large as the image allows. The headline fits into the room they leave.
+    /// `sceneTop` to the bottom margin, so the taller of the tower and the figure is as large
+    /// as the image allows. The headline fits into the room they leave.
     var towerRect: CGRect {
         let size = aspect.size
-        let top: CGFloat = 36
         return CGRect(
-            x: aspect.insets.leading, y: top, width: size.width - 2 * aspect.insets.leading,
-            height: size.height - aspect.insets.bottom - top)
+            x: aspect.insets.leading, y: sceneTop, width: size.width - 2 * aspect.insets.leading,
+            height: size.height - aspect.insets.bottom - sceneTop)
     }
 
     /// Puts the headline where `scene`, the rendered tower over a clear background, leaves
-    /// room: as large and as high as it fits, a line of about `headlineLength` characters
-    /// broken in two.
-    mutating func fit(around scene: CGImage, headlineLength: Int) {
+    /// room in the image's upper half: as large as it fits, and at that size as high as it
+    /// fits. `width` gives the width the headline needs at a type size.
+    ///
+    /// - Returns: `false`, and changes nothing, when even the smallest headline has no room.
+    mutating func fit(around scene: CGImage, width: (CGFloat) -> CGFloat) -> Bool {
         let cell = 12
         let columns = scene.width / cell
         let rows = scene.height / cell
@@ -272,10 +331,10 @@ struct TowerLayout: Equatable {
                 data: nil, width: columns, height: rows, bitsPerComponent: 8,
                 bytesPerRow: columns * 4, space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return }
+        else { return false }
         context.interpolationQuality = .high
         context.draw(scene, in: CGRect(x: 0, y: 0, width: columns, height: rows))
-        guard let data = context.data else { return }
+        guard let data = context.data else { return false }
         let bytes = data.bindMemory(to: UInt8.self, capacity: columns * rows * 4)
         var drawn = [Bool](repeating: false, count: columns * rows)
         for index in 0..<(columns * rows) where bytes[index * 4 + 3] > 10 { drawn[index] = true }
@@ -294,11 +353,13 @@ struct TowerLayout: Equatable {
         let firstColumn = Int(insets.leading) / cell
         let lastColumn = columns - 1 - Int(insets.trailing) / cell
         let firstRow = Int(insets.top) / cell
-        let lastRow = rows - 1 - Int(insets.bottom) / cell
+        // The headline ends in the image's upper half, so it reads as a headline and a clip's
+        // falling books have room under it.
+        let lastRow = rows / 2
 
-        search: for size in stride(from: titleSize, through: Self.smallestTitle, by: -8) {
+        for size in stride(from: titleSize, through: Self.smallestTitle, by: -8) {
             let height = Self.headlineHeight(size)
-            let needed = (CGFloat(headlineLength) / 2 + 2) * 0.36 * size
+            let needed = width(size)
             let span = Int((height / CGFloat(cell)).rounded(.up))
             guard firstRow + span <= lastRow else { continue }
             for top in firstRow...(lastRow - span) {
@@ -312,13 +373,13 @@ struct TowerLayout: Equatable {
                 if CGFloat(best.length * cell) >= needed {
                     titleSize = size
                     headlineRect = CGRect(
-                        x: CGFloat(best.start * cell), y: CGFloat(top * cell),
-                        width: min(CGFloat(best.length * cell), max(needed * 1.5, size * 8.5)),
+                        x: CGFloat(best.start * cell), y: CGFloat(top * cell), width: needed,
                         height: height)
-                    break search
+                    return true
                 }
             }
         }
+        return false
     }
 }
 
@@ -356,8 +417,7 @@ struct TowerCamera: Equatable {
     /// `rect`, and slides the target, as `PileCamera.framing` slides its target, until the
     /// points sit in the rect's bottom leading corner. A short, wide tower then leaves its
     /// spare room above it, for the headline, rather than an empty floor below, and a tall one
-    /// leaves its spare room on the figure's side. The eye keeps its height, so the camera
-    /// looks up at a tall tower.
+    /// leaves its spare room on the figure's side. The eye keeps its height.
     static func framing(
         _ points: [SIMD3<Float>], eyeHeight: Float, in rect: CGRect, of size: CGSize
     ) -> TowerCamera {
@@ -408,7 +468,7 @@ struct TowerProps {
     private static let yellow = UIColor(red: 0.98, green: 0.8, blue: 0.2, alpha: 1)
     /// The end hook's steel.
     private static let steel = UIColor(white: 0.6, alpha: 1)
-    /// The case's rubber body.
+    /// The case's rubber grip, hub, lock, and mouth.
     private static let rubber = UIColor(white: 0.12, alpha: 1)
 
     init(tower: BookTower) {
@@ -517,7 +577,9 @@ struct TowerProps {
             for step in 0...steps {
                 let across = Float(step) / Float(steps)
                 let bend = 2 * across - 1
-                positions.append([(across - 0.5) * width, Float(row) - 0.5, cup * (bend * bend - 1)])
+                positions.append([
+                    (across - 0.5) * width, Float(row) - 0.5, cup * (bend * bend - 1),
+                ])
                 normals.append(simd_normalize([-4 * cup * bend / width, 0, 1]))
                 coordinates.append([across, Float(row)])
             }
@@ -630,19 +692,12 @@ struct TowerSnapshotCard: View {
                 .font(ShareStyle.serif(layout.titleSize, .semibold))
                 .lineLimit(2)
                 .minimumScaleFactor(0.5)
-            Text(countLine)
-                .font(ShareStyle.serif(40))
+            Text(facts.caption)
+                .font(ShareStyle.serif(TowerFacts.captionSize))
                 .opacity(0.8)
         }
         .foregroundStyle(ShareStyle.cream.color)
         .shadow(color: .black.opacity(0.4), radius: 8, y: 2)
-    }
-
-    /// The comparison with the figure, or without one, the books and pages.
-    private var countLine: String {
-        if let comparison = facts.comparison { return comparison }
-        let books = facts.count == 1 ? "1 book" : "\(facts.count.formatted()) books"
-        return facts.pages > 0 ? "\(books) · \(facts.pages.formatted()) pages" : books
     }
 
 }

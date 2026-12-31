@@ -62,10 +62,21 @@ struct DroppedCard: View {
 
     /// The covers or the stacks, in front of a dim wastebasket about their size, which frames
     /// them and hides none.
+    @ViewBuilder
     private func content(in size: CGSize) -> some View {
-        let covers = showsCovers ? coverLayout(in: size) : nil
-        let stacks = showsCovers ? nil : stackLayout(in: size)
-        let extent = covers?.extent ?? stacks?.extent ?? size
+        if showsCovers {
+            let layout = coverLayout(in: size)
+            overBin(layout.extent, in: size) { coverGrid(layout) }
+        } else {
+            let layout = stackLayout(in: size)
+            overBin(layout.extent, in: size) { spineStacks(layout) }
+        }
+    }
+
+    /// `books`, which take up `extent`, in the middle of `size`, in front of the bin.
+    private func overBin(_ extent: CGSize, in size: CGSize, @ViewBuilder books: () -> some View)
+        -> some View
+    {
         // The books sit in the middle of the space. The bin is wider than they are, into the
         // side margins if it must be, and about as tall. The front of its base reaches just
         // below them, and the back of its rim stays inside the space.
@@ -82,7 +93,7 @@ struct DroppedCard: View {
             Canvas { context, _ in bin.draw(in: &context) }
                 .opacity(0.32)
                 .padding(.horizontal, -reach)
-            if let covers { coverGrid(covers) } else if let stacks { spineStacks(stacks) }
+            books()
         }
         .frame(width: size.width, height: size.height)
     }

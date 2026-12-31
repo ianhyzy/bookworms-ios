@@ -35,7 +35,10 @@ final class BookTowerTests: XCTestCase {
             XCTAssertEqual(slot.transform.rotation.act([0, 0, 1]).y, 1, accuracy: 1e-5)
             // A small shift, and a turn of a few degrees about the vertical axis.
             XCTAssertLessThanOrEqual(abs(slot.transform.translation.x), BookTower.maximumShift)
-            XCTAssertLessThanOrEqual(abs(slot.transform.translation.z), BookTower.maximumShift)
+            // Its spine's front stands within half a shift of z = 0.
+            XCTAssertLessThanOrEqual(
+                abs(slot.transform.translation.z + slot.shape.size.x / 2),
+                BookTower.maximumShift / 2 + 1e-4)
             let spine = slot.transform.rotation.act([-1, 0, 0])
             XCTAssertLessThanOrEqual(
                 abs(atan2(spine.x, spine.z)), Float(BookTower.maximumTwist) + 1e-4)
@@ -151,5 +154,47 @@ final class BookTowerTests: XCTestCase {
                     .url(
                         forResource: "figure-\(figure.name)", withExtension: "usdz"), figure.name)
         }
+    }
+
+    /// The headline takes the room the rendered tower leaves, at the largest size that fits,
+    /// and without room, the banner layout puts it across the top.
+    func testHeadlineFitsTheRoomTheTowerLeaves() throws {
+        func scene(_ drawn: CGRect) throws -> CGImage {
+            let size = ShareAspect.square.size
+            let context = try XCTUnwrap(
+                CGContext(
+                    data: nil, width: Int(size.width), height: Int(size.height),
+                    bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.setFillColor(CGColor(gray: 1, alpha: 1))
+            // Core Graphics counts y from the bottom, and the layout from the top.
+            context.fill(
+                CGRect(
+                    x: drawn.minX, y: size.height - drawn.maxY, width: drawn.width,
+                    height: drawn.height))
+            return try XCTUnwrap(context.makeImage())
+        }
+        let size = ShareAspect.square.size
+        let unfitted = TowerLayout(aspect: .square)
+        // A tower in the left half leaves the right half free.
+        let tower = CGRect(x: 0, y: 0, width: size.width / 2, height: size.height)
+        var beside = unfitted
+        XCTAssertTrue(beside.fit(around: try scene(tower)) { $0 * 5 })
+        XCTAssertEqual(beside.titleSize, unfitted.titleSize)
+        XCTAssertFalse(beside.headlineRect.intersects(tower))
+        XCTAssertGreaterThanOrEqual(beside.headlineRect.minY, ShareAspect.square.insets.top - 12)
+        // A scene that fills the image leaves no room.
+        XCTAssertLessThanOrEqual(beside.headlineRect.maxY, size.height / 2)
+        // A headline too wide for the room shrinks until it fits.
+        var narrow = unfitted
+        XCTAssertTrue(narrow.fit(around: try scene(tower)) { $0 * 7.5 })
+        XCTAssertLessThan(narrow.titleSize, unfitted.titleSize)
+        XCTAssertFalse(narrow.headlineRect.intersects(tower))
+        // A scene that fills the image leaves no room, and the banner frames it lower.
+        var crowded = unfitted
+        XCTAssertFalse(crowded.fit(around: try scene(CGRect(origin: .zero, size: size))) { $0 * 5 })
+        XCTAssertEqual(crowded, unfitted)
+        let banner = TowerLayout.banner(.square)
+        XCTAssertGreaterThanOrEqual(banner.towerRect.minY, banner.headlineRect.maxY)
     }
 }
