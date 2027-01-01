@@ -66,11 +66,12 @@ struct BookTower {
                 let turn = Float(
                     StackArrangement.twist(of: book, seed: seed, maximum: Self.maximumTwist))
                 defer { y += thickness }
+                // Every spine's front stands near z = 0, so the titles form one column.
                 return Slot(
                     book: book, shape: shape,
                     transform: Transform(
                         rotation: simd_quatf(angle: turn, axis: [0, 1, 0]) * PileLayout.lyingFlat,
-                        translation: [shift, y + thickness / 2, depth]))
+                        translation: [shift, y + thickness / 2, depth - shape.size.x / 2]))
             }
     }
 

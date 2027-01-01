@@ -71,16 +71,5 @@
 <circle cx="81.5" cy="116" r="2.4" fill="#FAF2DE"/>
 <circle cx="77.5" cy="116.6" r="1" fill="#1E1611"/>
 <circle cx="81.5" cy="116.6" r="1" fill="#1E1611"/>
-<line x1="62" y1="49.40000000000001" x2="82" y2="62" stroke="#FAF2DE" stroke-opacity="0.6" stroke-width="1"/>
-<circle cx="96" cy="62" r="17" fill="#4A3020"/>
-<rect x="84" y="51" width="26" height="5" rx="0.6" fill="#2F5D50" fill-opacity="1"/>
-<rect x="87" y="52.8" width="14" height="1.4" rx="0.7" fill="#FAF2DE" fill-opacity="0.75"/>
-<rect x="85" y="57" width="26" height="5" rx="0.6" fill="#B07A2A" fill-opacity="1"/>
-<rect x="88" y="58.8" width="14" height="1.4" rx="0.7" fill="#FAF2DE" fill-opacity="0.75"/>
-<rect x="84" y="63" width="26" height="5" rx="0.6" fill="#9A5B3A" fill-opacity="1"/>
-<rect x="87" y="64.8" width="14" height="1.4" rx="0.7" fill="#FAF2DE" fill-opacity="0.75"/>
-<rect x="85" y="69" width="26" height="5" rx="0.6" fill="#8C3B2E" fill-opacity="1"/>
-<rect x="88" y="70.8" width="14" height="1.4" rx="0.7" fill="#FAF2DE" fill-opacity="0.75"/>
-<circle cx="96" cy="62" r="17" fill="none" stroke="#FAF2DE" stroke-width="2.2"/>
 <rect x="0.5" y="0.5" width="119" height="149" rx="9.5" fill="none" stroke="#FAF2DE" stroke-opacity="0.22"/>
 </svg>

@@ -390,13 +390,6 @@ def tower():
               f'<circle cx="81.5" cy="{H - 34}" r="2.4" fill="{CREAM}"/>',
               f'<circle cx="77.5" cy="{H - 33.4}" r="1" fill="{INK}"/>',
               f'<circle cx="81.5" cy="{H - 33.4}" r="1" fill="{INK}"/>']
-    # The loupe magnifies the newest books, with a line to the top of the tower.
-    parts += [f'<line x1="62" y1="{top + 1}" x2="82" y2="62" stroke="{CREAM}" stroke-opacity="0.6" stroke-width="1"/>',
-              '<circle cx="96" cy="62" r="17" fill="#4A3020"/>']
-    for row in range(4):
-        parts.append(rect(84 + row % 2, 51 + row * 6, 26, 5, BOOKS[(row * 2 + 1) % len(BOOKS)], 0.6))
-        parts.append(bar(87 + row % 2, 52.8 + row * 6, 14, 1.4, CREAM, 0.75))
-    parts.append(f'<circle cx="96" cy="62" r="17" fill="none" stroke="{CREAM}" stroke-width="2.2"/>')
     return parts
 
 
