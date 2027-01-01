@@ -298,10 +298,8 @@ final class ShareRenderTests: XCTestCase {
         XCTAssertEqual(card.count, "45 books I didn't finish")
     }
 
-    /// The 3D wastebasket stands the covers of the four most-rated books, newest first on a
-    /// tie, in the card's order.
-    @MainActor
-    func testDroppedBasketStandsTheMostPopularCovers() {
+    /// `popular(_:)` keeps the most-rated books, newest first on a tie, in the list's order.
+    func testPopularKeepsTheMostRatedBooksInOrder() {
         let counts: [Int?] = [5, nil, 900, 40, 40, 12]
         let books = counts.enumerated()
             .map { index, count in
@@ -311,10 +309,8 @@ final class ShareRenderTests: XCTestCase {
                 book.ratingsCount = count
                 return book
             }
-        XCTAssertEqual(DroppedCard.basketCoverLimit, 4)
-        let limit = DroppedCard.basketCoverLimit
-        XCTAssertEqual(books.popular(limit).map(\.id), [3, 4, 5, 6])
-        XCTAssertEqual(Array(books.prefix(3)).popular(limit).map(\.id), [1, 2, 3])
+        XCTAssertEqual(books.popular(4).map(\.id), [3, 4, 5, 6])
+        XCTAssertEqual(Array(books.prefix(3)).popular(4).map(\.id), [1, 2, 3])
     }
 
     /// A lifetime Dropped image, whose file the period names, spans the years the books were

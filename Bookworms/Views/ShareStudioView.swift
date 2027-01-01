@@ -1459,7 +1459,7 @@ struct ShareStudioView: View {
                 Self.log.error("The \(template.rawValue) image failed: \(error)")
             }
         } else if template == .tower {
-            // A tower's covers face up, out of the low camera's view, so a late cover draws
+            // A tower's covers face up, out of the camera's view, so a late cover draws
             // no redraw.
             do {
                 let tower = try await TowerSnapshotRenderer.render(
