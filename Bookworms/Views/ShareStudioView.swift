@@ -61,8 +61,6 @@ struct ShareStudioView: View {
     /// **Show ratings** for pinned books, kept apart because ratings don't choose them.
     @State private var showsPinnedRatings = false
     @State private var seed: UInt64 = 0
-    /// The Checkout Card card to show, counting from 0 (`CheckoutCardLayout`).
-    @State private var card = 0
     @AppStorage(TopFivePins.key) private var pins = TopFivePins()
     /// The reader's height in meters, which Tall Stack's figure of them stands at; 0 until they
     /// set it (`ReaderHeight`).
@@ -146,7 +144,6 @@ struct ShareStudioView: View {
             _seed = State(
                 initialValue: defaults.string(forKey: "BookwormsShareSeed").flatMap { UInt64($0) }
                     ?? 0)
-            _card = State(initialValue: max(defaults.integer(forKey: "BookwormsShareCard") - 1, 0))
         #endif
     }
 
@@ -324,15 +321,6 @@ struct ShareStudioView: View {
             request.owner = model.social.owner
         }
         if template == .tower { request.readerHeight = readerHeight }
-        if template == .checkoutCard {
-            // The image draws one card at a time; a card that a smaller frame no longer has
-            // shows its last.
-            let layout = CheckoutCardLayout(
-                ShareInput(
-                    template: template, aspect: aspect, books: books, username: request.username))
-            request.cards = layout.cards.count
-            request.card = layout.index(of: card)
-        }
         return request
     }
 
@@ -746,13 +734,6 @@ struct ShareStudioView: View {
         }
         if template.usesTimeFrame && !periods.years.isEmpty && shownPins == nil {
             Section("Time frame") { frameControls }
-        }
-        if template == .checkoutCard, let cards = renderedRequest?.cards, cards > 1 {
-            Section {
-                cardStepper(cards: cards)
-            } footer: {
-                Text("Share sends the card shown.")
-            }
         }
         if template.isSingleBook {
             Section("Book") { bookRow }
@@ -1282,21 +1263,6 @@ struct ShareStudioView: View {
     private func choose(_ frame: TimeFrame?) {
         self.frame = frame
         bookID = nil
-        card = 0
-    }
-
-    /// Steps through Checkout Card's `cards` cards, which the preview shows one at a time.
-    private func cardStepper(cards: Int) -> some View {
-        let shown = CheckoutCardLayout.index(of: card, among: cards)
-        return Stepper(
-            value: Binding {
-                shown
-            } set: {
-                card = $0
-            }, in: 0...(cards - 1)
-        ) {
-            Text("Card \(shown + 1) of \(cards)")
-        }
     }
 
     // MARK: - Book and options
@@ -1474,13 +1440,12 @@ struct ShareStudioView: View {
             }
         } else if template == .checkoutCard {
             // A Checkout Card draws no covers or spines, only its handwriting.
-            input.card = request.card
             input.handwriting = await model.fonts.face(
                 family: CheckoutCard.handFamily, weight: CheckoutCard.handWeight)
             guard !Task.isCancelled else { return }
             rendered = input.render()
-            // The share text links only the books on the card shared.
-            books = CheckoutCardLayout(input).books(on: request.card, of: books)
+            // The share text links only the books the card writes.
+            books = CheckoutCardLayout(input).books
         } else {
             // The books drawn with covers. Year in Books draws covers only for the records it
             // shows, none on Square, and Dropped only for the books it draws.
@@ -1509,7 +1474,6 @@ struct ShareStudioView: View {
         var name = template.title
         if template.usesTimeFrame && !template.isSingleBook { name += " " + input.period }
         if let reader = input.social?.reader { name += " with \(reader.shortName)" }
-        if request.cards > 1 { name += " (card \(request.card + 1) of \(request.cards))" }
         // Without a new image, the old one must not stay to be shared.
         image = rendered.map { ShareImage(image: $0, name: name, books: books) }
         failed = !request.isEmpty && rendered == nil
@@ -1597,7 +1561,7 @@ struct ShareStudioView: View {
             [
                 mode, template, aspect, frameSetting, exampleFrame, bookID, coverStyle, direction,
                 showsRatings, topFiveSource, showsPinnedRatings, seed, pins.ids, readerID,
-                showsProfileLink, card,
+                showsProfileLink,
             ]
         }
     #endif
@@ -1708,10 +1672,6 @@ private struct RenderRequest: Equatable {
     /// (`ShareInput.owner`), so a newly read name or photo redraws it; `nil` for other templates
     /// and for a card that signs but doesn't letter `username`.
     var owner: ReaderProfile?
-    /// The Checkout Card card the image draws, counting from 0, and how many cards the frame
-    /// takes (`CheckoutCardLayout`); 0 for other templates.
-    var card = 0
-    var cards = 0
     /// The reader's saved height for Tall Stack's figure (`ReaderHeight`); 0 for other templates.
     var readerHeight = 0.0
 
@@ -2018,10 +1978,8 @@ private struct TopFivePinPicker: View {
     /// `-BookwormsShareAspect <story|portrait|square>`,
     /// `-BookwormsShareFrame <year:2025|month:2025-08|lifetime>`, `-BookwormsShareBook <id>`,
     /// `-BookwormsShareCover <threeD|flat>`, `-BookwormsShareDirection <lovedMore|lovedLess>`,
-    /// `-BookwormsShareTopFive <rating|pinned>`,
-    /// `-BookwormsShareSeed <n>`, and Checkout Card's `-BookwormsShareCard <n>`, counting from
-    /// 1, set its options, and `-BookwormsShareSamples <n>` adds
-    /// fictional reviews and current reads (`samples(_:)`). Each render is then written, with
+    /// `-BookwormsShareTopFive <rating|pinned>`, and `-BookwormsShareSeed <n>` set its options,
+    /// and `-BookwormsShareSamples <n>` adds fictional reviews and current reads (`samples(_:)`). Each render is then written, with
     /// the credit that sharing adds, to `Library/Caches/Bookworms/share-debug.png`;
     /// `-BookwormsShareBatch` renders a list of option sets in one launch
     /// (`ShareStudioView.renderBatch()`).

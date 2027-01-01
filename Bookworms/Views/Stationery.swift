@@ -33,6 +33,8 @@ enum Stationery {
     static let penInk = penInkValue.color
     /// A date stamp's day, month, and year. Reading dates are days, kept at midnight GMT.
     static let stampFormat = Date.FormatStyle(timeZone: .gmt).day().month(.abbreviated).year()
+    /// A date stamp without its year, for a card whose heading names the year.
+    static let dayStampFormat = Date.FormatStyle(timeZone: .gmt).day().month(.abbreviated)
     /// A library card's printed rules: faint ink, decoration only.
     static let rule = inkValue.color.opacity(0.14)
     /// The red rule under a library card's heading, a bookmark ribbon's cloth, and a catalog
@@ -892,7 +894,8 @@ struct StampSpinner: View {
 /// impression is more even.
 ///
 /// A stamped symbol, such as a color's reset (`ColorResetButton`), passes its parts as `type` and
-/// `frame`. Each must draw some ink: a pool over a part that draws nothing prints black.
+/// `frame`. Each must draw some ink: a pool over a part that draws nothing prints black. A stamp
+/// without a frame, such as a date, leaves `frame` out (`init(book:salt:ink:type:)`).
 ///
 /// The canvas draws again only when its size or the impression changes, so scrolling moves one
 /// finished image, without a live blur.
@@ -915,9 +918,8 @@ struct StampInk<TypeView: View, FrameView: View>: View {
 
     var body: some View {
         Canvas { context, size in
-            guard let type = context.resolveSymbol(id: 0),
-                let frame = context.resolveSymbol(id: 1)
-            else { return }
+            guard let type = context.resolveSymbol(id: 0) else { return }
+            let frame = FrameView.self == EmptyView.self ? nil : context.resolveSymbol(id: 1)
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
             let area = CGRect(origin: .zero, size: size).insetBy(dx: Self.margin, dy: Self.margin)
             let label = area.insetBy(dx: inset.width, dy: inset.height)
@@ -975,12 +977,14 @@ struct StampInk<TypeView: View, FrameView: View>: View {
                 }
             }
 
-            impress(frame, pools: framePools(in: area, avoiding: framePatches), blur: 1.05) {
-                erase in
-                for (index, patch) in framePatches.enumerated() {
-                    lighten(
-                        erase, across: patch, scale: lightening,
-                        seed: 1100 + UInt64(index) * 100)
+            if let frame {
+                impress(frame, pools: framePools(in: area, avoiding: framePatches), blur: 1.05) {
+                    erase in
+                    for (index, patch) in framePatches.enumerated() {
+                        lighten(
+                            erase, across: patch, scale: lightening,
+                            seed: 1100 + UInt64(index) * 100)
+                    }
                 }
             }
             impress(type, pools: letterPools(in: label, avoiding: typePatches), blur: 0.5) {
@@ -1008,6 +1012,18 @@ struct StampInk<TypeView: View, FrameView: View>: View {
 
     /// A repeatable value in `0..<1` for this stamp and `part`.
     private func unit(_ part: UInt64) -> Double { ShareStyle.unit(part, book, salt) }
+}
+
+extension StampInk where FrameView == EmptyView {
+    /// An ordinary impression of a stamp that is all type, with no frame around it.
+    init(book: Int, salt: UInt64, ink: Color, type: TypeView) {
+        self.init(
+            book: book, salt: salt, ink: ink, lightening: 1, line: 0, inset: .zero, type: type,
+            frame: EmptyView())
+    }
+}
+
+extension StampInk {
 
     /// A repeatable value in `range` for this stamp and `part`.
     private func value(_ part: UInt64, in range: ClosedRange<Double>) -> Double {
