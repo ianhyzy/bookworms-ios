@@ -37,12 +37,12 @@ extension TowerFigure {
         return figure
     }
 
-    /// `material` without a clear coat. Blender writes clear coat inputs on every material it
-    /// exports, and RealityKit draws single black pixels in that coat's highlights.
+    /// `material` with its clear coat set to none. The figures' files already give a coat of 0,
+    /// as Blender exports it, but a material loaded from them draws single black pixels in its
+    /// highlights until the app sets the value itself.
     private static func uncoated(_ material: any Material) -> any Material {
         guard var coated = material as? PhysicallyBasedMaterial else { return material }
         coated.clearcoat = .init(floatLiteral: 0)
-        coated.clearcoatRoughness = .init(floatLiteral: 0)
         return coated
     }
 

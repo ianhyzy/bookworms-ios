@@ -89,17 +89,13 @@ LIGHTS = f"""<radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
 <radialGradient id="lamp" cx="0.5" cy="0.35" r="0.7">
 <stop offset="0" stop-color="#8A5F3C"/><stop offset="1" stop-color="#4A3020"/>
 </radialGradient>"""
-# The card's own outline, which clips a drawing that runs off its edge.
-CLIP = f'<clipPath id="card"><rect x="0" y="0" width="{W}" height="{H}" rx="10"/></clipPath>'
-
-
-def card(body, defs=LIGHTS):
+def card(body):
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{POINTS[0]}" height="{POINTS[1]}" viewBox="0 0 {W} {H}">
 <defs>
 <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
 <stop offset="0" stop-color="#3A2A1F"/><stop offset="1" stop-color="{INK}"/>
 </linearGradient>
-{defs}
+{LIGHTS}
 </defs>
 <rect x="0" y="0" width="{W}" height="{H}" rx="10" fill="url(#ground)"/>
 {body}
@@ -409,13 +405,11 @@ TEMPLATES = {
     "dropped": dropped,
     "tower": tower,
 }
-# Tiles that draw without the light gradients.
-DEFS = {}
 
 for name, draw in TEMPLATES.items():
     folder = OUT / f"template.{name}.imageset"
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"template.{name}.svg").write_text(card("\n".join(draw()), DEFS.get(name, LIGHTS)))
+    (folder / f"template.{name}.svg").write_text(card("\n".join(draw())))
     contents = {
         "images": [{"filename": f"template.{name}.svg", "idiom": "universal"}],
         "info": {"author": "xcode", "version": 1},
