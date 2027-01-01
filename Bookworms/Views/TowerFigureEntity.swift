@@ -21,18 +21,29 @@ extension TowerFigure {
         let scaled = figure.visualBounds(relativeTo: nil)
         figure.position += SIMD3<Float>(
             left - scaled.min.x, -scaled.min.y, -scaled.center.z - scaled.extents.z * 0.3)
-        func ground(_ entity: Entity) {
-            if entity.components.has(ModelComponent.self) {
+        func prepare(_ entity: Entity) {
+            if var model = entity.components[ModelComponent.self] {
+                model.materials = model.materials.map(Self.uncoated)
+                entity.components.set(model)
                 entity.components.set(GroundingShadowComponent(castsShadow: true))
             }
-            entity.children.forEach(ground)
+            entity.children.forEach(prepare)
         }
-        ground(figure)
+        prepare(figure)
         // The mask goes on after the figure is sized, so it doesn't count toward its height.
         if isReader, let face, let head = figure.findEntity(named: "head") {
             figure.addChild(Self.mask(face, before: head.visualBounds(relativeTo: figure)))
         }
         return figure
+    }
+
+    /// `material` with its clear coat set to none. The figures' files already give a coat of 0,
+    /// as Blender exports it, but a material loaded from them draws single black pixels in its
+    /// highlights until the app sets the value itself.
+    private static func uncoated(_ material: any Material) -> any Material {
+        guard var coated = material as? PhysicallyBasedMaterial else { return material }
+        coated.clearcoat = .init(floatLiteral: 0)
+        return coated
     }
 
     /// `photo` on a flat round card, held flat against the front of the head whose bounds are
