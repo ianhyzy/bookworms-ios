@@ -21,18 +21,29 @@ extension TowerFigure {
         let scaled = figure.visualBounds(relativeTo: nil)
         figure.position += SIMD3<Float>(
             left - scaled.min.x, -scaled.min.y, -scaled.center.z - scaled.extents.z * 0.3)
-        func ground(_ entity: Entity) {
-            if entity.components.has(ModelComponent.self) {
+        func prepare(_ entity: Entity) {
+            if var model = entity.components[ModelComponent.self] {
+                model.materials = model.materials.map(Self.uncoated)
+                entity.components.set(model)
                 entity.components.set(GroundingShadowComponent(castsShadow: true))
             }
-            entity.children.forEach(ground)
+            entity.children.forEach(prepare)
         }
-        ground(figure)
+        prepare(figure)
         // The mask goes on after the figure is sized, so it doesn't count toward its height.
         if isReader, let face, let head = figure.findEntity(named: "head") {
             figure.addChild(Self.mask(face, before: head.visualBounds(relativeTo: figure)))
         }
         return figure
+    }
+
+    /// `material` without a clear coat. Blender writes clear coat inputs on every material it
+    /// exports, and RealityKit draws single black pixels in that coat's highlights.
+    private static func uncoated(_ material: any Material) -> any Material {
+        guard var coated = material as? PhysicallyBasedMaterial else { return material }
+        coated.clearcoat = .init(floatLiteral: 0)
+        coated.clearcoatRoughness = .init(floatLiteral: 0)
+        return coated
     }
 
     /// `photo` on a flat round card, held flat against the front of the head whose bounds are

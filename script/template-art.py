@@ -333,33 +333,34 @@ def checkout_card():
 
 
 def dropped():
-    # Four books given up on, in gray, dropping into a pit drawn in perspective: its rim, its
-    # shadowed shaft, and the shaft's grid.
-    gray = ["#9A9A9A", "#5E5E5E", "#C8C8C8", "#7A7A7A"]
+    # A stack of books given up on, in gray, in front of a wire wastebasket drawn faintly
+    # behind them: its rim, its narrower base, and the crossed wires between.
+    rim, base, top, bottom = 50, 38, 50, 132
     parts = [
         heading(52, 13),
         bar(44, 23, 32, 2.5, CREAM, 0.55),
-        '<g clip-path="url(#card)">',
-        '<path d="M20 80 L100 80 L90 160 L30 160 Z" fill="#000000" fill-opacity="0.3"/>',
+        '<g fill="none" stroke="#D0D0D0" stroke-opacity="0.4" stroke-width="1.2">',
+        f'<ellipse cx="60" cy="{top}" rx="{rim}" ry="8"/>',
+        f'<ellipse cx="60" cy="{bottom}" rx="{base}" ry="6.5"/>',
     ]
-    for i, color in enumerate(gray):
-        x, y = 30 + i * 18, 46 + i % 2 * 5
-        parts.append(
-            f'<rect x="{x}" y="{y}" width="17" height="40" rx="1" fill="{color}"/>'
-            + bar(x + 3, y + 5, 11, 2, CREAM, 0.75)
-        )
-    parts.append('<g stroke="#B8B8B8" stroke-opacity="0.85" stroke-width="1.2">')
-    # The floor runs from 20...100 at its edge, y = 80, to 30...90 at y = 160.
-    for i in range(9):
-        parts.append(f'<line x1="{20 + i * 10:.1f}" y1="80" x2="{30 + i * 7.5:.1f}" y2="160"/>')
-    for y in (100, 120, 140):
-        inset = 10 * (y - 80) / 80
-        parts.append(f'<line x1="{20 + inset:.1f}" y1="{y}" x2="{100 - inset:.1f}" y2="{y}"/>')
-    parts += [
-        "</g>",
-        '<ellipse cx="60" cy="80" rx="40" ry="3" fill="none" stroke="#D0D0D0" stroke-width="2"/>',
-        "</g>",
-    ]
+    parts += [f'<line x1="{60 + side * rim}" y1="{top}" x2="{60 + side * base}" y2="{bottom}"/>' for side in (-1, 1)]
+    wires = 8
+    for i in range(wires + 1):
+        for lean in (-2, 2):
+            if 0 <= i + lean <= wires:
+                x1 = 60 - rim + 2 * rim * i / wires
+                x2 = 60 - base + 2 * base * (i + lean) / wires
+                parts.append(f'<line x1="{x1:.1f}" y1="{top}" x2="{x2:.1f}" y2="{bottom}"/>')
+    parts.append("</g>")
+    gray = ["#9A9A9A", "#5E5E5E", "#C8C8C8", "#7A7A7A", "#B0B0B0", "#4E4E4E", "#8A8A8A"]
+    y = 49
+    for level, color in enumerate(gray):
+        width = 52 + [0, 5, -3, 7, 2, 9, -1][level]
+        thickness = [9, 12, 10, 14, 11, 16, 9][level]
+        x = 60 - width / 2 + [0, 1.5, -1, 0.5, -1.5, 0, 1][level]
+        parts.append(rect(x, y, width, thickness, color, 1))
+        parts.append(bar(x + 5, y + thickness / 2 - 1.2, width * 0.5, 2.4, INK if level in (2, 4) else CREAM, 0.75))
+        y += thickness
     return parts
 
 
@@ -409,7 +410,7 @@ TEMPLATES = {
     "tower": tower,
 }
 # Tiles that draw without the light gradients.
-DEFS = {"dropped": CLIP}
+DEFS = {}
 
 for name, draw in TEMPLATES.items():
     folder = OUT / f"template.{name}.imageset"

@@ -3,32 +3,50 @@
 <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
 <stop offset="0" stop-color="#3A2A1F"/><stop offset="1" stop-color="#1E1611"/>
 </linearGradient>
-<clipPath id="card"><rect x="0" y="0" width="120" height="150" rx="10"/></clipPath>
+<radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+<stop offset="0" stop-color="#E9B949" stop-opacity="0.38"/>
+<stop offset="1" stop-color="#E9B949" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="lamp" cx="0.5" cy="0.35" r="0.7">
+<stop offset="0" stop-color="#8A5F3C"/><stop offset="1" stop-color="#4A3020"/>
+</radialGradient>
 </defs>
 <rect x="0" y="0" width="120" height="150" rx="10" fill="url(#ground)"/>
 <rect x="34" y="13" width="52" height="5.5" rx="2.75" fill="#FAF2DE" fill-opacity="1"/>
 <rect x="44" y="23" width="32" height="2.5" rx="1.25" fill="#FAF2DE" fill-opacity="0.55"/>
-<g clip-path="url(#card)">
-<path d="M20 80 L100 80 L90 160 L30 160 Z" fill="#000000" fill-opacity="0.3"/>
-<rect x="30" y="46" width="17" height="40" rx="1" fill="#9A9A9A"/><rect x="33" y="51" width="11" height="2" rx="1" fill="#FAF2DE" fill-opacity="0.75"/>
-<rect x="48" y="51" width="17" height="40" rx="1" fill="#5E5E5E"/><rect x="51" y="56" width="11" height="2" rx="1" fill="#FAF2DE" fill-opacity="0.75"/>
-<rect x="66" y="46" width="17" height="40" rx="1" fill="#C8C8C8"/><rect x="69" y="51" width="11" height="2" rx="1" fill="#FAF2DE" fill-opacity="0.75"/>
-<rect x="84" y="51" width="17" height="40" rx="1" fill="#7A7A7A"/><rect x="87" y="56" width="11" height="2" rx="1" fill="#FAF2DE" fill-opacity="0.75"/>
-<g stroke="#B8B8B8" stroke-opacity="0.85" stroke-width="1.2">
-<line x1="20.0" y1="80" x2="30.0" y2="160"/>
-<line x1="30.0" y1="80" x2="37.5" y2="160"/>
-<line x1="40.0" y1="80" x2="45.0" y2="160"/>
-<line x1="50.0" y1="80" x2="52.5" y2="160"/>
-<line x1="60.0" y1="80" x2="60.0" y2="160"/>
-<line x1="70.0" y1="80" x2="67.5" y2="160"/>
-<line x1="80.0" y1="80" x2="75.0" y2="160"/>
-<line x1="90.0" y1="80" x2="82.5" y2="160"/>
-<line x1="100.0" y1="80" x2="90.0" y2="160"/>
-<line x1="22.5" y1="100" x2="97.5" y2="100"/>
-<line x1="25.0" y1="120" x2="95.0" y2="120"/>
-<line x1="27.5" y1="140" x2="92.5" y2="140"/>
+<g fill="none" stroke="#D0D0D0" stroke-opacity="0.4" stroke-width="1.2">
+<ellipse cx="60" cy="50" rx="50" ry="8"/>
+<ellipse cx="60" cy="132" rx="38" ry="6.5"/>
+<line x1="10" y1="50" x2="22" y2="132"/>
+<line x1="110" y1="50" x2="98" y2="132"/>
+<line x1="10.0" y1="50" x2="41.0" y2="132"/>
+<line x1="22.5" y1="50" x2="50.5" y2="132"/>
+<line x1="35.0" y1="50" x2="22.0" y2="132"/>
+<line x1="35.0" y1="50" x2="60.0" y2="132"/>
+<line x1="47.5" y1="50" x2="31.5" y2="132"/>
+<line x1="47.5" y1="50" x2="69.5" y2="132"/>
+<line x1="60.0" y1="50" x2="41.0" y2="132"/>
+<line x1="60.0" y1="50" x2="79.0" y2="132"/>
+<line x1="72.5" y1="50" x2="50.5" y2="132"/>
+<line x1="72.5" y1="50" x2="88.5" y2="132"/>
+<line x1="85.0" y1="50" x2="60.0" y2="132"/>
+<line x1="85.0" y1="50" x2="98.0" y2="132"/>
+<line x1="97.5" y1="50" x2="69.5" y2="132"/>
+<line x1="110.0" y1="50" x2="79.0" y2="132"/>
 </g>
-<ellipse cx="60" cy="80" rx="40" ry="3" fill="none" stroke="#D0D0D0" stroke-width="2"/>
-</g>
+<rect x="34" y="49" width="52" height="9" rx="1" fill="#9A9A9A" fill-opacity="1"/>
+<rect x="39" y="52.3" width="26" height="2.4" rx="1.2" fill="#FAF2DE" fill-opacity="0.75"/>
+<rect x="33" y="58" width="57" height="12" rx="1" fill="#5E5E5E" fill-opacity="1"/>
+<rect x="38" y="62.8" width="28.5" height="2.4" rx="1.2" fill="#FAF2DE" fill-opacity="0.75"/>
+<rect x="34.5" y="70" width="49" height="10" rx="1" fill="#C8C8C8" fill-opacity="1"/>
+<rect x="39.5" y="73.8" width="24.5" height="2.4" rx="1.2" fill="#1E1611" fill-opacity="0.75"/>
+<rect x="31" y="80" width="59" height="14" rx="1" fill="#7A7A7A" fill-opacity="1"/>
+<rect x="36" y="85.8" width="29.5" height="2.4" rx="1.2" fill="#FAF2DE" fill-opacity="0.75"/>
+<rect x="31.5" y="94" width="54" height="11" rx="1" fill="#B0B0B0" fill-opacity="1"/>
+<rect x="36.5" y="98.3" width="27" height="2.4" rx="1.2" fill="#1E1611" fill-opacity="0.75"/>
+<rect x="29.5" y="105" width="61" height="16" rx="1" fill="#4E4E4E" fill-opacity="1"/>
+<rect x="34.5" y="111.8" width="30.5" height="2.4" rx="1.2" fill="#FAF2DE" fill-opacity="0.75"/>
+<rect x="35.5" y="121" width="51" height="9" rx="1" fill="#8A8A8A" fill-opacity="1"/>
+<rect x="40.5" y="124.3" width="25.5" height="2.4" rx="1.2" fill="#FAF2DE" fill-opacity="0.75"/>
 <rect x="0.5" y="0.5" width="119" height="149" rx="9.5" fill="none" stroke="#FAF2DE" stroke-opacity="0.22"/>
 </svg>
